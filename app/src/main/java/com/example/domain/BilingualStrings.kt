@@ -21,12 +21,12 @@ object BilingualStrings {
         if (bn) "জরুরি চুরি / হারানো মোড" else "Emergency / Theft Mode"
 
     fun emergencyDesc(bn: Boolean): String =
-        if (bn) "আপনার ফোন হারানো বা চুরি হলে ধাপে ধাপে সুরক্ষা প্রক্রিয়া শুরু করুন।"
-        else "Start guided incident logging, SIM/MFS lock steps & GD preparation."
+        if (bn) "ফোন হারালে বা চুরি হলে শুরু করুন।"
+        else "Start here if your phone is lost or stolen."
 
     fun disclaimer(bn: Boolean): String =
-        if (bn) "Guardian AI একটি সহায়ক অ্যাপ। এটি বাংলাদেশ পুলিশ, Online GD, ৯৯৯, BTRC/NEIR বা ব্যাংক/MFS-এর বিকল্প নয়।"
-        else "Guardian AI is a response companion. It does not replace Bangladesh Police, Online GD, 999, BTRC/NEIR, or your bank/MFS provider."
+        if (bn) "সহায়ক অ্যাপ, পুলিশ বা ৯৯৯-এর বিকল্প নয়।"
+        else "A companion app, not a replacement for police or 999."
 
     fun statusLabel(status: String, bn: Boolean): String = when (status) {
         "draft" -> if (bn) "খসড়া" else "Draft"

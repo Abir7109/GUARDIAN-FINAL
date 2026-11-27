@@ -34,6 +34,7 @@ from app.schemas.dto import (
     ReportDraftResponse,
 )
 from app.services.audit import record_audit
+from app.services.case_file import build_deterministic_draft, build_structured_payload
 
 router = APIRouter(prefix="/ai", tags=["AI, RAG, NLP & ML Inference"])
 llm_router = LLMRouter()
@@ -328,48 +329,9 @@ async def generate_report_draft(
     if not inc or inc.user_id != user.id:
         raise HTTPException(status_code=404, detail="Incident not found")
 
-    checklist = (
-        db.query(ProtectionChecklist)
-        .filter(ProtectionChecklist.user_id == user.id)
-        .first()
-    )
-    completed_steps = []
-    if checklist:
-        items = db.query(ChecklistItem).filter(ChecklistItem.checklist_id == checklist.id).all()
-        completed_steps = [i.title for i in items if i.is_completed]
-
-    latest_loc = inc.locations[-1] if inc.locations else None
-    location_str = latest_loc.location_label if latest_loc and latest_loc.location_label else "Not provided"
-    device_desc = f"{inc.device_brand or 'Not provided'} {inc.device_model or ''}".strip()
-    imei_masked = f"***********{inc.imei_last4}" if inc.imei_last4 else "Not provided"
-    missing = inc.missing_fields or []
-
-    structured_payload = {
-        "incident_id": inc.id,
-        "is_official_gd": False,
-        "category": inc.category,
-        "occurred_at": inc.occurred_at.isoformat(),
-        "location": location_str,
-        "device_description": device_desc,
-        "imei_masked": imei_masked,
-        "narrative": inc.description or "Not provided",
-        "actions_completed": completed_steps,
-        "missing_information": missing,
-        "timeline_count": len(inc.events),
-    }
-
-    deterministic_draft = (
-        f"[DRAFT ONLY — NOT AN OFFICIALLY SUBMITTED GENERAL DIARY]\n\n"
-        f"Subject: Draft Report for {inc.category.replace('_', ' ').title()}\n"
-        f"Date & Time: {inc.occurred_at.strftime('%Y-%m-%d %H:%M UTC')}\n"
-        f"Location: {location_str}\n"
-        f"Device: {device_desc} (IMEI: {imei_masked})\n\n"
-        f"Incident Narrative:\n{inc.description or 'Pending user description.'}\n\n"
-        f"Protection Actions Already Taken:\n"
-        + ("\n".join(f"- {s}" for s in completed_steps) if completed_steps else "- None recorded yet")
-        + "\n\nMissing Details to Verify Before Filing Online GD (https://gd.police.gov.bd/):\n"
-        + ("\n".join(f"- {m}" for m in missing) if missing else "- Core fields present; verify NID & invoice.")
-    )
+    structured_payload = build_structured_payload(db, inc)
+    deterministic_draft = build_deterministic_draft(inc, structured_payload)
+    missing = structured_payload.get("missing_information", [])
 
     prompt = (
         f"Draft a polite, factual police General Diary (GD) preparation note in "
@@ -389,6 +351,7 @@ async def generate_report_draft(
         is_official_gd=False,
         structured_payload=structured_payload,
         draft_text=res.text,
+        source="manual",
         user_verified=False,
     )
     db.add(draft)

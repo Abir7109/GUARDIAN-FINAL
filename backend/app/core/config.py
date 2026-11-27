@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import List
 
+from cryptography.fernet import Fernet
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_JWT_SECRET = "dev-only-change-in-production-guardian-ai-secret-64-chars-minimum"
 
 
 class Settings(BaseSettings):
@@ -19,13 +26,18 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./backend/guardian_ai.db"
     redis_url: str = "redis://localhost:6379/0"
 
-    jwt_secret: str = "dev-only-change-in-production-guardian-ai-secret-64-chars-minimum"
+    jwt_secret: str = DEFAULT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
     refresh_token_expire_days: int = 14
 
     # Optional Fernet base64 key; deterministic derived dev key used if omitted in dev
     field_encryption_key: str = ""
+
+    # Bootstrap admin is only created when a password is provided. In development/test
+    # a well-known dev password is allowed; production must set this explicitly.
+    bootstrap_admin_email: str = "admin@guardianai.app"
+    bootstrap_admin_password: str = ""
 
     # LLM Provider Configuration
     groq_api_key: str = ""
@@ -40,6 +52,46 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     knowledge_base_path: str = "knowledge_base/processed/verified_documents.json"
     ml_models_dir: str = "ml/models"
+
+    @field_validator("database_url")
+    @classmethod
+    def _normalize_database_url(cls, value: str) -> str:
+        """Accept Render/Heroku-style PostgreSQL URLs with the psycopg driver."""
+        if value.startswith("postgres://"):
+            return "postgresql+psycopg://" + value[len("postgres://") :]
+        if value.startswith("postgresql://"):
+            return "postgresql+psycopg://" + value[len("postgresql://") :]
+        return value
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() in {"production", "prod"}
+
+    def validate_for_environment(self) -> None:
+        """Fail fast on insecure configuration in production, warn loudly elsewhere."""
+        if not self.is_production:
+            if self.jwt_secret == DEFAULT_JWT_SECRET:
+                logger.warning("Using the bundled development JWT secret; set JWT_SECRET before deploying.")
+            if not self.field_encryption_key:
+                logger.warning("FIELD_ENCRYPTION_KEY is unset; using the derived development key.")
+            return
+
+        problems: list[str] = []
+        weak_markers = ("change_me", "changeme", "replace_me", "your-secret")
+        if (
+            self.jwt_secret == DEFAULT_JWT_SECRET
+            or len(self.jwt_secret) < 32
+            or any(marker in self.jwt_secret.lower() for marker in weak_markers)
+        ):
+            problems.append("JWT_SECRET must be a unique secret of at least 32 characters")
+        try:
+            Fernet(self.field_encryption_key)
+        except Exception:  # noqa: BLE001 - surface any malformed key as config error
+            problems.append("FIELD_ENCRYPTION_KEY must be a valid Fernet key")
+        if self.database_url.startswith("sqlite"):
+            problems.append("DATABASE_URL must point to PostgreSQL in production")
+        if problems:
+            raise RuntimeError("Insecure production configuration: " + "; ".join(problems))
 
     @property
     def cors_origins(self) -> List[str]:

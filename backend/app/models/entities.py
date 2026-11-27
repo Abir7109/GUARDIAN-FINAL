@@ -236,6 +236,8 @@ class ReportDraft(Base):
     is_official_gd: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     structured_payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     draft_text: Mapped[str] = mapped_column(Text, nullable=False)
+    # on_device | backend_ai | manual
+    source: Mapped[str] = mapped_column(String(32), default="manual", nullable=False)
     user_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -361,4 +363,80 @@ class SyncEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class GuardDevice(Base):
+    __tablename__ = "guard_devices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    device_fingerprint: Mapped[str] = mapped_column(String(96), unique=True, index=True, nullable=False)
+    label: Mapped[str] = mapped_column(String(120), default="Android device")
+    manufacturer: Mapped[Optional[str]] = mapped_column(String(80))
+    brand: Mapped[Optional[str]] = mapped_column(String(80))
+    model: Mapped[Optional[str]] = mapped_column(String(120))
+    android_version: Mapped[Optional[str]] = mapped_column(String(32))
+    app_version: Mapped[Optional[str]] = mapped_column(String(32))
+    security_patch: Mapped[Optional[str]] = mapped_column(String(32))
+    secure_lock: Mapped[bool] = mapped_column(Boolean, default=False)
+    device_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    accessibility_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    overlay_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    notification_listener: Mapped[bool] = mapped_column(Boolean, default=False)
+    armed: Mapped[bool] = mapped_column(Boolean, default=False)
+    lockdown_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    protection_service_running: Mapped[bool] = mapped_column(Boolean, default=False)
+    sim_state: Mapped[Optional[str]] = mapped_column(String(32))
+    battery_percent: Mapped[Optional[int]] = mapped_column(Integer)
+    network_type: Mapped[Optional[str]] = mapped_column(String(32))
+    last_ip: Mapped[Optional[str]] = mapped_column(String(64))
+    last_latitude: Mapped[Optional[float]] = mapped_column(Float)
+    last_longitude: Mapped[Optional[float]] = mapped_column(Float)
+    last_location_accuracy: Mapped[Optional[float]] = mapped_column(Float)
+    last_location_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_location_source: Mapped[Optional[str]] = mapped_column(String(32))
+    location_sharing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    last_heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class GuardEvent(Base):
+    __tablename__ = "guard_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    device_id: Mapped[str] = mapped_column(ForeignKey("guard_devices.id", ondelete="CASCADE"), index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    incident_id: Mapped[Optional[str]] = mapped_column(ForeignKey("incidents.id", ondelete="SET NULL"), index=True)
+    client_event_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    severity: Mapped[str] = mapped_column(String(24), default="info")
+    source: Mapped[Optional[str]] = mapped_column(String(32))
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    latitude: Mapped[Optional[float]] = mapped_column(Float)
+    longitude: Mapped[Optional[float]] = mapped_column(Float)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GuardCommand(Base):
+    __tablename__ = "guard_commands"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    device_id: Mapped[str] = mapped_column(ForeignKey("guard_devices.id", ondelete="CASCADE"), index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    command: Mapped[str] = mapped_column(String(48), nullable=False)
+    payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    requested_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    acknowledged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    result: Mapped[Optional[str]] = mapped_column(String(255))
+    last_error: Mapped[Optional[str]] = mapped_column(String(255))
+
+
 Index("ix_incidents_user_status", Incident.user_id, Incident.status)
+Index("ix_guard_events_device_occurred", GuardEvent.device_id, GuardEvent.occurred_at)
+Index("ix_guard_commands_device_status", GuardCommand.device_id, GuardCommand.status)

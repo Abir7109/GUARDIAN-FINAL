@@ -19,3 +19,16 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Guardian AI release rules
+-keepattributes *Annotation*,InnerClasses,Signature,Exceptions,SourceFile,LineNumberTable
+
+# Retrofit/Moshi DTOs and API interfaces are referenced reflectively by codegen.
+-keep class com.example.data.remote.** { *; }
+-keep @com.squareup.moshi.JsonClass class * { *; }
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}
+
+# Keep coroutine continuation names used by Retrofit suspend adapters.
+-keep,allowobfuscation,allowshrinking class kotlin.coroutines.Continuation

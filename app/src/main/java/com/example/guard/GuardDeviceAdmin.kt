@@ -1,0 +1,55 @@
+package com.example.guard
+
+import android.app.KeyguardManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.os.Build
+import android.util.Log
+
+object GuardDeviceAdmin {
+    private const val TAG = "GuardDeviceAdmin"
+
+    fun component(context: Context): ComponentName =
+        ComponentName(context, GuardDeviceAdminReceiver::class.java)
+
+    fun isActive(context: Context): Boolean {
+        return try {
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                ?: return false
+            dpm.isAdminActive(component(context))
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read device admin state", e)
+            false
+        }
+    }
+
+    fun hasSecureLock(context: Context): Boolean {
+        return try {
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                km.isDeviceSecure
+            } else {
+                @Suppress("DEPRECATION")
+                km.isKeyguardSecure
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read secure lock state", e)
+            false
+        }
+    }
+
+    fun lockNow(context: Context): Boolean {
+        if (!hasSecureLock(context) || !isActive(context)) return false
+        return try {
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                ?: return false
+            dpm.lockNow()
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to lock device", e)
+            false
+        }
+    }
+}

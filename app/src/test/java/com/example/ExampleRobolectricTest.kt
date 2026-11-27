@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -189,6 +190,10 @@ class ExampleRobolectricTest {
 
         if (composeRule.onAllNodesWithTag("offline_workspace_button").fetchSemanticsNodes().isNotEmpty()) {
             composeRule.onNodeWithTag("offline_workspace_button").performScrollTo().performClick()
+            composeRule.waitUntil(5000) {
+                composeRule.onAllNodesWithTag("guard_setup_screen").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithContentDescription("Back").performClick()
             composeRule.waitUntil(5000) {
                 composeRule.onAllNodesWithTag("nav_home").fetchSemanticsNodes().isNotEmpty()
             }

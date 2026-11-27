@@ -1,0 +1,35 @@
+package com.example.guard
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.provider.Telephony
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+class GuardSmsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        val pending = goAsync()
+        val body = try {
+            val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
+            val sender = messages.firstOrNull()?.originatingAddress
+            val text = messages.joinToString(separator = "") { it.messageBody ?: "" }
+            if (sender.isNullOrBlank() || text.isBlank()) null else text to sender
+        } catch (_: Exception) {
+            null
+        }
+        if (body == null) {
+            pending.finish()
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                GuardTriggerManager.onSmsReceived(context, body.first, body.second)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}

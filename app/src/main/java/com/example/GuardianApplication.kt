@@ -4,9 +4,14 @@ import android.app.Application
 import com.example.data.local.GuardianDatabase
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.repository.GuardianRepository
+import com.example.guard.GuardController
+import com.example.guard.GuardPreferencesRepository
+import com.example.guard.GuardRuntimeStore
+import com.example.guard.GuardTelemetryWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 class GuardianApplication : Application() {
@@ -18,14 +23,27 @@ class GuardianApplication : Application() {
         private set
     lateinit var repository: GuardianRepository
         private set
+    lateinit var guardPreferencesRepository: GuardPreferencesRepository
+        private set
 
     override fun onCreate() {
         super.onCreate()
         database = GuardianDatabase.getInstance(this)
         preferencesRepository = UserPreferencesRepository(this)
         repository = GuardianRepository(this, database, preferencesRepository)
+        guardPreferencesRepository = GuardPreferencesRepository(this)
+        GuardRuntimeStore(this).hydrateRuntimeState()
+        appScope.launch {
+            GuardTelemetryWorker.schedulePeriodic(this@GuardianApplication)
+            GuardTelemetryWorker.enqueue(this@GuardianApplication)
+        }
         appScope.launch {
             repository.ensureSeeded()
+        }
+        appScope.launch {
+            guardPreferencesRepository.settingsFlow.collect { settings ->
+                GuardController.setArmed(settings.armed)
+            }
         }
     }
 }

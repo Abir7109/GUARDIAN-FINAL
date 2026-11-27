@@ -1,4 +1,5 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -8,6 +9,23 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val localProperties = Properties().apply {
+  val file = rootProject.file("local.properties")
+  if (file.exists()) {
+    file.inputStream().use { load(it) }
+  }
+}
+
+fun localOrEnv(localKey: String, envKey: String): String? =
+  localProperties.getProperty(localKey)?.takeIf { it.isNotBlank() }
+    ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
+
+val debugBackendUrl =
+  localOrEnv("guardian.backend.url.debug", "GUARDIAN_BACKEND_URL_DEBUG") ?: "http://10.0.2.2:8000"
+val releaseBackendUrl =
+  localOrEnv("guardian.backend.url.release", "GUARDIAN_BACKEND_URL_RELEASE")
+    ?: "https://guardian-api.onrender.com"
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,10 +34,9 @@ android {
     applicationId = "com.aistudio.guardianai.bdrxmk"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1.0"
 
-    buildConfigField("String", "BACKEND_BASE_URL", "\"http://10.0.2.2:8000\"")
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -27,33 +44,30 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val keystorePath = localOrEnv("guardian.keystore.path", "KEYSTORE_PATH")
+        ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
-    }
-    create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+      storePassword = localOrEnv("guardian.keystore.storePassword", "STORE_PASSWORD")
+      keyAlias = localOrEnv("guardian.keystore.keyAlias", "KEY_ALIAS") ?: "upload"
+      keyPassword = localOrEnv("guardian.keystore.keyPassword", "KEY_PASSWORD")
     }
   }
 
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      buildConfigField("String", "BACKEND_BASE_URL", "\"$releaseBackendUrl\"")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Use AGP's auto-generated debug keystore (~/.android/debug.keystore).
+      // The repository intentionally does not ship a debug.keystore.
+      buildConfigField("String", "BACKEND_BASE_URL", "\"$debugBackendUrl\"")
     }
   }
   compileOptions {

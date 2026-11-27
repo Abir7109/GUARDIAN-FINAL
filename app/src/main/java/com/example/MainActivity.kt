@@ -49,7 +49,10 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +60,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -77,11 +81,14 @@ import com.example.ui.screens.ActivityScreen
 import com.example.ui.screens.AssistantScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.EmergencyScreen
+import com.example.ui.screens.GuardScreen
+import com.example.ui.screens.GuardSetupScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncidentDetailScreen
 import com.example.ui.screens.IncidentsScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.guard.GuardServiceController
 import com.example.ui.screens.ResourcesDirectoryScreen
 import com.example.ui.screens.TrustedContactsScreen
 import com.example.ui.theme.ButterYellow
@@ -103,6 +110,8 @@ object GuardianRoutes {
     const val CHECKLIST = "checklist"
     const val CONTACTS = "contacts"
     const val RESOURCES = "resources"
+    const val GUARD = "guard"
+    const val GUARD_SETUP = "guard_setup"
     const val INCIDENT_DETAIL = "incident_detail/{incidentId}"
 
     fun incidentDetail(id: String) = "incident_detail/$id"
@@ -135,12 +144,22 @@ fun GuardianAppRoot(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val banner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val app = LocalContext.current.applicationContext as GuardianApplication
+    val guardPrefs by app.guardPreferencesRepository.settingsFlow
+        .collectAsStateWithLifecycle(initialValue = null)
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(banner) {
         if (!banner.isNullOrBlank()) {
             snackbarHostState.showSnackbar(banner!!)
             viewModel.clearBanner()
+        }
+    }
+
+    LaunchedEffect(guardPrefs?.armed, guardPrefs?.autoStart) {
+        val guard = guardPrefs ?: return@LaunchedEffect
+        if (guard.armed && guard.autoStart) {
+            GuardServiceController.startProtection(app)
         }
     }
 
@@ -169,6 +188,21 @@ fun GuardianAppRoot(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: GuardianRoutes.HOME
     val bn = state.prefs.language == "bn"
+    var autoSetupPrompted by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(guardPrefs, currentRoute) {
+        val guard = guardPrefs ?: return@LaunchedEffect
+        if (
+            !autoSetupPrompted &&
+            currentRoute == GuardianRoutes.HOME &&
+            (!guard.setupComplete || !guard.hasPin)
+        ) {
+            autoSetupPrompted = true
+            navController.navigate(GuardianRoutes.GUARD_SETUP) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     val tabs = remember {
         listOf(
@@ -276,10 +310,9 @@ fun GuardianAppRoot(
                                         state = state,
                                         onOpenEmergency = { navigateTop(GuardianRoutes.EMERGENCY) },
                                         onOpenIncident = { id -> navController.navigate(GuardianRoutes.incidentDetail(id)) },
-                                        onOpenChecklist = { navController.navigate(GuardianRoutes.CHECKLIST) },
                                         onOpenContacts = { navController.navigate(GuardianRoutes.CONTACTS) },
-                                        onOpenResources = { navController.navigate(GuardianRoutes.RESOURCES) },
-                                        onOpenAssistant = { navController.navigate(GuardianRoutes.ASSISTANT) },
+                                        onOpenGuardSetup = { navController.navigate(GuardianRoutes.GUARD_SETUP) },
+                                        onOpenGuard = { navController.navigate(GuardianRoutes.GUARD) },
                                         onSyncNow = { viewModel.triggerSyncNow() },
                                     )
                                 }
@@ -311,6 +344,21 @@ fun GuardianAppRoot(
                                         onOpenChecklist = { navController.navigate(GuardianRoutes.CHECKLIST) },
                                         onOpenContacts = { navController.navigate(GuardianRoutes.CONTACTS) },
                                         onOpenResources = { navController.navigate(GuardianRoutes.RESOURCES) },
+                                        onOpenGuard = { navController.navigate(GuardianRoutes.GUARD) },
+                                    )
+                                }
+                                composable(GuardianRoutes.GUARD) {
+                                    GuardScreen(
+                                        bn = bn,
+                                        onBack = { navController.popBackStack() },
+                                        onOpenSetup = { navController.navigate(GuardianRoutes.GUARD_SETUP) },
+                                    )
+                                }
+                                composable(GuardianRoutes.GUARD_SETUP) {
+                                    GuardSetupScreen(
+                                        bn = bn,
+                                        onBack = { navController.popBackStack() },
+                                        onDone = { navController.popBackStack() },
                                     )
                                 }
                                 composable(

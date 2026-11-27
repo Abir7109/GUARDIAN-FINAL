@@ -14,6 +14,7 @@ import com.example.data.remote.GuardianApiService
 import com.example.data.remote.SyncBatchReq
 import com.example.data.remote.SyncOutboxItemDto
 import kotlinx.coroutines.flow.first
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -49,7 +50,7 @@ class IncidentSyncWorker(
                 val keys = obj.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
-                    map[k] = obj.opt(k)
+                    map[k] = toPlainValue(obj.opt(k))
                 }
             }
             SyncOutboxItemDto(
@@ -68,6 +69,23 @@ class IncidentSyncWorker(
                 if (doneIds.isNotEmpty()) {
                     outboxDao.markSynced(doneIds)
                 }
+                val doneSet = doneIds.toSet()
+                fun outboxCid(item: com.example.data.local.SyncOutboxEntity): String? {
+                    if (item.entityType != "incident_upsert") return null
+                    return runCatching {
+                        JSONObject(item.payloadJson).optString("client_incident_id").ifBlank { null }
+                    }.getOrNull()
+                }
+                val pendingUpsertCids = pending.mapNotNull(::outboxCid).toSet()
+                val syncedUpsertCids = pending
+                    .filter { it.clientEventId in doneSet }
+                    .mapNotNull(::outboxCid)
+                    .toSet()
+                body?.incidentIdMap.orEmpty().forEach { (cid, serverId) ->
+                    if (cid !in pendingUpsertCids || cid in syncedUpsertCids) {
+                        runCatching { db.incidentDao().markIncidentSynced(cid, serverId) }
+                    }
+                }
                 UserPreferencesRepository(applicationContext).setLastSync(System.currentTimeMillis())
                 Result.success()
             } else {
@@ -80,6 +98,18 @@ class IncidentSyncWorker(
             }
             Result.retry()
         }
+    }
+
+    private fun toPlainValue(value: Any?): Any? = when (value) {
+        is JSONArray -> List(value.length()) { index -> toPlainValue(value.opt(index)) }
+        is JSONObject -> buildMap {
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, toPlainValue(value.opt(key)))
+            }
+        }
+        else -> value
     }
 
     companion object {

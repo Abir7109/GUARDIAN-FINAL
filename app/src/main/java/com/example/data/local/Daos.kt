@@ -21,8 +21,14 @@ interface IncidentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertIncident(incident: IncidentEntity)
 
+    @Query("UPDATE incidents SET serverId = :serverId, syncStatus = 'synced' WHERE id = :id")
+    suspend fun markIncidentSynced(id: String, serverId: String)
+
     @Query("SELECT * FROM incident_events WHERE incidentId = :incidentId ORDER BY eventTimestampMillis ASC")
     fun observeEventsForIncident(incidentId: String): Flow<List<IncidentEventEntity>>
+
+    @Query("SELECT * FROM incident_events WHERE incidentId = :incidentId ORDER BY eventTimestampMillis ASC")
+    suspend fun getEventsForIncident(incidentId: String): List<IncidentEventEntity>
 
     @Query("SELECT * FROM incident_events ORDER BY eventTimestampMillis DESC LIMIT 50")
     fun observeRecentEvents(): Flow<List<IncidentEventEntity>>

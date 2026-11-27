@@ -35,6 +35,9 @@ def setup_test_db():
     finally:
         db.close()
     yield
+    # Dispose the SQLAlchemy pool before deleting the SQLite file so Windows
+    # releases the file handle between module runs.
+    engine.dispose()
     if db_path.exists():
         db_path.unlink()
 
@@ -156,6 +159,34 @@ def test_full_13_step_workflow_and_security(client: TestClient):
     s2 = client.post("/api/v1/sync/outbox", headers=_auth_header(user_token), json=sync_payload)
     assert s2.status_code == 200
     assert s2.json()["deduplicated_ids"] == ["outbox-ev-001"]
+    # Deduplicated syncs still return the client -> server incident mapping.
+    assert s2.json()["incident_id_map"] == {"offline-inc-001": inc_id}
+
+    # Offline incident edits propagate on sync and return the server id mapping.
+    sync_upsert = {
+        "items": [
+            {
+                "client_event_id": "outbox-up-001",
+                "entity_type": "incident_upsert",
+                "payload": {
+                    "client_incident_id": "offline-inc-001",
+                    "title": "Phone snatched near Farmgate",
+                    "description": "My Samsung Galaxy A54 with a Grameenphone SIM was snatched at Farmgate Bus Stand.",
+                    "status": "active",
+                    "device_brand": "Samsung",
+                    "device_model": "Galaxy A54",
+                },
+                "original_timestamp": "2026-11-16T12:00:00Z",
+            }
+        ]
+    }
+    s3 = client.post("/api/v1/sync/outbox", headers=_auth_header(user_token), json=sync_upsert)
+    assert s3.status_code == 200
+    assert s3.json()["processed_ids"] == ["outbox-up-001"]
+    assert s3.json()["incident_id_map"] == {"offline-inc-001": inc_id}
+    fetched = client.get(f"/api/v1/incidents/{inc_id}", headers=_auth_header(user_token))
+    assert fetched.status_code == 200
+    assert "Grameenphone" in fetched.json()["description"]
 
     # 5. User completes protection checklist steps
     cl = client.get("/api/v1/protection/checklist", headers=_auth_header(user_token))
@@ -317,6 +348,326 @@ def test_ml_inference_and_nlp_extract(client: TestClient):
         data = valid_vec.json()
         assert "predicted_activity" in data
         assert "xai_top_signals" in data
+
+
+def test_guard_live_map_location_and_case_file_flow(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_token = admin_login.json()["access_token"]
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "guard-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Guard Owner",
+        },
+    )
+    assert reg.status_code == 201
+    user_token = reg.json()["access_token"]
+
+    inc_resp = client.post(
+        "/api/v1/incidents",
+        headers=_auth_header(user_token),
+        json={
+            "client_incident_id": "guard-offline-001",
+            "category": "suspected_theft",
+            "status": "active",
+            "title": "Guard emergency incident",
+            "description": "My phone was taken while walking near Dhanmondi Lake at 9 PM.",
+            "location": {
+                "location_label": "Dhanmondi Lake, Dhaka",
+                "latitude": 23.7465,
+                "longitude": 90.3760,
+                "accuracy_meters": 12.0,
+                "consent_granted": True,
+            },
+        },
+    )
+    assert inc_resp.status_code == 201, inc_resp.text
+    inc_id = inc_resp.json()["id"]
+
+    fingerprint = "guard-device-fingerprint-0001"
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=_auth_header(user_token),
+        json={
+            "device_fingerprint": fingerprint,
+            "label": "Guard test phone",
+            "manufacturer": "Google",
+            "brand": "Google",
+            "model": "Pixel 7",
+            "armed": True,
+            "protection_service_running": True,
+            "location_sharing": False,
+        },
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    device_id = heartbeat.json()["device_id"]
+
+    ping = client.post(
+        "/api/v1/guard/location",
+        headers=_auth_header(user_token),
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.7501,
+            "longitude": 90.3802,
+            "accuracy_meters": 8.5,
+            "source": "routine",
+        },
+    )
+    assert ping.status_code == 200, ping.text
+    assert ping.json()["status"] == "accepted"
+
+    devices = client.get("/api/v1/admin/guard/devices", headers=_auth_header(admin_token))
+    assert devices.status_code == 200
+    device = next(item for item in devices.json() if item["id"] == device_id)
+    assert device["last_latitude"] == pytest.approx(23.7501)
+    assert device["last_longitude"] == pytest.approx(90.3802)
+    assert device["last_location_source"] == "routine"
+    assert device["location_sharing"] is True
+    assert device["location_age_seconds"] is not None
+
+    live = client.get("/api/v1/admin/guard/live-map", headers=_auth_header(admin_token))
+    assert live.status_code == 200
+    live_device = next(item for item in live.json()["devices"] if item["id"] == device_id)
+    assert live_device["latitude"] == pytest.approx(23.7501)
+    assert live_device["armed"] is True
+
+    event_batch = client.post(
+        "/api/v1/guard/events",
+        headers=_auth_header(user_token),
+        json={
+            "device_fingerprint": fingerprint,
+            "events": [
+                {
+                    "client_event_id": "guard-event-0001",
+                    "event_type": "incident_created",
+                    "severity": "warning",
+                    "source": "guard_trigger",
+                    "note": "Guard alarm triggered; incident synced",
+                    "incident_id": inc_id,
+                    "latitude": 23.7512,
+                    "longitude": 90.3813,
+                }
+            ],
+        },
+    )
+    assert event_batch.status_code == 202, event_batch.text
+    assert event_batch.json()["accepted_ids"] == ["guard-event-0001"]
+
+    live_after_event = client.get(
+        "/api/v1/admin/guard/live-map", headers=_auth_header(admin_token)
+    )
+    assert live_after_event.status_code == 200
+    emergency = next(
+        item for item in live_after_event.json()["emergencies"] if item["incident_id"] == inc_id
+    )
+    assert emergency["latitude"] == pytest.approx(23.7512)
+    assert emergency["case_file_status"] == "pending"
+
+    sync = client.post(
+        "/api/v1/sync/outbox",
+        headers=_auth_header(user_token),
+        json={
+            "items": [
+                {
+                    "client_event_id": "guard-casefile-0001",
+                    "entity_type": "incident_case_file",
+                    "payload": {
+                        "client_incident_id": "guard-offline-001",
+                        "trigger_source": "guard_emergency",
+                        "generated_at": "2026-11-27T10:00:00Z",
+                        "draft_text": (
+                            "[DRAFT ONLY — NOT AN OFFICIALLY SUBMITTED GENERAL DIARY]\n\n"
+                            "Subject: On-device guard case file\n"
+                            "Narrative: Phone taken near Dhanmondi Lake."
+                        ),
+                        "missing_information": ["device_invoice"],
+                        "timeline_count": 1,
+                    },
+                    "original_timestamp": "2026-11-27T10:00:00Z",
+                }
+            ]
+        },
+    )
+    assert sync.status_code == 200, sync.text
+    assert sync.json()["processed_ids"] == ["guard-casefile-0001"]
+
+    case_files = client.get("/api/v1/admin/case-files", headers=_auth_header(admin_token))
+    assert case_files.status_code == 200
+    case_file = next(item for item in case_files.json() if item["incident_id"] == inc_id)
+    assert case_file["source"] == "backend_ai"
+    assert case_file["case_file_status"] == "ai_enhanced"
+    assert case_file["is_official_gd"] is False
+
+    detail = client.get(
+        f"/api/v1/admin/incidents/{inc_id}/case-file",
+        headers=_auth_header(admin_token),
+    )
+    assert detail.status_code == 200
+    detail_body = detail.json()
+    assert "DRAFT ONLY" in detail_body["draft_text"]
+    assert detail_body["is_official_gd"] is False
+    assert detail_body["coordinates"]["latitude"] == pytest.approx(23.7465)
+    assert detail_body["coordinates"]["longitude"] == pytest.approx(90.3760)
+    assert any(
+        event["event_type"] == "case_file_generated" for event in detail_body["timeline"]
+    )
+
+    owner_view = client.get(f"/api/v1/incidents/{inc_id}", headers=_auth_header(user_token))
+    assert owner_view.status_code == 200
+    assert "23.7465" not in owner_view.text
+
+
+def test_guard_command_center_permissions_and_cancel(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    admin_token = admin_login.json()["access_token"]
+
+    reviewer_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "guard-reviewer@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Guard Reviewer",
+        },
+    )
+    assert reviewer_reg.status_code == 201
+    reviewer_id = reviewer_reg.json()["user_id"]
+    reviewer_token = reviewer_reg.json()["access_token"]
+
+    role_update = client.patch(
+        f"/api/v1/admin/users/{reviewer_id}/role",
+        headers=_auth_header(admin_token),
+        json={"role": "reviewer"},
+    )
+    assert role_update.status_code == 200
+
+    fingerprint = "guard-device-fingerprint-0001"
+    devices = client.get("/api/v1/admin/guard/devices", headers=_auth_header(admin_token))
+    device_id = next(
+        item["id"] for item in devices.json() if item["label"] == "Guard test phone"
+    )
+
+    missing_reason = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=_auth_header(reviewer_token),
+        json={"device_id": device_id, "command": "request_checkin"},
+    )
+    assert missing_reason.status_code == 422
+
+    reviewer_ping = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=_auth_header(reviewer_token),
+        json={
+            "device_id": device_id,
+            "command": "request_location_ping",
+            "reason": "Reviewer should not be able to force a location ping",
+        },
+    )
+    assert reviewer_ping.status_code == 403
+
+    reviewer_checkin = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=_auth_header(reviewer_token),
+        json={
+            "device_id": device_id,
+            "command": "request_checkin",
+            "reason": "Confirm the owner is safe after the guard alarm",
+        },
+    )
+    assert reviewer_checkin.status_code == 201, reviewer_checkin.text
+    checkin_id = reviewer_checkin.json()["id"]
+
+    admin_ping = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=_auth_header(admin_token),
+        json={
+            "device_id": device_id,
+            "command": "request_location_ping",
+            "reason": "Active emergency requires a fresh location fix",
+        },
+    )
+    assert admin_ping.status_code == 201, admin_ping.text
+
+    pending = client.get(
+        f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
+        headers=_auth_header(
+            client.post(
+                "/api/v1/auth/login",
+                json={"email": "guard-owner@example.com", "password": "StrongPassword!2026"},
+            ).json()["access_token"]
+        ),
+    )
+    assert pending.status_code == 200
+    pending_ids = {item["id"] for item in pending.json()["commands"]}
+    assert checkin_id in pending_ids
+
+    history = client.get(
+        f"/api/v1/admin/guard/commands?device_id={device_id}",
+        headers=_auth_header(admin_token),
+    )
+    assert history.status_code == 200
+    checkin_entry = next(item for item in history.json() if item["id"] == checkin_id)
+    assert checkin_entry["reason"] == "Confirm the owner is safe after the guard alarm"
+    assert checkin_entry["status"] == "pending"
+
+    cancelled = client.post(
+        f"/api/v1/admin/guard/commands/{checkin_id}/cancel",
+        headers=_auth_header(reviewer_token),
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+    cancel_again = client.post(
+        f"/api/v1/admin/guard/commands/{checkin_id}/cancel",
+        headers=_auth_header(reviewer_token),
+    )
+    assert cancel_again.status_code == 409
+
+    case_files = client.get("/api/v1/admin/case-files", headers=_auth_header(admin_token))
+    incident_id = next(
+        item["incident_id"]
+        for item in case_files.json()
+        if item["incident_id"] and item["incident_title"] == "Guard emergency incident"
+    )
+    reviewer_regenerate = client.post(
+        f"/api/v1/admin/case-files/{incident_id}/regenerate",
+        headers=_auth_header(reviewer_token),
+    )
+    assert reviewer_regenerate.status_code == 403
+
+    admin_regenerate = client.post(
+        f"/api/v1/admin/case-files/{incident_id}/regenerate",
+        headers=_auth_header(admin_token),
+    )
+    assert admin_regenerate.status_code == 202
+    assert admin_regenerate.json()["status"] == "queued"
+
+
+def test_production_config_validation():
+    from cryptography.fernet import Fernet
+
+    from app.core.config import Settings
+
+    insecure = Settings(app_env="production", _env_file=None)
+    with pytest.raises(RuntimeError, match="Insecure production configuration"):
+        insecure.validate_for_environment()
+
+    secure = Settings(
+        app_env="production",
+        _env_file=None,
+        jwt_secret="x" * 48,
+        field_encryption_key=Fernet.generate_key().decode(),
+        database_url="postgresql+psycopg://guardian:strong-password@db:5432/guardian",
+    )
+    secure.validate_for_environment()
 
 
 def test_llm_provider_fallback_behavior():

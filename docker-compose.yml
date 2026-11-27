@@ -33,7 +33,8 @@ services:
       dockerfile: infrastructure/docker/backend.Dockerfile
     container_name: guardian-backend
     env_file:
-      - backend/.env.example
+      # Copy backend/.env.example to backend/.env and fill real secrets first.
+      - backend/.env
     environment:
       DATABASE_URL: postgresql+psycopg://guardian:guardian@postgres:5432/guardian_ai
       REDIS_URL: redis://redis:6379/0
@@ -56,7 +57,7 @@ services:
       dockerfile: ../infrastructure/docker/dashboard.Dockerfile
     container_name: guardian-dashboard
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
+      BACKEND_URL: http://backend:8000/api/v1
     ports:
       - "3000:3000"
     depends_on:

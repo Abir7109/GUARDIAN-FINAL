@@ -1,0 +1,315 @@
+package com.example.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.GuardianApplication
+import com.example.data.local.GuardEventEntity
+import com.example.guard.GuardConstants
+import com.example.guard.GuardController
+import com.example.guard.GuardEventLogger
+import com.example.guard.GuardLocationHelper
+import com.example.guard.GuardNotificationHelper
+import com.example.guard.GuardLockdownController
+import com.example.guard.GuardPermissionState
+import com.example.guard.GuardPermissions
+import com.example.guard.GuardRuntimeStore
+import com.example.guard.GuardServiceController
+import com.example.guard.GuardSettings
+import com.example.guard.GuardTriggerManager
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class GuardArmResult {
+    ARMED,
+    NEEDS_SETUP,
+    NEEDS_PERMISSIONS,
+    NEEDS_LOCATION_SERVICES,
+    NEEDS_SECURE_LOCK,
+}
+
+class GuardViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as GuardianApplication
+    private val repository = app.guardPreferencesRepository
+    private val runtimeStore = GuardRuntimeStore(app)
+    private val eventDao = app.database.guardEventDao()
+
+    val settings: StateFlow<GuardSettings> = repository.settingsFlow.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        GuardSettings(),
+    )
+
+    val events: StateFlow<List<GuardEventEntity>> = eventDao.observeRecent(100).stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        emptyList(),
+    )
+
+    val runtime: StateFlow<GuardController.RuntimeState> = GuardController.state
+
+    private val _permissions = MutableStateFlow(GuardPermissions.snapshot(application))
+    val permissions: StateFlow<GuardPermissionState> = _permissions.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    private val _pinLockedUntil = MutableStateFlow(runtimeStore.pinLockedUntilMillis)
+    val pinLockedUntil: StateFlow<Long> = _pinLockedUntil.asStateFlow()
+
+    fun refreshPermissions() {
+        _permissions.value = GuardPermissions.snapshot(getApplication())
+    }
+
+    fun dismissMessage() {
+        _message.value = null
+    }
+
+    fun clearPinLockoutMessage() {
+        runtimeStore.resetPinFailures()
+        _pinLockedUntil.value = 0L
+    }
+
+    fun savePin(pin: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val saved = repository.savePin(pin)
+            if (saved) {
+                _message.value = "Guard PIN saved"
+                GuardEventLogger.log(app, GuardEventLogger.Types.ARMED, "Guard PIN configured", actorRole = "owner")
+            } else {
+                _message.value = "PIN must be exactly 4 digits"
+            }
+            onResult(saved)
+        }
+    }
+
+    fun completeSetup(onDone: () -> Unit) {
+        viewModelScope.launch {
+            val current = repository.snapshot()
+            val perms = GuardPermissions.snapshot(app)
+            _permissions.value = perms
+            when {
+                !current.hasPin -> {
+                    _message.value = "Set a 4-digit Guard PIN before finishing setup"
+                }
+                !perms.coreReady -> {
+                    _message.value = "Grant SMS, location and notification access before finishing setup"
+                }
+                !perms.deviceLocationEnabled -> {
+                    _message.value = "Turn on device location before finishing setup"
+                }
+                !perms.secureLock -> {
+                    _message.value = "Set a secure screen lock before finishing setup"
+                }
+                else -> {
+                    if (current.triggerKeyword.isBlank()) repository.setTriggerKeyword("where are you")
+                    repository.setSetupComplete(true)
+                    onDone()
+                }
+            }
+        }
+    }
+
+    fun setTriggerKeyword(keyword: String) {
+        viewModelScope.launch {
+            repository.setTriggerKeyword(keyword)
+            _message.value = "Trigger keyword updated"
+        }
+    }
+
+    fun arm(onResult: (GuardArmResult) -> Unit = {}) {
+        viewModelScope.launch {
+            val current = repository.snapshot()
+            val perms = GuardPermissions.snapshot(app)
+            _permissions.value = perms
+            if (!current.setupComplete || !current.hasPin) {
+                _message.value = "Complete Guard setup before turning it on"
+                onResult(GuardArmResult.NEEDS_SETUP)
+                return@launch
+            }
+            if (!perms.coreReady) {
+                _message.value = "Grant SMS, location and notification access first"
+                GuardEventLogger.log(
+                    app,
+                    GuardEventLogger.Types.PERMISSION_MISSING,
+                    "Arming blocked because core permissions are missing",
+                    actorRole = "owner",
+                )
+                onResult(GuardArmResult.NEEDS_PERMISSIONS)
+                return@launch
+            }
+            if (!perms.deviceLocationEnabled) {
+                _message.value = "Turn on device location before turning on Guard"
+                GuardEventLogger.log(
+                    app,
+                    GuardEventLogger.Types.PERMISSION_MISSING,
+                    "Arming blocked because device location is off",
+                    actorRole = "owner",
+                )
+                onResult(GuardArmResult.NEEDS_LOCATION_SERVICES)
+                return@launch
+            }
+            if (!perms.secureLock) {
+                _message.value = "Set a secure screen lock before turning on Guard"
+                GuardEventLogger.log(
+                    app,
+                    GuardEventLogger.Types.PERMISSION_MISSING,
+                    "Arming blocked because no secure system lock is configured",
+                    actorRole = "owner",
+                )
+                onResult(GuardArmResult.NEEDS_SECURE_LOCK)
+                return@launch
+            }
+            GuardNotificationHelper.createChannels(app)
+            repository.setArmed(true)
+            GuardController.setArmed(true)
+            GuardServiceController.startProtection(app)
+            GuardEventLogger.log(app, GuardEventLogger.Types.ARMED, "Guard armed", actorRole = "owner")
+            _message.value = "Guardian Guard armed"
+            onResult(GuardArmResult.ARMED)
+        }
+    }
+
+    fun disarm(pin: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = verifyPin(pin)
+            if (ok) {
+                repository.setArmed(false)
+                GuardController.setArmed(false)
+                GuardServiceController.stopProtection(app)
+                GuardLockdownController.release(app)
+                GuardTriggerManager.clearCooldown()
+                GuardEventLogger.log(app, GuardEventLogger.Types.DISARMED, "Guard disarmed", actorRole = "owner")
+                _message.value = "Guardian Guard disarmed"
+            }
+            onResult(ok)
+        }
+    }
+
+    fun stopAlarm(pin: String, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = verifyPin(pin)
+            if (ok) {
+                GuardLockdownController.release(app)
+                GuardEventLogger.log(app, GuardEventLogger.Types.SIREN_STOPPED, "Alarm stopped with PIN", actorRole = "owner")
+                _message.value = "Alarm stopped"
+            }
+            onResult(ok)
+        }
+    }
+
+    private suspend fun verifyPin(pin: String): Boolean {
+        val now = System.currentTimeMillis()
+        val lockedUntil = maxOf(_pinLockedUntil.value, runtimeStore.pinLockedUntilMillis)
+        if (lockedUntil > now) {
+            _pinLockedUntil.value = lockedUntil
+            val seconds = ((lockedUntil - now) / 1000L).coerceAtLeast(1L)
+            _message.value = "Too many attempts. Try again in ${seconds}s."
+            return false
+        }
+        val ok = repository.verifyPin(pin)
+        if (ok) {
+            runtimeStore.resetPinFailures()
+            _pinLockedUntil.value = 0L
+            GuardEventLogger.log(app, GuardEventLogger.Types.PIN_SUCCESS, "Guard PIN accepted", actorRole = "owner")
+        } else {
+            val failure = runtimeStore.registerPinFailure(now)
+            GuardEventLogger.log(
+                app,
+                GuardEventLogger.Types.PIN_FAILED,
+                "Guard PIN rejected (attempt ${failure.attempts}/${GuardConstants.MAX_PIN_ATTEMPTS})",
+            )
+            if (failure.lockedUntilMillis > 0L) {
+                _pinLockedUntil.value = failure.lockedUntilMillis
+                GuardEventLogger.log(app, GuardEventLogger.Types.PIN_LOCKOUT, "Guard PIN temporarily locked")
+                _message.value = "Too many attempts. Locked for 30 seconds."
+            } else {
+                _message.value = "Incorrect PIN"
+            }
+        }
+        return ok
+    }
+
+    fun setSensorSim(enabled: Boolean) {
+        viewModelScope.launch { repository.setSensorSim(enabled) }
+    }
+
+    fun setAutoStart(enabled: Boolean) {
+        viewModelScope.launch { repository.setAutoStart(enabled) }
+    }
+
+    fun setLocationReplyEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setLocationReplyEnabled(enabled) }
+    }
+
+    fun setSafeZoneEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val current = repository.snapshot()
+            if (!enabled) {
+                repository.setSafeZone(false, current.safeZoneLat, current.safeZoneLng, current.safeZoneRadiusMeters)
+                _message.value = "Safe zone disabled"
+                return@launch
+            }
+            if (current.safeZoneLat != 0.0 || current.safeZoneLng != 0.0) {
+                repository.setSafeZone(true, current.safeZoneLat, current.safeZoneLng, current.safeZoneRadiusMeters)
+                _message.value = "Safe zone enabled"
+                return@launch
+            }
+            val location = GuardLocationHelper.getCurrentLocation(app)
+            if (location == null) {
+                _message.value = "Could not get a location fix. Move outdoors and try again."
+            } else {
+                repository.setSafeZone(true, location.latitude, location.longitude, current.safeZoneRadiusMeters)
+                _message.value = "Safe zone saved at your current location"
+            }
+        }
+    }
+
+    fun setSafeZoneRadius(radiusMeters: Float) {
+        viewModelScope.launch {
+            val current = repository.snapshot()
+            repository.setSafeZone(
+                current.safeZoneEnabled,
+                current.safeZoneLat,
+                current.safeZoneLng,
+                radiusMeters,
+            )
+        }
+    }
+
+    fun updateSafeZoneToCurrentLocation() {
+        viewModelScope.launch {
+            val current = repository.snapshot()
+            val location = GuardLocationHelper.getCurrentLocation(app)
+            if (location == null) {
+                _message.value = "Could not get a location fix. Move outdoors and try again."
+            } else {
+                repository.setSafeZone(
+                    true,
+                    location.latitude,
+                    location.longitude,
+                    current.safeZoneRadiusMeters,
+                )
+                _message.value = "Safe zone centered on your current location"
+            }
+        }
+    }
+
+    fun testSiren() {
+        viewModelScope.launch {
+            GuardTriggerManager.testSiren(app)
+            _message.value = "Testing siren for 10 seconds"
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            eventDao.clear()
+            _message.value = "Guard history cleared"
+        }
+    }
+}

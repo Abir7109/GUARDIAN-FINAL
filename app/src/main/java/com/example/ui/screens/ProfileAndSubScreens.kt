@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -109,6 +110,7 @@ fun ProfileScreen(
     onOpenChecklist: () -> Unit,
     onOpenContacts: () -> Unit,
     onOpenResources: () -> Unit,
+    onOpenGuard: () -> Unit,
 ) {
     val bn = state.prefs.language == "bn"
     var showVaultDialog by remember { mutableStateOf(false) }
@@ -320,10 +322,18 @@ fun ProfileScreen(
                 ProfileActionRow(
                     icon = Icons.AutoMirrored.Outlined.MenuBook,
                     badgeColor = SageGreenSoft,
-                    title = if (bn) "যাচাইকৃত বাংলাদেশি সহায়তা ডিরেক্টরি" else "Verified Bangladesh Resources",
+                    title = if (bn) "যাচাইকৃত বাংলাদেশি সহায়তা ডিরেক্টরি" else "Verified Bangladesh Resources",
                     subtitle = if (bn) "999, Online GD, BTRC/NEIR, মোবাইল অপারেটর ও MFS" else "999, Online GD, BTRC, GP/Robi/BL, bKash/Nagad/Rocket",
                     tag = "profile_resources_row",
                     onClick = onOpenResources,
+                )
+                ProfileActionRow(
+                    icon = Icons.Outlined.Shield,
+                    badgeColor = PastelPinkSoft,
+                    title = if (bn) "Guardian Guard সক্রিয় সুরক্ষা" else "Guardian Guard Active Defence",
+                    subtitle = if (bn) "সাইরেন, পিন লক, থেফট সেন্সর ও অফলাইন লোকেশন" else "Siren, PIN lock, theft sensors & offline location",
+                    tag = "profile_guard_row",
+                    onClick = onOpenGuard,
                 )
             }
         }

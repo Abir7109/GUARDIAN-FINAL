@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query
+from datetime import datetime, timedelta, timezone
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -12,21 +12,50 @@ from app.ml.inference import MLInferenceService
 from app.models.entities import (
     AIInteraction,
     AuditLog,
+    GuardCommand,
+    GuardDevice,
+    GuardEvent,
     Incident,
     IncidentEvent,
     KnowledgeDocument,
     ModelPrediction,
+    ReportDraft,
     ReportReview,
     SyncEvent,
     User,
 )
 from app.rag.pipeline import HybridRAGPipeline
-from app.schemas.dto import AdminReviewRequest, KnowledgeDocCreate, RoleUpdateRequest
+from app.schemas.dto import (
+    AdminGuardCommandCreate,
+    AdminReviewRequest,
+    KnowledgeDocCreate,
+    RoleUpdateRequest,
+)
 from app.services.audit import record_audit
+from app.services.case_file import (
+    build_structured_payload,
+    case_file_status,
+    decrypt_incident_coordinates,
+    enhance_case_file,
+    latest_case_file,
+)
 
 router = APIRouter(prefix="/admin", tags=["Administration & Reviewer"])
 rag_pipeline = HybridRAGPipeline()
 ml_service = MLInferenceService()
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _age_seconds(now: datetime, value: datetime | None) -> int | None:
+    aware = _as_utc(value)
+    if aware is None:
+        return None
+    return max(0, int((now - aware).total_seconds()))
 
 
 @router.get("/dashboard")
@@ -73,6 +102,7 @@ def get_admin_dashboard(
         .all()
     )
     total_syncs = db.query(SyncEvent).count()
+    online_since = datetime.now(timezone.utc) - timedelta(minutes=10)
 
     return {
         "metrics": {
@@ -81,6 +111,17 @@ def get_admin_dashboard(
             "awaiting_review": awaiting_review,
             "closed_incidents": closed_incidents,
             "total_synced_outbox_events": total_syncs,
+            "guard_devices": db.query(GuardDevice).count(),
+            "guard_devices_online": (
+                db.query(GuardDevice)
+                .filter(GuardDevice.last_seen_at >= online_since)
+                .count()
+            ),
+            "guard_lockdowns_active": (
+                db.query(GuardDevice)
+                .filter(GuardDevice.lockdown_active.is_(True))
+                .count()
+            ),
         },
         "status_breakdown": by_status,
         "category_breakdown": by_category,
@@ -394,4 +435,443 @@ def list_audit_logs(
             "created_at": l.created_at.isoformat(),
         }
         for l in logs
+    ]
+
+
+@router.get("/guard/devices")
+def list_guard_devices(
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    devices = db.query(GuardDevice).order_by(GuardDevice.last_seen_at.desc()).all()
+    now = datetime.now(timezone.utc)
+    result = []
+    for device in devices:
+        owner = db.get(User, device.user_id)
+        age_seconds = _age_seconds(now, device.last_seen_at)
+        location_age_seconds = _age_seconds(now, device.last_location_at)
+        pending_commands = (
+            db.query(GuardCommand)
+            .filter(GuardCommand.device_id == device.id, GuardCommand.status == "pending")
+            .count()
+        )
+        result.append(
+            {
+                "id": device.id,
+                "user_id": device.user_id,
+                "user_email": owner.email if owner else None,
+                "user_name": owner.profile.full_name if owner and owner.profile else None,
+                "device_fingerprint": device.device_fingerprint,
+                "label": device.label,
+                "manufacturer": device.manufacturer,
+                "brand": device.brand,
+                "model": device.model,
+                "android_version": device.android_version,
+                "app_version": device.app_version,
+                "security_patch": device.security_patch,
+                "secure_lock": device.secure_lock,
+                "device_admin": device.device_admin,
+                "accessibility_enabled": device.accessibility_enabled,
+                "overlay_enabled": device.overlay_enabled,
+                "notification_listener": device.notification_listener,
+                "armed": device.armed,
+                "lockdown_active": device.lockdown_active,
+                "protection_service_running": device.protection_service_running,
+                "sim_state": device.sim_state,
+                "battery_percent": device.battery_percent,
+                "network_type": device.network_type,
+                "pending_commands": pending_commands,
+                "online": age_seconds is not None and age_seconds <= 600,
+                "seconds_since_seen": age_seconds,
+                "last_seen_at": device.last_seen_at.isoformat() if device.last_seen_at else None,
+                "last_heartbeat_at": (
+                    device.last_heartbeat_at.isoformat() if device.last_heartbeat_at else None
+                ),
+                "last_latitude": device.last_latitude,
+                "last_longitude": device.last_longitude,
+                "last_location_accuracy": device.last_location_accuracy,
+                "last_location_at": (
+                    device.last_location_at.isoformat() if device.last_location_at else None
+                ),
+                "last_location_source": device.last_location_source,
+                "location_sharing": device.location_sharing,
+                "location_age_seconds": location_age_seconds,
+            }
+        )
+    return result
+
+
+@router.get("/guard/live-map")
+def get_guard_live_map(
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    devices = db.query(GuardDevice).order_by(GuardDevice.last_seen_at.desc()).all()
+    device_items = []
+    for device in devices:
+        owner = db.get(User, device.user_id)
+        age_seconds = _age_seconds(now, device.last_seen_at)
+        device_items.append(
+            {
+                "id": device.id,
+                "user_id": device.user_id,
+                "user_email": owner.email if owner else None,
+                "user_name": owner.profile.full_name if owner and owner.profile else None,
+                "label": device.label,
+                "brand": device.brand,
+                "model": device.model,
+                "online": age_seconds is not None and age_seconds <= 600,
+                "armed": device.armed,
+                "lockdown_active": device.lockdown_active,
+                "battery_percent": device.battery_percent,
+                "network_type": device.network_type,
+                "sim_state": device.sim_state,
+                "location_sharing": device.location_sharing,
+                "latitude": device.last_latitude,
+                "longitude": device.last_longitude,
+                "accuracy_meters": device.last_location_accuracy,
+                "location_source": device.last_location_source,
+                "last_location_at": (
+                    device.last_location_at.isoformat() if device.last_location_at else None
+                ),
+                "location_age_seconds": _age_seconds(now, device.last_location_at),
+                "last_seen_at": device.last_seen_at.isoformat() if device.last_seen_at else None,
+                "seconds_since_seen": age_seconds,
+            }
+        )
+
+    cutoff = now - timedelta(minutes=30)
+    recent_events = (
+        db.query(GuardEvent)
+        .filter(GuardEvent.occurred_at >= cutoff, GuardEvent.incident_id.isnot(None))
+        .order_by(GuardEvent.occurred_at.desc())
+        .limit(200)
+        .all()
+    )
+    emergencies: dict[str, dict] = {}
+    for event in recent_events:
+        if not event.incident_id or event.incident_id in emergencies:
+            continue
+        incident = db.get(Incident, event.incident_id)
+        if incident is None or incident.deleted_at is not None:
+            continue
+        if incident.status not in {"active", "under_review", "additional_info_requested"}:
+            continue
+        if event.severity not in {"critical", "warning"} and event.event_type not in {
+            "incident_created",
+            "lockdown_engaged",
+            "power_menu_dismissed",
+            "guard_trigger",
+        }:
+            continue
+        device = db.get(GuardDevice, event.device_id)
+        latitude = event.latitude if event.latitude is not None else (
+            device.last_latitude if device else None
+        )
+        longitude = event.longitude if event.longitude is not None else (
+            device.last_longitude if device else None
+        )
+        emergencies[incident.id] = {
+            "incident_id": incident.id,
+            "device_id": event.device_id,
+            "device_label": device.label if device else None,
+            "title": incident.title,
+            "category": incident.category,
+            "status": incident.status,
+            "severity": event.severity,
+            "source": event.source or event.event_type,
+            "note": event.note,
+            "latitude": latitude,
+            "longitude": longitude,
+            "occurred_at": event.occurred_at.isoformat(),
+            "case_file_status": case_file_status(db, incident.id),
+        }
+
+    return {
+        "generated_at": now.isoformat(),
+        "devices": device_items,
+        "emergencies": list(emergencies.values()),
+    }
+
+
+@router.get("/guard/events")
+def list_guard_events(
+    device_id: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(GuardEvent)
+    if device_id:
+        query = query.filter(GuardEvent.device_id == device_id)
+    if severity:
+        query = query.filter(GuardEvent.severity == severity)
+    events = query.order_by(GuardEvent.occurred_at.desc()).limit(limit).all()
+    return [
+        {
+            "id": event.id,
+            "device_id": event.device_id,
+            "incident_id": event.incident_id,
+            "event_type": event.event_type,
+            "severity": event.severity,
+            "source": event.source,
+            "note": event.note,
+            "latitude": event.latitude,
+            "longitude": event.longitude,
+            "metadata": event.metadata_json,
+            "occurred_at": event.occurred_at.isoformat(),
+        }
+        for event in events
+    ]
+
+
+@router.get("/case-files")
+def list_case_files(
+    source_filter: str | None = Query(default=None, alias="source"),
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=100, ge=1, le=500),
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    drafts = db.query(ReportDraft).order_by(ReportDraft.created_at.desc()).all()
+    latest_by_incident: dict[str, ReportDraft] = {}
+    for draft in drafts:
+        current = latest_by_incident.get(draft.incident_id)
+        if current is None or draft.version > current.version:
+            latest_by_incident[draft.incident_id] = draft
+
+    items: list[dict] = []
+    for incident_id, draft in latest_by_incident.items():
+        incident = db.get(Incident, incident_id)
+        if incident is None or incident.deleted_at is not None:
+            continue
+        if status_filter and incident.status != status_filter:
+            continue
+        if source_filter and draft.source != source_filter:
+            continue
+        owner = db.get(User, incident.user_id)
+        payload = draft.structured_payload or {}
+        items.append(
+            {
+                "id": draft.id,
+                "incident_id": incident.id,
+                "incident_title": incident.title,
+                "category": incident.category,
+                "incident_status": incident.status,
+                "review_status": incident.review_status,
+                "version": draft.version,
+                "source": draft.source,
+                "case_file_status": case_file_status(db, incident.id),
+                "is_official_gd": draft.is_official_gd,
+                "draft_preview": (draft.draft_text or "")[:240],
+                "missing_information": payload.get("missing_information", []),
+                "owner_email": owner.email if owner else None,
+                "owner_name": owner.profile.full_name if owner and owner.profile else None,
+                "created_at": draft.created_at.isoformat(),
+            }
+        )
+        if len(items) >= limit:
+            break
+    return items
+
+
+@router.get("/incidents/{incident_id}/case-file")
+def get_admin_incident_case_file(
+    incident_id: str,
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if incident is None or incident.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    draft = latest_case_file(db, incident_id)
+    payload = (
+        draft.structured_payload
+        if draft is not None and isinstance(draft.structured_payload, dict)
+        else build_structured_payload(db, incident)
+    )
+    owner = db.get(User, incident.user_id)
+    return {
+        "incident_id": incident.id,
+        "title": incident.title,
+        "category": incident.category,
+        "status": incident.status,
+        "review_status": incident.review_status,
+        "case_file_status": case_file_status(db, incident.id),
+        "is_official_gd": False,
+        "disclaimer": payload.get(
+            "disclaimer", "DRAFT ONLY — NOT AN OFFICIALLY SUBMITTED GENERAL DIARY"
+        ),
+        "structured_payload": payload,
+        "draft_text": draft.draft_text if draft else None,
+        "draft_source": draft.source if draft else None,
+        "draft_version": draft.version if draft else None,
+        "draft_created_at": draft.created_at.isoformat() if draft else None,
+        "coordinates": decrypt_incident_coordinates(incident),
+        "timeline": payload.get("timeline", []),
+        "missing_information": payload.get("missing_information", []),
+        "owner": {
+            "user_id": incident.user_id,
+            "email": owner.email if owner else None,
+            "name": owner.profile.full_name if owner and owner.profile else None,
+        },
+    }
+
+
+@router.post("/case-files/{incident_id}/regenerate", status_code=202)
+def regenerate_case_file(
+    incident_id: str,
+    background_tasks: BackgroundTasks,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if incident is None or incident.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    background_tasks.add_task(
+        enhance_case_file,
+        incident_id,
+        requested_by_user_id=admin.id,
+        actor_role=admin.role,
+        force=True,
+    )
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.case_file_regenerate_requested",
+        resource_type="incident",
+        resource_id=incident.id,
+    )
+    db.commit()
+    return {"incident_id": incident.id, "status": "queued"}
+
+
+@router.post("/guard/commands", status_code=201)
+def create_guard_command(
+    body: AdminGuardCommandCreate,
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    device = db.get(GuardDevice, body.device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Guard device not found")
+    if body.command == "request_location_ping" and admin.role != "admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only an admin can queue a location ping request",
+        )
+
+    command = GuardCommand(
+        device_id=device.id,
+        user_id=device.user_id,
+        command=body.command,
+        payload_json={
+            **body.payload,
+            "reason": body.reason,
+            "requires_local_authorization": False,
+            "requested_by": admin.id,
+        },
+        status="pending",
+        requested_by_user_id=admin.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=body.expires_in_minutes),
+    )
+    db.add(command)
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.guard_command_queued",
+        resource_type="guard_device",
+        resource_id=device.id,
+        details={
+            "command": body.command,
+            "reason": body.reason,
+            "expires_in_minutes": body.expires_in_minutes,
+            "requires_local_authorization": False,
+            "user_id": device.user_id,
+        },
+    )
+    db.commit()
+    return {
+        "id": command.id,
+        "status": command.status,
+        "command": command.command,
+        "reason": body.reason,
+        "expires_at": command.expires_at.isoformat() if command.expires_at else None,
+        "note": (
+            "Command queued for the next device telemetry sync (up to 15 minutes). "
+            "Location pings are accepted while Guard is armed; routine location sharing "
+            "is already mandatory while armed."
+        ),
+    }
+
+
+@router.post("/guard/commands/{command_id}/cancel")
+def cancel_guard_command(
+    command_id: str,
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    command = db.get(GuardCommand, command_id)
+    if not command:
+        raise HTTPException(status_code=404, detail="Guard command not found")
+    if command.status not in {"pending", "delivered"}:
+        raise HTTPException(status_code=409, detail="Only pending or delivered commands can be cancelled")
+    command.status = "cancelled"
+    command.last_error = f"Cancelled by {admin.role}"
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.guard_command_cancelled",
+        resource_type="guard_command",
+        resource_id=command.id,
+        details={"device_id": command.device_id, "command": command.command},
+    )
+    db.commit()
+    return {"id": command.id, "status": command.status}
+
+
+@router.get("/guard/commands")
+def list_guard_commands(
+    device_id: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    command_filter: str | None = Query(default=None, alias="command"),
+    limit: int = Query(default=50, ge=1, le=200),
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    query = db.query(GuardCommand)
+    if device_id:
+        query = query.filter(GuardCommand.device_id == device_id)
+    if status_filter:
+        query = query.filter(GuardCommand.status == status_filter)
+    if command_filter:
+        query = query.filter(GuardCommand.command == command_filter)
+    commands = query.order_by(GuardCommand.requested_at.desc()).limit(limit).all()
+    return [
+        {
+            "id": command.id,
+            "device_id": command.device_id,
+            "command": command.command,
+            "status": command.status,
+            "reason": (command.payload_json or {}).get("reason"),
+            "payload": command.payload_json,
+            "requested_by_user_id": command.requested_by_user_id,
+            "result": command.result,
+            "last_error": command.last_error,
+            "requested_at": command.requested_at.isoformat(),
+            "delivered_at": (
+                command.delivered_at.isoformat() if command.delivered_at else None
+            ),
+            "acknowledged_at": (
+                command.acknowledged_at.isoformat() if command.acknowledged_at else None
+            ),
+            "expires_at": command.expires_at.isoformat() if command.expires_at else None,
+        }
+        for command in commands
     ]

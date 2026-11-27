@@ -54,6 +54,84 @@ data class SyncBatchReq(val items: List<SyncOutboxItemDto>)
 data class SyncBatchRes(
     @Json(name = "processed_ids") val processedIds: List<String>,
     @Json(name = "deduplicated_ids") val deduplicatedIds: List<String>,
+    @Json(name = "incident_id_map") val incidentIdMap: Map<String, String> = emptyMap(),
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardHeartbeatReq(
+    @Json(name = "device_fingerprint") val deviceFingerprint: String,
+    val label: String,
+    val manufacturer: String?,
+    val brand: String?,
+    val model: String?,
+    @Json(name = "android_version") val androidVersion: String?,
+    @Json(name = "app_version") val appVersion: String?,
+    @Json(name = "security_patch") val securityPatch: String?,
+    @Json(name = "secure_lock") val secureLock: Boolean,
+    @Json(name = "device_admin") val deviceAdmin: Boolean,
+    @Json(name = "accessibility_enabled") val accessibilityEnabled: Boolean,
+    @Json(name = "overlay_enabled") val overlayEnabled: Boolean,
+    @Json(name = "notification_listener") val notificationListener: Boolean,
+    val armed: Boolean,
+    @Json(name = "lockdown_active") val lockdownActive: Boolean,
+    @Json(name = "protection_service_running") val protectionServiceRunning: Boolean,
+    @Json(name = "sim_state") val simState: String?,
+    @Json(name = "battery_percent") val batteryPercent: Int?,
+    @Json(name = "network_type") val networkType: String?,
+    @Json(name = "location_sharing") val locationSharing: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardLocationPingReq(
+    @Json(name = "device_fingerprint") val deviceFingerprint: String,
+    val latitude: Double,
+    val longitude: Double,
+    @Json(name = "accuracy_meters") val accuracyMeters: Double?,
+    val source: String,
+    @Json(name = "captured_at") val capturedAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardEventDto(
+    @Json(name = "client_event_id") val clientEventId: String,
+    @Json(name = "event_type") val eventType: String,
+    val severity: String,
+    val source: String?,
+    val note: String,
+    @Json(name = "incident_id") val incidentId: String?,
+    val latitude: Double?,
+    val longitude: Double?,
+    val metadata: Map<String, Any?>,
+    @Json(name = "occurred_at") val occurredAt: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardEventBatchReq(
+    @Json(name = "device_fingerprint") val deviceFingerprint: String,
+    val events: List<GuardEventDto>,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardCommandDto(
+    val id: String,
+    val command: String,
+    val payload: Map<String, Any?>,
+    @Json(name = "requested_at") val requestedAt: String,
+    @Json(name = "expires_at") val expiresAt: String?,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardCommandsRes(
+    @Json(name = "device_id") val deviceId: String,
+    val commands: List<GuardCommandDto>,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardCommandAckReq(
+    @Json(name = "device_fingerprint") val deviceFingerprint: String,
+    val status: String,
+    val result: String?,
+    val error: String?,
 )
 
 @JsonClass(generateAdapter = true)
@@ -138,14 +216,47 @@ interface GuardianApiService {
     @GET("api/v1/resources")
     suspend fun getResources(): Response<List<Map<String, Any>>>
 
+    @POST("api/v1/guard/devices/heartbeat")
+    suspend fun sendGuardHeartbeat(
+        @Header("Authorization") bearer: String,
+        @Body req: GuardHeartbeatReq,
+    ): Response<Map<String, Any>>
+
+    @POST("api/v1/guard/location")
+    suspend fun sendGuardLocation(
+        @Header("Authorization") bearer: String,
+        @Body req: GuardLocationPingReq,
+    ): Response<Map<String, Any>>
+
+    @POST("api/v1/guard/events")
+    suspend fun sendGuardEvents(
+        @Header("Authorization") bearer: String,
+        @Body req: GuardEventBatchReq,
+    ): Response<Map<String, Any>>
+
+    @GET("api/v1/guard/commands/pending")
+    suspend fun getGuardCommands(
+        @Header("Authorization") bearer: String,
+        @Query("device_fingerprint") deviceFingerprint: String,
+    ): Response<GuardCommandsRes>
+
+    @POST("api/v1/guard/commands/{commandId}/ack")
+    suspend fun acknowledgeGuardCommand(
+        @Header("Authorization") bearer: String,
+        @Path("commandId") commandId: String,
+        @Body req: GuardCommandAckReq,
+    ): Response<Map<String, Any>>
+
     companion object {
         fun create(): GuardianApiService {
             val logging = HttpLoggingInterceptor().apply {
                 level = HttpLoggingInterceptor.Level.BASIC
             }
             val client = OkHttpClient.Builder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(90, TimeUnit.SECONDS)
                 .addInterceptor(logging)
                 .build()
             val moshi = com.squareup.moshi.Moshi.Builder()

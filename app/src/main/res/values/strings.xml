@@ -11,4 +11,5 @@
     <string name="cd_navigate_back">Navigate back</string>
     <string name="cd_emergency_action">Activate Theft or Lost Phone Mode</string>
     <string name="cd_sync_status">Synchronization status</string>
+    <string name="guard_accessibility_description">Detects when the Android power menu is opened while Guardian Guard is armed.</string>
 </resources>

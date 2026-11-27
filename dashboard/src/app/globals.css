@@ -7,3 +7,23 @@ body {
   color: #f5f7f2;
   font-family: Inter, system-ui, -apple-system, sans-serif;
 }
+
+.leaflet-container {
+  background: #111111;
+  font-family: inherit;
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: #f5f7f2;
+  color: #111111;
+}
+
+.leaflet-control-attribution {
+  background: rgba(5, 5, 5, 0.75) !important;
+  color: #9ca3af !important;
+}
+
+.leaflet-control-attribution a {
+  color: #b6ff55 !important;
+}

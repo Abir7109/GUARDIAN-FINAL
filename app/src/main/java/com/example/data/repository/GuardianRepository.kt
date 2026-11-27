@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.net.Uri
 import com.example.data.local.ChatMessageEntity
 import com.example.data.local.ChecklistItemEntity
 import com.example.data.local.ContactShareLogEntity
@@ -20,10 +21,19 @@ import com.example.data.remote.GuardianApiService
 import com.example.data.remote.ReportDraftReq
 import com.example.data.sync.IncidentSyncWorker
 import com.example.domain.LocalSecurityEngine
+import com.example.guard.GuardCaseFileBuilder
+import com.example.guard.GuardTelemetryWorker
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 class GuardianRepository(
@@ -161,6 +171,10 @@ class GuardianRepository(
             put("location_label", inc.locationLabel)
             put("consent_granted", locationConsent)
             if (accuracy != null) put("accuracy_meters", accuracy.toDouble())
+            if (locationConsent && latitude != null && longitude != null) {
+                put("latitude", latitude)
+                put("longitude", longitude)
+            }
         }
         db.syncOutboxDao().enqueue(
             SyncOutboxEntity(
@@ -172,6 +186,57 @@ class GuardianRepository(
         )
         IncidentSyncWorker.enqueue(context)
         return id
+    }
+
+    suspend fun generateGuardCaseFile(incidentId: String, triggerSource: String): String? {
+        val incident = db.incidentDao().getIncidentById(incidentId) ?: return null
+        val events = db.incidentDao().getEventsForIncident(incidentId)
+        val completedActions = checklistFlow.first()
+            .filter { it.isCompleted }
+            .map { it.titleEn.ifBlank { it.titleBn } }
+            .filter { it.isNotBlank() }
+        val draft = GuardCaseFileBuilder.build(incident, events, completedActions)
+        val now = System.currentTimeMillis()
+        val payload = JSONObject().apply {
+            put("client_incident_id", incident.id)
+            put("trigger_source", triggerSource)
+            put("generated_at", isoUtc(now))
+            put("draft_text", draft.text)
+            put("missing_information", JSONArray(draft.missingInformation))
+            put("timeline_count", events.size)
+        }
+        db.incidentDao().upsertIncident(
+            incident.copy(
+                reportDraftText = draft.text,
+                updatedAtMillis = now,
+            )
+        )
+        db.incidentDao().insertEvent(
+            IncidentEventEntity(
+                id = UUID.randomUUID().toString(),
+                incidentId = incident.id,
+                eventType = "case_file_generated",
+                note = "On-device case-file draft generated (DRAFT ONLY)",
+                eventTimestampMillis = now,
+            )
+        )
+        db.syncOutboxDao().enqueue(
+            SyncOutboxEntity(
+                clientEventId = "casefile-${incident.id}-$now",
+                entityType = "incident_case_file",
+                payloadJson = payload.toString(),
+                originalTimestampMillis = now,
+            )
+        )
+        IncidentSyncWorker.enqueue(context)
+        return draft.text
+    }
+
+    private fun isoUtc(millis: Long): String {
+        val formatter = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return formatter.format(Date(millis))
     }
 
     suspend fun addTimelineObservation(incidentId: String, note: String, eventType: String = "observation") {
@@ -202,6 +267,46 @@ class GuardianRepository(
         IncidentSyncWorker.enqueue(context)
     }
 
+    private suspend fun enqueueIncidentUpsert(
+        incident: IncidentEntity,
+        suffix: String,
+        rawImei: String? = null,
+    ) {
+        val now = System.currentTimeMillis()
+        val cleanImei = rawImei
+            ?.filter { it.isDigit() }
+            ?.takeIf { it.isNotBlank() }
+            ?: KeystoreCryptoManager.decrypt(incident.imeiEncrypted).filter { it.isDigit() }
+        val payload = JSONObject().apply {
+            put("client_incident_id", incident.id)
+            put("category", incident.category)
+            put("status", incident.status)
+            put("title", incident.title)
+            put("description", incident.description)
+            put("device_brand", incident.deviceBrand)
+            put("device_model", incident.deviceModel)
+            if (cleanImei.isNotBlank()) put("imei", cleanImei)
+            if (incident.locationLabel.isNotBlank()) put("location_label", incident.locationLabel)
+            put("consent_granted", incident.locationConsentGranted)
+            incident.locationAccuracyMeters?.let { put("accuracy_meters", it.toDouble()) }
+            if (incident.locationConsentGranted &&
+                incident.latitude != null &&
+                incident.longitude != null
+            ) {
+                put("latitude", incident.latitude)
+                put("longitude", incident.longitude)
+            }
+        }
+        db.syncOutboxDao().enqueue(
+            SyncOutboxEntity(
+                clientEventId = "upd-${incident.id}-$now-$suffix",
+                entityType = "incident_upsert",
+                payloadJson = payload.toString(),
+                originalTimestampMillis = now,
+            )
+        )
+    }
+
     suspend fun transitionIncidentStatus(incidentId: String, nextStatus: String) {
         val current = db.incidentDao().getIncidentById(incidentId) ?: return
         val allowed = mapOf(
@@ -212,8 +317,20 @@ class GuardianRepository(
         )
         if (nextStatus !in (allowed[current.status] ?: emptySet())) return
         val now = System.currentTimeMillis()
-        db.incidentDao().upsertIncident(current.copy(status = nextStatus, updatedAtMillis = now, syncStatus = "pending"))
-        addTimelineObservation(incidentId, "Status changed from ${current.status} to $nextStatus", "status_changed")
+        val updated = current.copy(status = nextStatus, updatedAtMillis = now, syncStatus = "pending")
+        db.incidentDao().upsertIncident(updated)
+        // The server records the status transition from the upsert itself, so keep
+        // the timeline entry local and avoid duplicating it during event sync.
+        db.incidentDao().insertEvent(
+            IncidentEventEntity(
+                incidentId = incidentId,
+                eventType = "status_changed",
+                note = "Status changed from ${current.status} to $nextStatus",
+                eventTimestampMillis = now,
+            )
+        )
+        enqueueIncidentUpsert(updated, "status")
+        IncidentSyncWorker.enqueue(context)
     }
 
     suspend fun updateIncidentDetails(
@@ -228,26 +345,41 @@ class GuardianRepository(
         val cleanImei = rawImei?.filter { it.isDigit() } ?: ""
         val enc = if (cleanImei.isNotBlank()) KeystoreCryptoManager.encrypt(cleanImei) else current.imeiEncrypted
         val last4 = if (cleanImei.length >= 4) cleanImei.takeLast(4) else current.imeiLast4
-        db.incidentDao().upsertIncident(
-            current.copy(
-                description = description.trim(),
-                locationLabel = locationLabel.trim(),
-                deviceBrand = deviceBrand.trim(),
-                deviceModel = deviceModel.trim(),
-                imeiEncrypted = enc,
-                imeiLast4 = last4,
-                updatedAtMillis = System.currentTimeMillis(),
-                syncStatus = "pending",
-            )
+        val updated = current.copy(
+            description = description.trim(),
+            locationLabel = locationLabel.trim(),
+            deviceBrand = deviceBrand.trim(),
+            deviceModel = deviceModel.trim(),
+            imeiEncrypted = enc,
+            imeiLast4 = last4,
+            updatedAtMillis = System.currentTimeMillis(),
+            syncStatus = "pending",
         )
+        db.incidentDao().upsertIncident(updated)
+        enqueueIncidentUpsert(updated, "details", cleanImei.ifBlank { null })
         addTimelineObservation(incidentId, "Incident details updated locally", "details_updated")
     }
 
     suspend fun attachEvidenceUri(incidentId: String, uriString: String, displayName: String, notes: String) {
+        // Photo Picker grants are transient; copy the bytes into app-private storage
+        // so evidence stays available after process death or reboot.
+        val evidenceDir = File(context.filesDir, "evidence").apply { mkdirs() }
+        val safeName = displayName
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(80)
+            .ifBlank { "evidence.jpg" }
+        val target = File(evidenceDir, "${UUID.randomUUID()}_$safeName")
+        val persistedUri = runCatching {
+            context.contentResolver.openInputStream(Uri.parse(uriString))?.use { input ->
+                FileOutputStream(target).use { output -> input.copyTo(output) }
+            } ?: throw IllegalStateException("Selected file could not be read")
+            Uri.fromFile(target).toString()
+        }.getOrDefault(uriString)
+
         db.incidentDao().insertEvidence(
             IncidentEvidenceEntity(
                 incidentId = incidentId,
-                uriString = uriString,
+                uriString = persistedUri,
                 displayName = displayName,
                 notes = notes,
             )

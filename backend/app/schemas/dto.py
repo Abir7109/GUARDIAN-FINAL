@@ -187,7 +187,12 @@ class IncidentResponse(BaseModel):
 
 class SyncOutboxItem(BaseModel):
     client_event_id: str = Field(min_length=4, max_length=64)
-    entity_type: Literal["incident_upsert", "incident_event", "checklist_toggle"]
+    entity_type: Literal[
+        "incident_upsert",
+        "incident_event",
+        "checklist_toggle",
+        "incident_case_file",
+    ]
     payload: dict[str, Any]
     original_timestamp: datetime
 
@@ -200,6 +205,9 @@ class SyncBatchResponse(BaseModel):
     processed_ids: list[str]
     deduplicated_ids: list[str]
     failed: list[dict[str, str]]
+    # Maps a client-generated incident id to the server incident id so the
+    # offline-first client can reconcile its local row after a successful sync.
+    incident_id_map: dict[str, str] = Field(default_factory=dict)
 
 
 class ChecklistItemResponse(BaseModel):
@@ -319,3 +327,68 @@ class KnowledgeDocCreate(BaseModel):
     language: Literal["en", "bn", "bilingual"] = "bilingual"
     jurisdiction: str = "BD"
     content: str = Field(min_length=20)
+
+
+class GuardHeartbeatRequest(BaseModel):
+    device_fingerprint: str = Field(min_length=8, max_length=96)
+    label: str = Field(default="Android device", max_length=120)
+    manufacturer: Optional[str] = Field(default=None, max_length=80)
+    brand: Optional[str] = Field(default=None, max_length=80)
+    model: Optional[str] = Field(default=None, max_length=120)
+    android_version: Optional[str] = Field(default=None, max_length=32)
+    app_version: Optional[str] = Field(default=None, max_length=32)
+    security_patch: Optional[str] = Field(default=None, max_length=32)
+    secure_lock: bool = False
+    device_admin: bool = False
+    accessibility_enabled: bool = False
+    overlay_enabled: bool = False
+    notification_listener: bool = False
+    armed: bool = False
+    lockdown_active: bool = False
+    protection_service_running: bool = False
+    sim_state: Optional[str] = Field(default=None, max_length=32)
+    battery_percent: Optional[int] = Field(default=None, ge=0, le=100)
+    network_type: Optional[str] = Field(default=None, max_length=32)
+    location_sharing: bool = False
+
+
+class GuardLocationPingRequest(BaseModel):
+    device_fingerprint: str = Field(min_length=8, max_length=96)
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    accuracy_meters: Optional[float] = Field(default=None, ge=0.0)
+    source: Literal["routine", "emergency", "command", "event"] = "routine"
+    captured_at: Optional[datetime] = None
+
+
+class GuardEventInput(BaseModel):
+    client_event_id: str = Field(min_length=4, max_length=64)
+    event_type: str = Field(min_length=2, max_length=64)
+    severity: Literal["info", "warning", "critical"] = "info"
+    source: Optional[str] = Field(default=None, max_length=32)
+    note: str = Field(min_length=1, max_length=2000)
+    incident_id: Optional[str] = None
+    latitude: Optional[float] = Field(default=None, ge=-90.0, le=90.0)
+    longitude: Optional[float] = Field(default=None, ge=-180.0, le=180.0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    occurred_at: Optional[datetime] = None
+
+
+class GuardEventBatchRequest(BaseModel):
+    device_fingerprint: str = Field(min_length=8, max_length=96)
+    events: list[GuardEventInput] = Field(default_factory=list, max_length=100)
+
+
+class GuardCommandAckRequest(BaseModel):
+    device_fingerprint: str = Field(min_length=8, max_length=96)
+    status: Literal["acknowledged", "failed", "rejected"] = "acknowledged"
+    result: Optional[str] = Field(default=None, max_length=255)
+    error: Optional[str] = Field(default=None, max_length=255)
+
+
+class AdminGuardCommandCreate(BaseModel):
+    device_id: str
+    command: Literal["request_checkin", "request_location_ping"] = "request_checkin"
+    payload: dict[str, Any] = Field(default_factory=dict)
+    reason: str = Field(min_length=3, max_length=500)
+    expires_in_minutes: int = Field(default=30, ge=1, le=1440)

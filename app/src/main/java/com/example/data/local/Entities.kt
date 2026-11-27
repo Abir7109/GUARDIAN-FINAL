@@ -109,7 +109,7 @@ data class EmergencyResourceEntity(
 @Entity(tableName = "sync_outbox")
 data class SyncOutboxEntity(
     @PrimaryKey val clientEventId: String = UUID.randomUUID().toString(),
-    val entityType: String, // incident_upsert, incident_event, checklist_toggle
+    val entityType: String, // incident_upsert, incident_event, checklist_toggle, incident_case_file
     val payloadJson: String,
     val originalTimestampMillis: Long = System.currentTimeMillis(),
     val retryCount: Int = 0,

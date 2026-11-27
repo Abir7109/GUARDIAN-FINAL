@@ -1,4 +1,4 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "/api/backend";
 
 export async function apiFetch<T>(
   path: string,
@@ -31,6 +31,9 @@ export interface DashboardResponse {
     awaiting_review: number;
     closed_incidents: number;
     total_synced_outbox_events: number;
+    guard_devices: number;
+    guard_devices_online: number;
+    guard_lockdowns_active: number;
   };
   status_breakdown: Record<string, number>;
   category_breakdown: Record<string, number>;
@@ -110,6 +113,185 @@ export interface AIMonitoring {
     best_anomaly_detector: string;
     total_inferences: number;
   };
+}
+
+export interface AdminGuardDevice {
+  id: string;
+  user_id: string;
+  user_email?: string;
+  user_name?: string;
+  device_fingerprint: string;
+  label: string;
+  manufacturer?: string;
+  brand?: string;
+  model?: string;
+  android_version?: string;
+  app_version?: string;
+  security_patch?: string;
+  secure_lock: boolean;
+  device_admin: boolean;
+  accessibility_enabled: boolean;
+  overlay_enabled: boolean;
+  notification_listener: boolean;
+  armed: boolean;
+  lockdown_active: boolean;
+  protection_service_running: boolean;
+  sim_state?: string;
+  battery_percent?: number;
+  network_type?: string;
+  pending_commands: number;
+  online: boolean;
+  seconds_since_seen?: number;
+  last_seen_at?: string;
+  last_heartbeat_at?: string;
+  last_latitude?: number;
+  last_longitude?: number;
+  last_location_accuracy?: number;
+  last_location_at?: string;
+  last_location_source?: string;
+  location_sharing: boolean;
+  location_age_seconds?: number;
+}
+
+export interface LiveMapDevice {
+  id: string;
+  user_id: string;
+  user_email?: string;
+  user_name?: string;
+  label: string;
+  brand?: string;
+  model?: string;
+  online: boolean;
+  armed: boolean;
+  lockdown_active: boolean;
+  battery_percent?: number;
+  network_type?: string;
+  sim_state?: string;
+  location_sharing: boolean;
+  latitude?: number;
+  longitude?: number;
+  accuracy_meters?: number;
+  location_source?: string;
+  last_location_at?: string;
+  location_age_seconds?: number;
+  last_seen_at?: string;
+  seconds_since_seen?: number;
+}
+
+export interface LiveMapEmergency {
+  incident_id: string;
+  device_id: string;
+  device_label?: string;
+  title: string;
+  category: string;
+  status: string;
+  severity: string;
+  source?: string;
+  note: string;
+  latitude?: number;
+  longitude?: number;
+  occurred_at: string;
+  case_file_status: string;
+}
+
+export interface LiveMapResponse {
+  generated_at: string;
+  devices: LiveMapDevice[];
+  emergencies: LiveMapEmergency[];
+}
+
+export interface CaseFileListItem {
+  id: string;
+  incident_id: string;
+  incident_title: string;
+  category: string;
+  incident_status: string;
+  review_status: string;
+  version: number;
+  source: string;
+  case_file_status: string;
+  is_official_gd: boolean;
+  draft_preview: string;
+  missing_information: string[];
+  owner_email?: string;
+  owner_name?: string;
+  created_at: string;
+}
+
+export interface CaseFileTimelineEntry {
+  event_type: string;
+  note: string;
+  actor_role: string;
+  timestamp: string;
+}
+
+export interface CaseFileDetail {
+  incident_id: string;
+  title: string;
+  category: string;
+  status: string;
+  review_status: string;
+  case_file_status: string;
+  is_official_gd: boolean;
+  disclaimer: string;
+  structured_payload: Record<string, unknown>;
+  draft_text?: string;
+  draft_source?: string;
+  draft_version?: number;
+  draft_created_at?: string;
+  coordinates?: {
+    latitude: number;
+    longitude: number;
+    accuracy_meters?: number;
+    captured_at: string;
+    consent_granted: boolean;
+  };
+  timeline: CaseFileTimelineEntry[];
+  missing_information: string[];
+  owner: {
+    user_id: string;
+    email?: string;
+    name?: string;
+  };
+}
+
+export interface GuardCommand {
+  id: string;
+  device_id: string;
+  command: string;
+  status: string;
+  reason?: string;
+  payload: Record<string, unknown>;
+  requested_by_user_id?: string;
+  result?: Record<string, unknown>;
+  last_error?: string;
+  requested_at: string;
+  delivered_at?: string;
+  acknowledged_at?: string;
+  expires_at?: string;
+}
+
+export interface GuardCommandCreateResponse {
+  id: string;
+  status: string;
+  command: string;
+  reason: string;
+  expires_at?: string;
+  note: string;
+}
+
+export interface AdminGuardEvent {
+  id: string;
+  device_id: string;
+  incident_id?: string;
+  event_type: string;
+  severity: "info" | "warning" | "critical";
+  source?: string;
+  note: string;
+  latitude?: number;
+  longitude?: number;
+  metadata: Record<string, unknown>;
+  occurred_at: string;
 }
 
 export interface AuditLogEntry {

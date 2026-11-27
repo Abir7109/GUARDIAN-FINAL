@@ -1,0 +1,79 @@
+package com.example.guard
+
+import android.content.Context
+import android.content.Intent
+import android.util.Log
+import androidx.core.content.ContextCompat
+import com.example.guard.service.GuardLocationSharingService
+import com.example.guard.service.GuardProtectionService
+import com.example.guard.service.GuardSirenService
+
+object GuardServiceController {
+    private const val TAG = "GuardServices"
+
+    fun startProtection(context: Context) {
+        startService(context, Intent(context, GuardProtectionService::class.java), "protection")
+    }
+
+    fun stopProtection(context: Context) {
+        try {
+            context.stopService(Intent(context, GuardProtectionService::class.java))
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to stop protection", e)
+        }
+    }
+
+    fun startSiren(context: Context, source: GuardTriggerSource, autoStopMs: Long = 0L): Boolean {
+        val intent = Intent(context, GuardSirenService::class.java)
+            .putExtra(GuardConstants.EXTRA_TRIGGER_SOURCE, source.name)
+        if (autoStopMs > 0L) {
+            intent.putExtra(GuardConstants.EXTRA_AUTO_STOP_MS, autoStopMs)
+        }
+        val started = startService(context, intent, "siren")
+        if (started) {
+            GuardController.setSirenActive(true)
+        }
+        return started
+    }
+
+    fun stopSiren(context: Context) {
+        try {
+            context.stopService(Intent(context, GuardSirenService::class.java))
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to stop siren", e)
+        } finally {
+            GuardController.setSirenActive(false)
+        }
+    }
+
+    fun startLocationSharing(context: Context, sender: String) {
+        val intent = Intent(context, GuardLocationSharingService::class.java)
+            .putExtra(GuardConstants.EXTRA_SENDER, sender)
+        startService(context, intent, "location sharing")
+    }
+
+    fun stopLocationSharing(context: Context) {
+        try {
+            context.stopService(Intent(context, GuardLocationSharingService::class.java))
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to stop location sharing", e)
+        }
+    }
+
+    fun stopEverything(context: Context) {
+        stopSiren(context)
+        stopLocationSharing(context)
+        GuardNotificationHelper.cancelAlarmNotification(context)
+        GuardController.resetAlarm()
+    }
+
+    private fun startService(context: Context, intent: Intent, name: String): Boolean {
+        return try {
+            ContextCompat.startForegroundService(context, intent)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to start $name", e)
+            false
+        }
+    }
+}

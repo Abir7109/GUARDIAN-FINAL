@@ -1,0 +1,238 @@
+package com.example.guard
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Build
+import android.telephony.TelephonyManager
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.BuildConfig
+import com.example.data.local.UserPreferencesRepository
+import com.example.data.remote.GuardCommandAckReq
+import com.example.data.remote.GuardEventBatchReq
+import com.example.data.remote.GuardHeartbeatReq
+import com.example.data.remote.GuardianApiService
+import com.example.data.sync.IncidentSyncWorker
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.TimeUnit
+
+class GuardTelemetryWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val prefs = UserPreferencesRepository(applicationContext).prefsFlow.first()
+        if (prefs.accessToken.isBlank()) return Result.success()
+
+        val queue = GuardTelemetryQueue(applicationContext)
+        val fingerprint = queue.deviceFingerprint()
+        val api = GuardianApiService.create()
+        val bearer = "Bearer ${prefs.accessToken}"
+        val settings = GuardPreferencesRepository(applicationContext).settingsFlow.first()
+        val permissions = GuardPermissions.snapshot(applicationContext)
+
+        return try {
+            val heartbeat = api.sendGuardHeartbeat(
+                bearer,
+                GuardHeartbeatReq(
+                    deviceFingerprint = fingerprint,
+                    label = "${Build.MANUFACTURER.orEmpty()} ${Build.MODEL.orEmpty()}".trim()
+                        .ifBlank { "Android device" },
+                    manufacturer = Build.MANUFACTURER,
+                    brand = Build.BRAND,
+                    model = Build.MODEL,
+                    androidVersion = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                    appVersion = BuildConfig.VERSION_NAME,
+                    securityPatch = Build.VERSION.SECURITY_PATCH,
+                    secureLock = permissions.secureLock,
+                    deviceAdmin = permissions.deviceAdmin,
+                    accessibilityEnabled = permissions.accessibility,
+                    overlayEnabled = permissions.overlay,
+                    notificationListener = permissions.notificationListener,
+                    armed = settings.armed,
+                    lockdownActive = GuardRuntimeStore(applicationContext).isLockdownActive,
+                    protectionServiceRunning = settings.armed,
+                    simState = simState(),
+                    batteryPercent = batteryPercent(),
+                    networkType = networkType(),
+                    locationSharing = settings.armed &&
+                        GuardLocationHelper.hasLocationPermission(applicationContext),
+                ),
+            )
+            if (!heartbeat.isSuccessful) {
+                return if (heartbeat.code() in 400..499) Result.success() else Result.retry()
+            }
+
+            val pendingEvents = queue.pending()
+            if (pendingEvents.isNotEmpty()) {
+                val eventResponse = api.sendGuardEvents(
+                    bearer,
+                    GuardEventBatchReq(fingerprint, pendingEvents),
+                )
+                if (eventResponse.isSuccessful) {
+                    queue.remove(pendingEvents.map { it.clientEventId }.toSet())
+                }
+            }
+
+            val commandsResponse = api.getGuardCommands(bearer, fingerprint)
+            if (commandsResponse.isSuccessful) {
+                val locationAllowed = GuardLocationHelper.hasLocationPermission(applicationContext)
+                val locationEnabled = GuardLocationHelper.isLocationEnabled(applicationContext)
+                commandsResponse.body()?.commands.orEmpty().forEach { command ->
+                    val decision = GuardRemoteCommandPolicy.evaluate(
+                        command = command.command,
+                        armed = settings.armed,
+                        hasLocationPermission = locationAllowed,
+                        locationEnabled = locationEnabled,
+                    )
+                    when (decision.action) {
+                        GuardRemoteCommandPolicy.Action.CHECKIN -> {
+                            IncidentSyncWorker.enqueue(applicationContext)
+                            acknowledge(
+                                api,
+                                bearer,
+                                command.id,
+                                GuardCommandAckReq(
+                                    deviceFingerprint = fingerprint,
+                                    status = "acknowledged",
+                                    result = "check-in requested; local sync enqueued",
+                                    error = null,
+                                ),
+                            )
+                        }
+                        GuardRemoteCommandPolicy.Action.LOCATION_PING -> {
+                            val uploaded = GuardLocationUploader.uploadCurrent(
+                                applicationContext,
+                                "command",
+                            )
+                            acknowledge(
+                                api,
+                                bearer,
+                                command.id,
+                                GuardCommandAckReq(
+                                    deviceFingerprint = fingerprint,
+                                    status = if (uploaded) "acknowledged" else "failed",
+                                    result = if (uploaded) "location ping uploaded" else null,
+                                    error = if (uploaded) null else "Unable to obtain or upload location",
+                                ),
+                            )
+                        }
+                        GuardRemoteCommandPolicy.Action.REJECT -> acknowledge(
+                            api,
+                            bearer,
+                            command.id,
+                            GuardCommandAckReq(
+                                deviceFingerprint = fingerprint,
+                                status = "rejected",
+                                result = null,
+                                error = decision.reason ?: "Command rejected",
+                            ),
+                        )
+                    }
+                }
+            }
+
+            Result.success()
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+
+    private suspend fun acknowledge(
+        api: GuardianApiService,
+        bearer: String,
+        commandId: String,
+        body: GuardCommandAckReq,
+    ) {
+        runCatching { api.acknowledgeGuardCommand(bearer, commandId, body) }
+    }
+
+    private fun simState(): String? {
+        return try {
+            val tm = applicationContext.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                ?: return null
+            when (tm.simState) {
+                TelephonyManager.SIM_STATE_ABSENT -> "absent"
+                TelephonyManager.SIM_STATE_READY -> "ready"
+                TelephonyManager.SIM_STATE_PIN_REQUIRED -> "pin_required"
+                TelephonyManager.SIM_STATE_PUK_REQUIRED -> "puk_required"
+                TelephonyManager.SIM_STATE_NETWORK_LOCKED -> "network_locked"
+                TelephonyManager.SIM_STATE_UNKNOWN -> "unknown"
+                else -> "present"
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun batteryPercent(): Int? {
+        return try {
+            val bm = applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+            bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun networkType(): String? {
+        return try {
+            val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return null
+            val network = cm.activeNetwork ?: return "offline"
+            val caps = cm.getNetworkCapabilities(network) ?: return "offline"
+            when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+                else -> "other"
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    companion object {
+        private const val WORK_NAME = "guard_telemetry_sync"
+        private const val PERIODIC_WORK_NAME = "guard_telemetry_periodic"
+
+        fun enqueue(context: Context) {
+            runCatching {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+                val request = OneTimeWorkRequestBuilder<GuardTelemetryWorker>()
+                    .setConstraints(constraints)
+                    .build()
+                WorkManager.getInstance(context)
+                    .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+            }
+        }
+
+        fun schedulePeriodic(context: Context) {
+            runCatching {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+                val request = PeriodicWorkRequestBuilder<GuardTelemetryWorker>(15, TimeUnit.MINUTES)
+                    .setConstraints(constraints)
+                    .build()
+                WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                    PERIODIC_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request,
+                )
+            }
+        }
+    }
+}

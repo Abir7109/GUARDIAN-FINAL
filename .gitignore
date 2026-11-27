@@ -6,6 +6,7 @@
 .kotlin/
 /local.properties
 local.properties
+/.idea/
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -21,6 +22,8 @@ build/
 .externalNativeBuild
 .cxx
 debug.keystore
+*.jks
+*.keystore
 
 # Environment & Local Secrets
 .env

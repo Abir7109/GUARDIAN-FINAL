@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import hash_password
 from app.models.entities import (
     ChecklistItem,
@@ -11,6 +13,10 @@ from app.models.entities import (
     User,
     UserProfile,
 )
+
+logger = logging.getLogger(__name__)
+
+DEV_ADMIN_PASSWORD = "GuardianAdmin!2026"
 
 DEFAULT_PROTECTION_STEPS = [
     (
@@ -233,13 +239,23 @@ def seed_initial_data(db: Session) -> None:
         if not db.get(EmergencyResource, item["id"]):
             db.add(EmergencyResource(**item))
 
-    # Seed default admin/reviewer accounts only if no admin exists yet (development convenience)
-    admin_email = "admin@guardianai.app"
-    if not db.query(User).filter(User.email == admin_email).first():
+    settings = get_settings()
+    admin_email = settings.bootstrap_admin_email.strip() or "admin@guardianai.app"
+    admin_password = settings.bootstrap_admin_password
+    if not admin_password and settings.app_env.strip().lower() in {"development", "dev", "test", "local"}:
+        admin_password = DEV_ADMIN_PASSWORD
+        logger.warning(
+            "Seeding development admin %s with a well-known password. Set BOOTSTRAP_ADMIN_PASSWORD to override.",
+            admin_email,
+        )
+
+    if not admin_password:
+        logger.info("BOOTSTRAP_ADMIN_PASSWORD not set; skipping bootstrap admin creation.")
+    elif not db.query(User).filter(User.email == admin_email).first():
         admin = User(
             email=admin_email,
             phone="+8801700000000",
-            password_hash=hash_password("GuardianAdmin!2026"),
+            password_hash=hash_password(admin_password),
             role="admin",
         )
         db.add(admin)

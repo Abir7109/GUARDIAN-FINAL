@@ -1,0 +1,378 @@
+package com.example
+
+import android.content.Context
+import android.location.Location
+import android.view.KeyEvent
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.GuardEventEntity
+import com.example.data.local.GuardianDatabase
+import com.example.data.local.IncidentEntity
+import com.example.data.local.IncidentEventEntity
+import com.example.guard.GuardCaseFileBuilder
+import com.example.guard.GuardConstants
+import com.example.guard.GuardOemCompat
+import com.example.guard.GuardPinManager
+import com.example.guard.GuardPowerMenuDetector
+import com.example.guard.GuardRemoteCommandPolicy
+import com.example.guard.GuardRuntimeStore
+import com.example.guard.GuardSafeZone
+import com.example.guard.GuardSettings
+import com.example.guard.GuardTriggerSource
+import com.example.guard.GuardVolumeShield
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class GuardCoreTest {
+
+    @Test
+    fun pinHashingIsSaltedAndVerifiesOnlyTheCorrectPin() {
+        val first = GuardPinManager.createHash("4821")
+        val second = GuardPinManager.createHash("4821")
+
+        assertTrue(GuardPinManager.isValidPin("4821"))
+        assertFalse(GuardPinManager.isValidPin("482"))
+        assertFalse(GuardPinManager.isValidPin("48a1"))
+
+        assertNotEquals(first.salt, second.salt)
+        assertNotEquals(first.hash, second.hash)
+        assertTrue(GuardPinManager.verify("4821", first.salt, first.hash))
+        assertFalse(GuardPinManager.verify("1111", first.salt, first.hash))
+        assertFalse(GuardPinManager.verify("4821", second.salt, first.hash))
+    }
+
+    @Test
+    fun safeZoneOnlySuppressesInsideConfiguredRadius() {
+        val settings = GuardSettings(
+            safeZoneEnabled = true,
+            safeZoneLat = 23.8103,
+            safeZoneLng = 90.4125,
+            safeZoneRadiusMeters = 250f,
+        )
+        val inside = Location("test").apply {
+            latitude = 23.8110
+            longitude = 90.4129
+        }
+        val outside = Location("test").apply {
+            latitude = 23.8300
+            longitude = 90.4300
+        }
+
+        assertTrue(GuardSafeZone.isInside(settings, inside))
+        assertFalse(GuardSafeZone.isInside(settings, outside))
+        assertFalse(GuardSafeZone.isInside(settings.copy(safeZoneEnabled = false), inside))
+        assertFalse(GuardSafeZone.isInside(settings, null))
+    }
+
+    @Test
+    fun powerMenuDetectorRecognizesCommonOemMenus() {
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.android.systemui",
+                "com.android.systemui.globalactions.GlobalActionsDialog",
+                "Power off Restart Emergency",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.android.systemui",
+                "com.android.systemui.globalactions.GlobalActionsDialogLite",
+                "",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.sec.android.app.poweroff",
+                "android.app.Dialog",
+                "",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.miui.securitycenter",
+                "com.miui.poweroff.PowerOffActivity",
+                "",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.oplus.poweroff",
+                "",
+                "",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.vivo.poweroff",
+                "",
+                "",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.transsion.poweroff",
+                "",
+                "",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.huawei.poweroff",
+                "",
+                "",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.motorola.poweroff",
+                "",
+                "",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.android.systemui",
+                "android.app.Dialog",
+                "关机 重启 紧急",
+            ),
+        )
+    }
+
+    @Test
+    fun powerMenuDetectorIgnoresGuardAndNormalSystemSurfaces() {
+        assertFalse(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.aistudio.guardianai.bdrxmk",
+                "com.example.GuardAlarmActivity",
+                "Possible unauthorized use. Enter your PIN to silence the siren.",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.android.systemui",
+                "com.android.systemui.volume.VolumeDialogImpl",
+                "Media volume Alarm volume Ring volume",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.android.systemui",
+                "com.android.systemui.statusbar.phone.StatusBar",
+                "Notifications Quick settings",
+            ),
+        )
+    }
+
+    @Test
+    fun volumeShieldOnlyTargetsVolumeKeys() {
+        assertTrue(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_VOLUME_DOWN))
+        assertTrue(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_VOLUME_UP))
+        assertTrue(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_VOLUME_MUTE))
+        assertFalse(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_POWER))
+        assertFalse(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_BACK))
+    }
+
+    @Test
+    fun volumeShieldActivatesWithPersistedLockdown() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GuardRuntimeStore(context)
+        try {
+            store.clearAlarm()
+            assertFalse(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_VOLUME_DOWN))
+            store.startAlarm(GuardTriggerSource.POWER, null)
+            assertTrue(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_VOLUME_DOWN))
+            assertTrue(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_VOLUME_UP))
+            assertFalse(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_POWER))
+        } finally {
+            store.clearAlarm()
+        }
+    }
+
+    @Test
+    fun guardEventPersistenceWorksWithRoomMigrationSchema() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, GuardianDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.guardEventDao()
+            dao.insert(
+                GuardEventEntity(
+                    eventType = "guard_armed",
+                    note = "Guard armed",
+                    actorRole = "owner",
+                ),
+            )
+            assertEquals(1, dao.count())
+            assertEquals("guard_armed", dao.observeRecent(10).first().first().eventType)
+            dao.clear()
+            assertEquals(0, dao.count())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun notificationTriggerPackagesCoverCommonOemsAndMessengers() {
+        val packages = GuardConstants.NOTIFICATION_TRIGGER_PACKAGES
+        assertTrue("com.google.android.apps.messaging" in packages)
+        assertTrue("com.samsung.android.messaging" in packages)
+        assertTrue("com.coloros.mms" in packages)
+        assertTrue("com.oneplus.mms" in packages)
+        assertTrue("com.vivo.mms" in packages)
+        assertTrue("com.huawei.messaging" in packages)
+        assertTrue("com.whatsapp" in packages)
+        assertTrue("org.thoughtcrime.securesms" in packages)
+        assertTrue("com.viber.voip" in packages)
+    }
+
+    @Test
+    fun remoteCommandPolicyOnlyAllowsLocationPingsWhileArmedWithLocation() {
+        assertEquals(
+            GuardRemoteCommandPolicy.Action.CHECKIN,
+            GuardRemoteCommandPolicy.evaluate(
+                "request_checkin",
+                armed = false,
+                hasLocationPermission = false,
+                locationEnabled = false,
+            ).action,
+        )
+        assertEquals(
+            GuardRemoteCommandPolicy.Action.REJECT,
+            GuardRemoteCommandPolicy.evaluate(
+                "request_location_ping",
+                armed = false,
+                hasLocationPermission = true,
+                locationEnabled = true,
+            ).action,
+        )
+        assertEquals(
+            GuardRemoteCommandPolicy.Action.REJECT,
+            GuardRemoteCommandPolicy.evaluate(
+                "request_location_ping",
+                armed = true,
+                hasLocationPermission = false,
+                locationEnabled = true,
+            ).action,
+        )
+        assertEquals(
+            GuardRemoteCommandPolicy.Action.REJECT,
+            GuardRemoteCommandPolicy.evaluate(
+                "request_location_ping",
+                armed = true,
+                hasLocationPermission = true,
+                locationEnabled = false,
+            ).action,
+        )
+        assertEquals(
+            GuardRemoteCommandPolicy.Action.LOCATION_PING,
+            GuardRemoteCommandPolicy.evaluate(
+                "request_location_ping",
+                armed = true,
+                hasLocationPermission = true,
+                locationEnabled = true,
+            ).action,
+        )
+        assertEquals(
+            GuardRemoteCommandPolicy.Action.REJECT,
+            GuardRemoteCommandPolicy.evaluate(
+                "remote_wipe",
+                armed = true,
+                hasLocationPermission = true,
+                locationEnabled = true,
+            ).action,
+        )
+    }
+
+    @Test
+    fun onDeviceCaseFileMasksImeiAndListsMissingInformation() {
+        val incident = IncidentEntity(
+            category = "suspected_theft",
+            status = "active",
+            title = "Phone taken near Farmgate",
+            description = "Phone was taken while walking near Farmgate Bus Stand.",
+            occurredAtMillis = 1_700_000_000_000L,
+            deviceBrand = "Samsung",
+            deviceModel = "Galaxy A54",
+            imeiLast4 = "3809",
+            locationLabel = "Farmgate Bus Stand, Dhaka",
+            locationConsentGranted = true,
+        )
+        val draft = GuardCaseFileBuilder.build(
+            incident = incident,
+            events = listOf(
+                IncidentEventEntity(
+                    incidentId = incident.id,
+                    eventType = "guard_response",
+                    note = "Emergency SMS reply sent",
+                    eventTimestampMillis = 1_700_000_100_000L,
+                ),
+            ),
+            completedActions = listOf("Blocked the SIM with the operator"),
+        )
+
+        assertTrue(draft.text.startsWith("[${GuardCaseFileBuilder.DISCLAIMER}]"))
+        assertTrue(draft.text.contains("***********3809"))
+        assertFalse(draft.text.contains("356938035643809"))
+        assertTrue(draft.text.contains("Blocked the SIM with the operator"))
+        assertTrue(draft.text.contains("guard response"))
+        assertTrue(draft.missingInformation.isEmpty())
+
+        val sparse = GuardCaseFileBuilder.build(
+            incident = incident.copy(
+                description = "",
+                locationLabel = "",
+                imeiLast4 = "",
+            ),
+            events = emptyList(),
+            completedActions = emptyList(),
+        )
+        assertTrue("incident_narrative" in sparse.missingInformation)
+        assertTrue("location" in sparse.missingInformation)
+        assertTrue("device_imei" in sparse.missingInformation)
+        assertTrue(sparse.text.contains("No timeline events recorded"))
+    }
+
+    @Test
+    fun oemAutostartMappingsCoverCommonBrands() {
+        assertEquals(
+            "com.miui.securitycenter",
+            GuardOemCompat.autostartIntentsFor("Xiaomi", "Redmi").first().component?.packageName,
+        )
+        assertEquals(
+            "com.coloros.safecenter",
+            GuardOemCompat.autostartIntentsFor("realme", "realme").first().component?.packageName,
+        )
+        assertEquals(
+            "com.vivo.permissionmanager",
+            GuardOemCompat.autostartIntentsFor("vivo", "iQOO").first().component?.packageName,
+        )
+        assertEquals(
+            "com.huawei.systemmanager",
+            GuardOemCompat.autostartIntentsFor("HUAWEI", "HONOR").first().component?.packageName,
+        )
+        assertEquals(
+            "com.oneplus.security",
+            GuardOemCompat.autostartIntentsFor("OnePlus", "OnePlus").first().component?.packageName,
+        )
+        assertEquals(
+            "com.asus.mobilemanager",
+            GuardOemCompat.autostartIntentsFor("asus", "ASUS").first().component?.packageName,
+        )
+        assertEquals(
+            "com.samsung.android.lool",
+            GuardOemCompat.autostartIntentsFor("samsung", "samsung").first().component?.packageName,
+        )
+        assertTrue(GuardOemCompat.autostartIntentsFor("unknown", "unknown").isEmpty())
+    }
+}

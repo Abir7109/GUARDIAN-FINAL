@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -26,9 +26,11 @@ from app.schemas.dto import (
     IncidentUpdate,
     SyncBatchRequest,
     SyncBatchResponse,
+    SyncOutboxItem,
     VALID_INCIDENT_TRANSITIONS,
 )
 from app.services.audit import record_audit
+from app.services.case_file import enhance_case_file, handle_incident_case_file_sync
 
 router = APIRouter(tags=["Incidents & Sync"])
 
@@ -341,9 +343,162 @@ def get_timeline(
     ]
 
 
+def _find_incident_by_client_id(db: Session, cid: str, user: User) -> Optional[Incident]:
+    return (
+        db.query(Incident)
+        .filter(Incident.client_incident_id == cid, Incident.user_id == user.id)
+        .first()
+    )
+
+
+def _encrypted_coordinates(payload: dict) -> Optional[str]:
+    latitude = payload.get("latitude")
+    longitude = payload.get("longitude")
+    consent = bool(payload.get("consent_granted", False))
+    if not consent or latitude is None or longitude is None:
+        return None
+    try:
+        coords_json = json.dumps({"lat": float(latitude), "lng": float(longitude)})
+    except (TypeError, ValueError):
+        return None
+    return encrypt_sensitive(coords_json)
+
+
+def _sync_incident_upsert(
+    db: Session,
+    user: User,
+    item: SyncOutboxItem,
+    cid: str,
+) -> Incident:
+    """Create or update an incident from an offline outbox item (last-write-wins)."""
+    p = item.payload
+    inc = _find_incident_by_client_id(db, cid, user)
+    loc_obj: Optional[IncidentLocation] = None
+
+    if inc is None:
+        clean_imei = "".join(c for c in str(p.get("imei") or "") if c.isdigit())
+        initial_status = str(p.get("status") or "active")
+        if initial_status not in {"draft", "active"}:
+            initial_status = "active"
+        inc = Incident(
+            user_id=user.id,
+            client_incident_id=cid,
+            category=p.get("category", "lost_phone"),
+            status=initial_status,
+            title=str(p.get("title") or "Offline Incident"),
+            description=str(p.get("description") or ""),
+            occurred_at=item.original_timestamp,
+            device_brand=p.get("device_brand"),
+            device_model=p.get("device_model"),
+            imei_encrypted=encrypt_sensitive(clean_imei) if clean_imei else None,
+            imei_last4=clean_imei[-4:] if len(clean_imei) >= 4 else None,
+        )
+        db.add(inc)
+        db.flush()
+        coords_encrypted = _encrypted_coordinates(p)
+        if p.get("location_label") or coords_encrypted:
+            loc_obj = IncidentLocation(
+                incident_id=inc.id,
+                location_label=str(p["location_label"]) if p.get("location_label") else None,
+                coordinates_encrypted=coords_encrypted,
+                accuracy_meters=p.get("accuracy_meters"),
+                consent_granted=bool(p.get("consent_granted", False)),
+                captured_at=item.original_timestamp,
+            )
+            db.add(loc_obj)
+        inc.missing_fields = _compute_missing_fields(inc, loc_obj)
+        db.add(
+            IncidentEvent(
+                incident_id=inc.id,
+                client_event_id=f"{cid}:created",
+                event_type="offline_incident_synced",
+                note="Offline incident synchronized preserving original timestamp",
+                actor_role=user.role,
+                event_timestamp=item.original_timestamp,
+            )
+        )
+        return inc
+
+    if p.get("title") is not None and str(p["title"]).strip():
+        inc.title = str(p["title"]).strip()
+    if p.get("description") is not None and str(p["description"]).strip():
+        inc.description = str(p["description"])
+    if p.get("device_brand") is not None:
+        inc.device_brand = str(p["device_brand"]) or None
+    if p.get("device_model") is not None:
+        inc.device_model = str(p["device_model"]) or None
+
+    imei_raw = str(p.get("imei") or "")
+    if imei_raw:
+        clean_imei = "".join(c for c in imei_raw if c.isdigit())
+        if clean_imei:
+            inc.imei_encrypted = encrypt_sensitive(clean_imei)
+            inc.imei_last4 = clean_imei[-4:] if len(clean_imei) >= 4 else None
+
+    target_status = p.get("status")
+    if target_status and target_status != inc.status:
+        allowed = VALID_INCIDENT_TRANSITIONS.get(inc.status, set())
+        if target_status in allowed:
+            previous = inc.status
+            inc.status = str(target_status)
+            if inc.status == "submitted_for_review":
+                inc.review_status = "pending"
+            note = f"Status updated from {previous} to {inc.status}"
+            duplicate_event = (
+                db.query(IncidentEvent)
+                .filter(
+                    IncidentEvent.incident_id == inc.id,
+                    IncidentEvent.event_type == "status_changed",
+                    IncidentEvent.note == note,
+                )
+                .first()
+            )
+            if not duplicate_event:
+                db.add(
+                    IncidentEvent(
+                        incident_id=inc.id,
+                        event_type="status_changed",
+                        note=note,
+                        actor_role=user.role,
+                        event_timestamp=item.original_timestamp,
+                    )
+                )
+
+    coords_encrypted = _encrypted_coordinates(p)
+    if p.get("location_label") or coords_encrypted:
+        label = str(p["location_label"]) if p.get("location_label") else None
+        latest = inc.locations[-1] if inc.locations else None
+        if latest is None:
+            loc_obj = IncidentLocation(
+                incident_id=inc.id,
+                location_label=label,
+                coordinates_encrypted=coords_encrypted,
+                accuracy_meters=p.get("accuracy_meters"),
+                consent_granted=bool(p.get("consent_granted", False)),
+                captured_at=item.original_timestamp,
+            )
+            db.add(loc_obj)
+            db.flush()
+        elif (label is not None and latest.location_label != label) or (
+            coords_encrypted is not None and latest.coordinates_encrypted != coords_encrypted
+        ):
+            latest.location_label = label or latest.location_label
+            latest.accuracy_meters = p.get("accuracy_meters", latest.accuracy_meters)
+            latest.consent_granted = bool(p.get("consent_granted", latest.consent_granted))
+            if coords_encrypted is not None:
+                latest.coordinates_encrypted = coords_encrypted
+            latest.captured_at = item.original_timestamp
+            loc_obj = latest
+
+    latest_loc = loc_obj or (inc.locations[-1] if inc.locations else None)
+    inc.missing_fields = _compute_missing_fields(inc, latest_loc)
+    return inc
+
+
 @router.post("/sync/outbox", response_model=SyncBatchResponse)
 def sync_offline_outbox(
     body: SyncBatchRequest,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -351,6 +506,8 @@ def sync_offline_outbox(
     processed: list[str] = []
     deduplicated: list[str] = []
     failed: list[dict[str, str]] = []
+    incident_id_map: dict[str, str] = {}
+    case_file_incidents: set[str] = set()
 
     for item in body.items:
         already = (
@@ -360,62 +517,19 @@ def sync_offline_outbox(
         )
         if already:
             deduplicated.append(item.client_event_id)
+            cid = item.payload.get("client_incident_id")
+            if item.entity_type in {"incident_upsert", "incident_event"} and cid:
+                inc = _find_incident_by_client_id(db, str(cid), user)
+                if inc:
+                    incident_id_map[str(cid)] = inc.id
             continue
 
         try:
             p = item.payload
             if item.entity_type == "incident_upsert":
-                cid = p.get("client_incident_id") or item.client_event_id
-                inc = (
-                    db.query(Incident)
-                    .filter(Incident.client_incident_id == cid, Incident.user_id == user.id)
-                    .first()
-                )
-                if inc is None:
-                    clean_imei = "".join(c for c in str(p.get("imei") or "") if c.isdigit())
-                    inc = Incident(
-                        user_id=user.id,
-                        client_incident_id=cid,
-                        category=p.get("category", "lost_phone"),
-                        status=p.get("status", "active"),
-                        title=p.get("title", "Offline Incident"),
-                        description=p.get("description", ""),
-                        occurred_at=item.original_timestamp,
-                        device_brand=p.get("device_brand"),
-                        device_model=p.get("device_model"),
-                        imei_encrypted=encrypt_sensitive(clean_imei) if clean_imei else None,
-                        imei_last4=clean_imei[-4:] if len(clean_imei) >= 4 else None,
-                    )
-                    db.add(inc)
-                    db.flush()
-                    if p.get("location_label"):
-                        db.add(
-                            IncidentLocation(
-                                incident_id=inc.id,
-                                location_label=p.get("location_label"),
-                                accuracy_meters=p.get("accuracy_meters"),
-                                consent_granted=bool(p.get("consent_granted", False)),
-                                captured_at=item.original_timestamp,
-                            )
-                        )
-                    db.add(
-                        IncidentEvent(
-                            incident_id=inc.id,
-                            client_event_id=f"{cid}:created",
-                            event_type="offline_incident_synced",
-                            note="Offline incident synchronized preserving original timestamp",
-                            actor_role=user.role,
-                            event_timestamp=item.original_timestamp,
-                        )
-                    )
-                else:
-                    # Conflict-safe update: only apply if newer than server updated_at or fill missing fields
-                    if p.get("description") and len(str(p.get("description"))) > len(inc.description):
-                        inc.description = str(p["description"])
-                    if p.get("device_brand") and not inc.device_brand:
-                        inc.device_brand = str(p["device_brand"])
-                    if p.get("device_model") and not inc.device_model:
-                        inc.device_model = str(p["device_model"])
+                cid = str(p.get("client_incident_id") or item.client_event_id)
+                inc = _sync_incident_upsert(db, user, item, cid)
+                incident_id_map[cid] = inc.id
 
             elif item.entity_type == "incident_event":
                 cid = p.get("client_incident_id")
@@ -423,11 +537,7 @@ def sync_offline_outbox(
                 if p.get("incident_id"):
                     inc = db.get(Incident, p["incident_id"])
                 elif cid:
-                    inc = (
-                        db.query(Incident)
-                        .filter(Incident.client_incident_id == cid, Incident.user_id == user.id)
-                        .first()
-                    )
+                    inc = _find_incident_by_client_id(db, str(cid), user)
                 if inc and inc.user_id == user.id:
                     db.add(
                         IncidentEvent(
@@ -439,8 +549,17 @@ def sync_offline_outbox(
                             event_timestamp=item.original_timestamp,
                         )
                     )
+                    if cid:
+                        incident_id_map[str(cid)] = inc.id
                 else:
                     raise ValueError("Target incident not found for offline event")
+
+            elif item.entity_type == "incident_case_file":
+                cid = str(p.get("client_incident_id") or "")
+                inc = handle_incident_case_file_sync(db, user, p, item.client_event_id)
+                if cid:
+                    incident_id_map[cid] = inc.id
+                case_file_incidents.add(inc.id)
 
             elif item.entity_type == "checklist_toggle":
                 checklist = (
@@ -463,6 +582,9 @@ def sync_offline_outbox(
                         if p.get("notes") is not None:
                             ci.notes = str(p["notes"])
 
+            else:
+                raise ValueError(f"Unsupported entity_type: {item.entity_type}")
+
             db.add(
                 SyncEvent(
                     user_id=user.id,
@@ -484,8 +606,16 @@ def sync_offline_outbox(
         details={"processed": len(processed), "deduplicated": len(deduplicated), "failed": len(failed)},
     )
     db.commit()
+    for incident_id in case_file_incidents:
+        background_tasks.add_task(
+            enhance_case_file,
+            incident_id,
+            requested_by_user_id=user.id,
+            actor_role=user.role,
+        )
     return SyncBatchResponse(
         processed_ids=processed,
         deduplicated_ids=deduplicated,
         failed=failed,
+        incident_id_map=incident_id_map,
     )

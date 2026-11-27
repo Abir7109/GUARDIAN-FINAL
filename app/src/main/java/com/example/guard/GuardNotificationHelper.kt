@@ -1,0 +1,121 @@
+package com.example.guard
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.location.Location
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.example.GuardAlarmActivity
+import com.example.R
+
+object GuardNotificationHelper {
+    fun createChannels(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+
+        val protection = NotificationChannel(
+            GuardConstants.CHANNEL_PROTECTION,
+            "Guard protection",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Ongoing status while Guardian is protecting this device"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        }
+
+        val siren = NotificationChannel(
+            GuardConstants.CHANNEL_SIREN,
+            "Guard siren",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Ongoing siren status"
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+        }
+
+        val location = NotificationChannel(
+            GuardConstants.CHANNEL_LOCATION,
+            "Guard location sharing",
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = "Ongoing location sharing status"
+            setShowBadge(false)
+        }
+
+        val alarm = NotificationChannel(
+            GuardConstants.CHANNEL_ALARM,
+            "Guard alarm",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Full-screen alarm when unauthorized use is detected"
+            enableVibration(true)
+            setSound(null, null)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        }
+
+        nm.createNotificationChannels(listOf(protection, siren, location, alarm))
+    }
+
+    fun showAlarmNotification(
+        context: Context,
+        source: GuardTriggerSource,
+        sender: String?,
+        location: Location?,
+    ) {
+        val intent = Intent(context, GuardAlarmActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(GuardConstants.EXTRA_TRIGGER_SOURCE, source.name)
+            putExtra(GuardConstants.EXTRA_SENDER, sender)
+            if (location != null) {
+                putExtra(GuardConstants.EXTRA_LATITUDE, location.latitude)
+                putExtra(GuardConstants.EXTRA_LONGITUDE, location.longitude)
+            }
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_ALARM,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val detail = buildString {
+            append("Possible unauthorized use detected")
+            if (sender != null) append(" from $sender")
+            append(".")
+        }
+
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_ALARM)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle("Guardian alarm: ${source.name.lowercase()}")
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setFullScreenIntent(pendingIntent, true)
+            .setContentIntent(pendingIntent)
+            .addAction(0, "Open Guard", pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(GuardConstants.NOTIFICATION_ID_ALARM, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelAlarmNotification(context: Context) {
+        try {
+            NotificationManagerCompat.from(context).cancel(GuardConstants.NOTIFICATION_ID_ALARM)
+        } catch (_: SecurityException) {
+        }
+    }
+}

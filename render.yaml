@@ -1,0 +1,51 @@
+databases:
+  - name: guardian-postgres
+    databaseName: guardian_ai
+    user: guardian
+    plan: free
+    region: singapore
+
+services:
+  - type: web
+    name: guardian-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: .
+    dockerfilePath: ./infrastructure/docker/backend.Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: guardian-postgres
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FIELD_ENCRYPTION_KEY
+        sync: false
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        value: admin@guardianai.app
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: https://guardian-dashboard.onrender.com
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+
+  - type: web
+    name: guardian-dashboard
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerContext: ./dashboard
+    dockerfilePath: ./infrastructure/docker/dashboard.Dockerfile
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: BACKEND_URL
+        value: https://guardian-api.onrender.com/api/v1

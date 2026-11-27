@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -16,8 +18,9 @@ import androidx.room.RoomDatabase
         EmergencyResourceEntity::class,
         SyncOutboxEntity::class,
         ChatMessageEntity::class,
+        GuardEventEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class GuardianDatabase : RoomDatabase() {
@@ -27,10 +30,31 @@ abstract class GuardianDatabase : RoomDatabase() {
     abstract fun resourceDao(): ResourceDao
     abstract fun syncOutboxDao(): SyncOutboxDao
     abstract fun chatDao(): ChatDao
+    abstract fun guardEventDao(): GuardEventDao
 
     companion object {
         @Volatile
         private var INSTANCE: GuardianDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `guard_events` (
+                        `id` TEXT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `actorRole` TEXT NOT NULL,
+                        `latitude` REAL,
+                        `longitude` REAL,
+                        `timestampMillis` INTEGER NOT NULL,
+                        `syncStatus` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
 
         fun getInstance(context: Context): GuardianDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -38,7 +62,10 @@ abstract class GuardianDatabase : RoomDatabase() {
                     context.applicationContext,
                     GuardianDatabase::class.java,
                     "guardian_ai_offline.db",
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
 
