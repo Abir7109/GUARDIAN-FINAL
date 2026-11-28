@@ -227,8 +227,12 @@ export default function AdminDashboardPage() {
     const poll = async () => {
       if (document.hidden) return;
       try {
-        const live = await apiFetch<LiveMapResponse>("/admin/guard/live-map", {}, token);
+        const [live, guard] = await Promise.all([
+          apiFetch<LiveMapResponse>("/admin/guard/live-map", {}, token),
+          apiFetch<AdminGuardDevice[]>("/admin/guard/devices", {}, token),
+        ]);
         setLiveMap(live);
+        setGuardDevices(guard);
         if (tab === "guard") {
           const cmds = await apiFetch<GuardCommand[]>(
             "/admin/guard/commands?limit=50",
