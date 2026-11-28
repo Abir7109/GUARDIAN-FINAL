@@ -388,8 +388,8 @@ function Donut({
   emptyLabel: string;
 }) {
   const total = data.reduce((sum, item) => sum + item.value, 0);
-
-  if (total === 0) return <EmptyChart label={emptyLabel} />;
+  const chartData =
+    total === 0 ? [{ name: "No data", value: 1, color: "rgba(255,255,255,0.06)" }] : data;
 
   return (
     <div>
@@ -397,19 +397,19 @@ function Donut({
         <ResponsiveContainer width="100%" height={210}>
           <PieChart>
             <Pie
-              data={data}
+              data={chartData}
               dataKey="value"
               nameKey="name"
               cx="50%"
               cy="50%"
               innerRadius={64}
               outerRadius={88}
-              paddingAngle={3}
+              paddingAngle={total === 0 ? 0 : 3}
               cornerRadius={6}
               stroke="none"
               animationDuration={1000}
             >
-              {data.map((item) => (
+              {chartData.map((item) => (
                 <Cell key={item.name} fill={item.color} />
               ))}
             </Pie>
@@ -430,17 +430,24 @@ function Donut({
           </p>
         </div>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
-        {data.map((item) => (
-          <div key={item.name} className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="flex min-w-0 items-center gap-1.5 text-[#9CA3AF]">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: item.color }} />
-              <span className="truncate">{pretty(item.name)}</span>
-            </span>
-            <span className="font-medium text-[#F5F7F2]">{item.value}</span>
-          </div>
-        ))}
-      </div>
+      {total === 0 ? (
+        <p className="mt-3 text-center text-[10px] text-[#4B5563]">{emptyLabel}</p>
+      ) : (
+        <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
+          {data.map((item) => (
+            <div key={item.name} className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="flex min-w-0 items-center gap-1.5 text-[#9CA3AF]">
+                <span
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ background: item.color }}
+                />
+                <span className="truncate">{pretty(item.name)}</span>
+              </span>
+              <span className="font-medium text-[#F5F7F2]">{item.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -459,6 +466,7 @@ export default function OverviewDashboard({
   onOpenCaseFile,
 }: Props) {
   const [now, setNow] = useState<number | null>(null);
+  const [range, setRange] = useState<7 | 14 | 30>(14);
 
   useEffect(() => {
     setNow(Date.now());
@@ -467,8 +475,8 @@ export default function OverviewDashboard({
   }, []);
 
   const daily = useMemo(
-    () => buildDailySeries(incidents.map((incident) => incident.occurred_at), 14),
-    [incidents]
+    () => buildDailySeries(incidents.map((incident) => incident.occurred_at), range),
+    [incidents, range]
   );
   const severityDaily = useMemo(() => buildSeveritySeries(guardEvents, 7), [guardEvents]);
 
@@ -585,8 +593,51 @@ export default function OverviewDashboard({
       (groqReady || geminiReady ? 20 : 0)
   );
 
-  const averageIncidents =
-    daily.reduce((sum, point) => sum + point.value, 0) / Math.max(1, daily.length);
+  const rangeTotal = daily.reduce((sum, point) => sum + point.value, 0);
+  const averageIncidents = rangeTotal / Math.max(1, daily.length);
+
+  const todayIncidents = useMemo(() => {
+    const key = dayKey(new Date());
+    return incidents.filter((incident) => dayKey(new Date(incident.occurred_at)) === key).length;
+  }, [incidents]);
+
+  const reviewStages = useMemo(() => {
+    const breakdown = dashboard.status_breakdown;
+    const stage = (keys: string[]) =>
+      keys.reduce((sum, key) => sum + (breakdown[key] || 0), 0);
+    return [
+      { label: "New / active", value: stage(["active"]), color: LIME },
+      { label: "Submitted", value: stage(["submitted_for_review"]), color: AMBER },
+      {
+        label: "In review",
+        value: stage(["under_review", "additional_info_requested"]),
+        color: BLUE,
+      },
+      { label: "Approved", value: stage(["approved"]), color: CYAN },
+      { label: "Closed", value: stage(["closed"]), color: VIOLET },
+    ];
+  }, [dashboard.status_breakdown]);
+
+  const recentIncidents = useMemo(
+    () =>
+      [...incidents]
+        .sort((a, b) => new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime())
+        .slice(0, 5),
+    [incidents]
+  );
+
+  const topDevices = useMemo(
+    () =>
+      [...guardDevices]
+        .sort((a, b) => {
+          if (a.lockdown_active !== b.lockdown_active) return a.lockdown_active ? -1 : 1;
+          if (a.online !== b.online) return a.online ? -1 : 1;
+          if (a.armed !== b.armed) return a.armed ? -1 : 1;
+          return (a.seconds_since_seen ?? 1e9) - (b.seconds_since_seen ?? 1e9);
+        })
+        .slice(0, 4),
+    [guardDevices]
+  );
 
   const timeline = useMemo(() => {
     const items: Array<{
@@ -804,14 +855,31 @@ export default function OverviewDashboard({
 
       <div className="grid gap-5 xl:grid-cols-3">
         <Panel
-          title="Incident activity"
+          title="Incident volume"
           icon={<Activity className="h-4 w-4" />}
           className="xl:col-span-2"
           delay={80}
           action={
-            <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[10px] text-[#9CA3AF]">
-              avg {averageIncidents.toFixed(1)}/day
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="hidden rounded-full bg-[#B6FF55]/10 px-2.5 py-1 text-[10px] font-medium text-[#B6FF55] sm:inline-flex">
+                {todayIncidents} today
+              </span>
+              <div className="flex rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
+                {([7, 14, 30] as const).map((value) => (
+                  <button
+                    key={value}
+                    onClick={() => setRange(value)}
+                    className={`rounded-md px-2 py-1 text-[10px] font-medium transition ${
+                      range === value
+                        ? "bg-[#B6FF55] text-[#050505]"
+                        : "text-[#8A8F98] hover:text-[#F5F7F2]"
+                    }`}
+                  >
+                    {value}D
+                  </button>
+                ))}
+              </div>
+            </div>
           }
         >
           <div className="h-[260px] w-full">
@@ -863,6 +931,12 @@ export default function OverviewDashboard({
                 />
               </AreaChart>
             </ResponsiveContainer>
+          </div>
+          <div className="mt-2 flex items-center justify-between text-[10px] text-[#6B7280]">
+            <span>avg {averageIncidents.toFixed(1)}/day</span>
+            <span>
+              {rangeTotal} incidents in {range} days
+            </span>
           </div>
         </Panel>
 
@@ -1163,6 +1237,232 @@ export default function OverviewDashboard({
               )}
             </div>
           )}
+        </Panel>
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-3">
+        <Panel
+          title="Review funnel"
+          icon={<Gauge className="h-4 w-4" />}
+          delay={360}
+          action={
+            <span className="rounded-full bg-[#FBBF24]/10 px-2.5 py-1 text-[10px] font-medium text-[#FBBF24]">
+              {awaitingReview} waiting
+            </span>
+          }
+        >
+          <div className="space-y-3">
+            {reviewStages.map((stage) => (
+              <div key={stage.label}>
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="text-[#9CA3AF]">{stage.label}</span>
+                  <span className="font-medium text-[#F5F7F2]">{stage.value}</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                  <div
+                    className="bar-grow h-full rounded-full"
+                    style={{
+                      width: `${Math.max(stage.value > 0 ? 4 : 0, Math.min(100, (stage.value / Math.max(1, totalIncidents)) * 100))}%`,
+                      background: `linear-gradient(90deg, ${stage.color}, ${stage.color}66)`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            onClick={() => onNavigate("incidents")}
+            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.02] py-2 text-[11px] font-medium text-[#B6FF55] transition hover:border-[#B6FF55]/30 hover:bg-[#B6FF55]/[0.05]"
+          >
+            Open review queue <ArrowUpRight className="h-3 w-3" />
+          </button>
+        </Panel>
+
+        <Panel
+          title="Guard fleet"
+          icon={<Smartphone className="h-4 w-4" />}
+          className="xl:col-span-2"
+          delay={380}
+          action={
+            <button
+              onClick={() => onNavigate("guard")}
+              className="text-[10px] font-medium text-[#B6FF55] hover:underline"
+            >
+              View all devices
+            </button>
+          }
+        >
+          {topDevices.length === 0 ? (
+            <EmptyChart label="No Guard devices have synced yet." />
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {topDevices.map((device) => {
+                const battery = Math.max(0, Math.min(100, device.battery_percent ?? 0));
+                const batteryColor =
+                  battery <= 20 ? RED : battery <= 45 ? AMBER : LIME;
+                return (
+                  <div
+                    key={device.id}
+                    className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 transition hover:border-[#B6FF55]/25"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.04] text-[#9CA3AF]">
+                          <Smartphone className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-[#F5F7F2]">
+                            {device.label}
+                          </p>
+                          <p className="truncate text-[10px] text-[#6B7280]">
+                            {device.user_name || device.user_email || "Unassigned"}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-semibold ${
+                          device.lockdown_active
+                            ? "bg-red-500/15 text-red-300"
+                            : device.online
+                              ? "bg-[#B6FF55]/10 text-[#B6FF55]"
+                              : "bg-white/[0.04] text-[#6B7280]"
+                        }`}
+                      >
+                        {device.lockdown_active ? "Lockdown" : device.online ? "Online" : "Offline"}
+                      </span>
+                    </div>
+                    <div className="mt-3 flex items-center gap-2">
+                      <span className="w-8 text-[10px] text-[#6B7280]">{battery}%</span>
+                      <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                        <div
+                          className="bar-grow h-full rounded-full"
+                          style={{ width: `${battery}%`, background: batteryColor }}
+                        />
+                      </div>
+                      <span className="text-[10px] text-[#6B7280]">
+                        {device.armed ? "Armed" : "Disarmed"}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center justify-between text-[9px] text-[#4B5563]">
+                      <span>{device.network_type || "network n/a"}</span>
+                      <span>
+                        {device.last_seen_at && now
+                          ? `seen ${relativeTime(device.last_seen_at, now)}`
+                          : "not seen"}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Panel>
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-3">
+        <Panel
+          title="Recent incidents"
+          icon={<FileWarning className="h-4 w-4" />}
+          className="xl:col-span-2"
+          delay={400}
+          action={
+            <button
+              onClick={() => onNavigate("incidents")}
+              className="text-[10px] font-medium text-[#B6FF55] hover:underline"
+            >
+              View queue
+            </button>
+          }
+        >
+          {recentIncidents.length === 0 ? (
+            <EmptyChart label="No incidents have been reported yet." />
+          ) : (
+            <div className="divide-y divide-white/[0.05]">
+              {recentIncidents.map((incident) => (
+                <button
+                  key={incident.id}
+                  onClick={() => onNavigate("incidents")}
+                  className="flex w-full items-center gap-3 py-2.5 text-left transition hover:bg-white/[0.02]"
+                >
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ background: STATUS_COLORS[incident.status] || MUTED }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-medium text-[#F5F7F2]">
+                      {incident.title}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-[#6B7280]">
+                      {pretty(incident.category)} • {incident.device_brand || "Device n/a"}
+                      {incident.device_model ? ` ${incident.device_model}` : ""}
+                    </p>
+                  </div>
+                  <span
+                    className="shrink-0 rounded-full px-2 py-0.5 text-[9px] font-medium"
+                    style={{
+                      color: STATUS_COLORS[incident.status] || MUTED,
+                      background: `${STATUS_COLORS[incident.status] || MUTED}14`,
+                    }}
+                  >
+                    {pretty(incident.status)}
+                  </span>
+                  <span className="hidden w-14 shrink-0 text-right text-[10px] text-[#4B5563] sm:block">
+                    {now ? relativeTime(incident.occurred_at, now) : ""}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </Panel>
+
+        <Panel
+          title="System health"
+          icon={<ShieldCheck className="h-4 w-4" />}
+          delay={420}
+        >
+          <div className="space-y-2">
+            {[
+              {
+                label: "Database",
+                value: databaseOk ? "Connected" : dashboard.system_health.database,
+                ok: databaseOk,
+              },
+              {
+                label: "ML models",
+                value: dashboard.system_health.ml_models_loaded ? "Loaded" : "Offline",
+                ok: dashboard.system_health.ml_models_loaded,
+              },
+              {
+                label: "AI providers",
+                value: groqReady || geminiReady ? "Ready" : "Fallback",
+                ok: groqReady || geminiReady,
+              },
+              {
+                label: "Outbox sync",
+                value: `${dashboard.metrics.total_synced_outbox_events.toLocaleString()} events`,
+                ok: true,
+              },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2 text-[11px]"
+              >
+                <span className="flex items-center gap-2 text-[#9CA3AF]">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${row.ok ? "bg-[#B6FF55]" : "bg-red-400"}`}
+                  />
+                  {row.label}
+                </span>
+                <span className="font-medium text-[#F5F7F2]">{row.value}</span>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.06] px-3 py-2 text-[10px] text-[#6B7280]">
+            <span>ML version</span>
+            <span className="font-mono text-[#9CA3AF]">
+              {dashboard.system_health.ml_model_version}
+            </span>
+          </div>
         </Panel>
       </div>
 
