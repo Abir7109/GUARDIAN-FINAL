@@ -140,7 +140,7 @@ async def ai_chat(
     contains_sensitive = False
     if body.include_incident_context and body.incident_id:
         inc = db.get(Incident, body.incident_id)
-        if not inc or inc.user_id != user.id:
+        if not inc or (inc.user_id != user.id and user.role not in {"reviewer", "admin"}):
             raise HTTPException(status_code=403, detail="Unauthorized incident context")
         contains_sensitive = True
         incident_ctx_text = (

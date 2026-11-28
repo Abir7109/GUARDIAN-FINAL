@@ -1,21 +1,22 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   ArrowUpRight,
   Bot,
+  CheckCircle2,
   Clock3,
   FileText,
   FileWarning,
   Gauge,
   Map as MapIcon,
-  Radio,
+  RefreshCw,
   Send,
-  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Zap,
 } from "lucide-react";
 import {
   Area,
@@ -36,51 +37,53 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import type {
-  AdminGuardDevice,
-  AdminGuardEvent,
-  AdminIncident,
-  AIMonitoring,
-  AuditLogEntry,
-  CaseFileListItem,
-  DashboardResponse,
-  GuardCommand,
+import {
+  apiFetch,
+  type AdminGuardDevice,
+  type AdminGuardEvent,
+  type AdminIncident,
+  type AIBriefing,
+  type AIMonitoring,
+  type AuditLogEntry,
+  type CaseFileListItem,
+  type DashboardResponse,
+  type GuardCommand,
 } from "@/lib/api";
 import type { TabId } from "@/lib/navigation";
 
-const LIME = "#B6FF55";
-const CYAN = "#5EEAD4";
+const EMERALD = "#34D399";
+const CYAN = "#22D3EE";
 const BLUE = "#60A5FA";
 const VIOLET = "#A78BFA";
 const AMBER = "#FBBF24";
-const RED = "#F87171";
+const ROSE = "#FB7185";
 const ORANGE = "#FB923C";
-const MUTED = "#9CA3AF";
-const GRID = "rgba(255,255,255,0.055)";
+const MUTED = "#94A3B8";
+const GRID = "rgba(148,163,184,0.10)";
 
-const PALETTE = [LIME, CYAN, BLUE, VIOLET, AMBER, ORANGE, RED];
+const PALETTE = [EMERALD, CYAN, BLUE, VIOLET, AMBER, ORANGE, ROSE];
 
 const STATUS_COLORS: Record<string, string> = {
-  active: LIME,
+  active: EMERALD,
   submitted_for_review: AMBER,
   under_review: BLUE,
   additional_info_requested: ORANGE,
   approved: CYAN,
   closed: VIOLET,
-  rejected: RED,
-  pending: "#71717A",
+  rejected: ROSE,
+  pending: "#64748B",
 };
 
 const CASE_COLORS: Record<string, string> = {
-  ai_enhanced: LIME,
+  ai_enhanced: EMERALD,
   on_device_draft: AMBER,
   manual_draft: BLUE,
-  pending: "#71717A",
+  pending: "#64748B",
 };
 
 const TOOLTIP_STYLE = {
-  backgroundColor: "#0B0B0B",
-  border: "1px solid rgba(255,255,255,0.12)",
+  backgroundColor: "#0B1220",
+  border: "1px solid rgba(148,163,184,0.18)",
   borderRadius: 12,
   boxShadow: "0 18px 40px -18px rgba(0,0,0,0.9)",
   fontSize: 12,
@@ -88,17 +91,17 @@ const TOOLTIP_STYLE = {
 };
 
 const TOOLTIP_LABEL_STYLE = { color: MUTED, fontSize: 11, marginBottom: 4 };
-const TOOLTIP_ITEM_STYLE = { color: "#F5F7F2", fontSize: 12 };
+const TOOLTIP_ITEM_STYLE = { color: "#F8FAFC", fontSize: 12 };
 
-type Tone = "lime" | "cyan" | "blue" | "violet" | "amber" | "red" | "gray";
+type Tone = "emerald" | "cyan" | "blue" | "violet" | "amber" | "rose" | "gray";
 
 const TONE_STYLES: Record<Tone, { color: string; background: string; border: string }> = {
-  lime: { color: LIME, background: "rgba(182,255,85,0.10)", border: "rgba(182,255,85,0.24)" },
-  cyan: { color: CYAN, background: "rgba(94,234,212,0.10)", border: "rgba(94,234,212,0.24)" },
+  emerald: { color: EMERALD, background: "rgba(52,211,153,0.10)", border: "rgba(52,211,153,0.24)" },
+  cyan: { color: CYAN, background: "rgba(34,211,238,0.10)", border: "rgba(34,211,238,0.24)" },
   blue: { color: BLUE, background: "rgba(96,165,250,0.10)", border: "rgba(96,165,250,0.24)" },
   violet: { color: VIOLET, background: "rgba(167,139,250,0.10)", border: "rgba(167,139,250,0.24)" },
   amber: { color: AMBER, background: "rgba(251,191,36,0.10)", border: "rgba(251,191,36,0.24)" },
-  red: { color: RED, background: "rgba(248,113,113,0.10)", border: "rgba(248,113,113,0.24)" },
+  rose: { color: ROSE, background: "rgba(251,113,133,0.10)", border: "rgba(251,113,133,0.24)" },
   gray: { color: MUTED, background: "rgba(255,255,255,0.04)", border: "rgba(255,255,255,0.09)" },
 };
 
@@ -112,6 +115,7 @@ type Props = {
   commands: GuardCommand[];
   auditLogs: AuditLogEntry[];
   activeEmergencies: number;
+  token: string;
   onNavigate: (tab: TabId) => void;
   onOpenCaseFile: (incidentId: string) => void;
 };
@@ -194,7 +198,7 @@ function AnimatedNumber({
   const [display, setDisplay] = useState(0);
 
   useEffect(() => {
-    const duration = 900;
+    const duration = 800;
     const start = performance.now();
     let frame = 0;
     const tick = (now: number) => {
@@ -228,11 +232,7 @@ function Sparkline({ values, color }: { values: number[]; color: string }) {
 
   return (
     <svg viewBox="0 0 100 32" preserveAspectRatio="none" className="h-8 w-full">
-      <polygon
-        points={`0,32 ${points} 100,32`}
-        fill={color}
-        fillOpacity={0.08}
-      />
+      <polygon points={`0,32 ${points} 100,32`} fill={color} fillOpacity={0.08} />
       <polyline
         points={points}
         fill="none"
@@ -243,21 +243,6 @@ function Sparkline({ values, color }: { values: number[]; color: string }) {
         vectorEffect="non-scaling-stroke"
       />
     </svg>
-  );
-}
-
-function ProgressBar({ value, color }: { value: number; color: string }) {
-  return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-      <div
-        className="bar-grow h-full rounded-full"
-        style={{
-          width: `${Math.max(value > 0 ? 3 : 0, Math.min(100, value))}%`,
-          background: `linear-gradient(90deg, ${color}, ${color}55)`,
-          boxShadow: `0 0 12px ${color}33`,
-        }}
-      />
-    </div>
   );
 }
 
@@ -291,13 +276,13 @@ function Panel({
 }) {
   return (
     <section
-      className={`chart-card animate-fade-up p-5 ${className}`}
+      className={`panel animate-fade-up p-5 ${className}`}
       style={{ animationDelay: `${delay}ms` }}
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="icon-chip">{icon}</div>
-          <h3 className="text-sm font-semibold tracking-tight text-[#F5F7F2]">{title}</h3>
+          <h3 className="text-sm font-semibold tracking-tight text-[#F8FAFC]">{title}</h3>
         </div>
         {action}
       </div>
@@ -306,12 +291,11 @@ function Panel({
   );
 }
 
-function KpiCard({
+function StatCard({
   label,
   value,
   icon,
   accent,
-  badge,
   sub,
   progress,
   spark,
@@ -321,45 +305,50 @@ function KpiCard({
   value: number;
   icon: React.ReactNode;
   accent: string;
-  badge: string;
-  sub: React.ReactNode;
+  sub: string;
   progress: number;
   spark?: number[];
   delay: number;
 }) {
   return (
     <div
-      className="kpi-card animate-fade-up relative overflow-hidden p-5"
+      className="stat-card animate-fade-up relative overflow-hidden p-5"
       style={{ animationDelay: `${delay}ms` }}
     >
       <div
-        className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full blur-3xl"
-        style={{ background: accent, opacity: 0.16 }}
+        className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full blur-3xl"
+        style={{ background: accent, opacity: 0.14 }}
       />
-      <div className="relative flex items-start justify-between gap-3">
+      <div className="relative flex items-start justify-between">
         <div
           className="flex h-10 w-10 items-center justify-center rounded-xl"
           style={{ color: accent, background: `${accent}14`, boxShadow: `inset 0 0 0 1px ${accent}22` }}
         >
           {icon}
         </div>
-        <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8A8F98]">
-          {badge}
-        </span>
+        <span className="badge">live</span>
       </div>
-      <p className="relative mt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8A8F98]">
+      <p className="relative mt-4 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#94A3B8]">
         {label}
       </p>
-      <div className="relative mt-1 flex items-end justify-between gap-3">
-        <AnimatedNumber
-          value={value}
-          className="text-3xl font-semibold tracking-tight text-[#F5F7F2]"
-        />
-        <p className="pb-1 text-right text-[11px] leading-4 text-[#8A8F98]">{sub}</p>
+      <div className="relative mt-1 flex items-end justify-between gap-2">
+        <AnimatedNumber value={value} className="text-3xl font-semibold tracking-tight text-[#F8FAFC]" />
+        <p className="pb-1 text-right text-[11px] leading-4 text-[#94A3B8]">{sub}</p>
       </div>
-      {spark && <div className="relative mt-2"><Sparkline values={spark} color={accent} /></div>}
-      <div className="relative mt-3">
-        <ProgressBar value={progress} color={accent} />
+      {spark && (
+        <div className="relative mt-2">
+          <Sparkline values={spark} color={accent} />
+        </div>
+      )}
+      <div className="relative mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+        <div
+          className="bar-grow h-full rounded-full"
+          style={{
+            width: `${Math.max(progress > 0 ? 4 : 0, Math.min(100, progress))}%`,
+            background: `linear-gradient(90deg, ${accent}, ${accent}66)`,
+            boxShadow: `0 0 12px ${accent}33`,
+          }}
+        />
       </div>
     </div>
   );
@@ -369,9 +358,9 @@ function EmptyChart({ label }: { label: string }) {
   return (
     <div className="flex h-[210px] flex-col items-center justify-center gap-3 text-center">
       <div className="flex h-14 w-14 items-center justify-center rounded-full border border-dashed border-white/10 bg-white/[0.02]">
-        <Activity className="h-5 w-5 text-[#4B5563]" />
+        <Activity className="h-5 w-5 text-[#475569]" />
       </div>
-      <p className="max-w-[180px] text-[11px] text-[#6B7280]">{label}</p>
+      <p className="max-w-[190px] text-[11px] text-[#64748B]">{label}</p>
     </div>
   );
 }
@@ -423,27 +412,27 @@ function Donut({
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
           <AnimatedNumber
             value={centerValue}
-            className="text-3xl font-semibold tracking-tight text-[#F5F7F2]"
+            className="text-3xl font-semibold tracking-tight text-[#F8FAFC]"
           />
-          <p className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#6B7280]">
+          <p className="mt-0.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#64748B]">
             {centerLabel}
           </p>
         </div>
       </div>
       {total === 0 ? (
-        <p className="mt-3 text-center text-[10px] text-[#4B5563]">{emptyLabel}</p>
+        <p className="mt-3 text-center text-[10px] text-[#475569]">{emptyLabel}</p>
       ) : (
         <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2">
           {data.map((item) => (
             <div key={item.name} className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="flex min-w-0 items-center gap-1.5 text-[#9CA3AF]">
+              <span className="flex min-w-0 items-center gap-1.5 text-[#94A3B8]">
                 <span
                   className="h-1.5 w-1.5 shrink-0 rounded-full"
                   style={{ background: item.color }}
                 />
                 <span className="truncate">{pretty(item.name)}</span>
               </span>
-              <span className="font-medium text-[#F5F7F2]">{item.value}</span>
+              <span className="font-medium text-[#F8FAFC]">{item.value}</span>
             </div>
           ))}
         </div>
@@ -462,17 +451,39 @@ export default function OverviewDashboard({
   commands,
   auditLogs,
   activeEmergencies,
+  token,
   onNavigate,
   onOpenCaseFile,
 }: Props) {
   const [now, setNow] = useState<number | null>(null);
   const [range, setRange] = useState<7 | 14 | 30>(14);
+  const [briefing, setBriefing] = useState<AIBriefing | null>(null);
+  const [briefingLoading, setBriefingLoading] = useState(false);
+  const [briefingError, setBriefingError] = useState("");
+
+  const loadBriefing = useCallback(async () => {
+    if (!token) return;
+    setBriefingLoading(true);
+    setBriefingError("");
+    try {
+      const data = await apiFetch<AIBriefing>("/admin/ai/briefing", {}, token);
+      setBriefing(data);
+    } catch (err) {
+      setBriefingError(err instanceof Error ? err.message : "AI briefing unavailable");
+    } finally {
+      setBriefingLoading(false);
+    }
+  }, [token]);
 
   useEffect(() => {
     setNow(Date.now());
     const interval = window.setInterval(() => setNow(Date.now()), 30000);
     return () => window.clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    loadBriefing();
+  }, [loadBriefing]);
 
   const daily = useMemo(
     () => buildDailySeries(incidents.map((incident) => incident.occurred_at), range),
@@ -515,10 +526,10 @@ export default function OverviewDashboard({
     ).length;
     const offline = guardDevices.filter((device) => !device.online).length;
     return [
-      { name: "Lockdown", value: lockdown, color: RED },
-      { name: "Armed", value: armed, color: LIME },
+      { name: "Lockdown", value: lockdown, color: ROSE },
+      { name: "Armed", value: armed, color: EMERALD },
       { name: "Online", value: online, color: CYAN },
-      { name: "Offline", value: offline, color: "#3F3F46" },
+      { name: "Offline", value: offline, color: "#334155" },
     ].filter((item) => item.value > 0);
   }, [guardDevices]);
 
@@ -546,13 +557,13 @@ export default function OverviewDashboard({
       value,
       color:
         name === "acknowledged"
-          ? LIME
+          ? EMERALD
           : name === "pending" || name === "delivered"
             ? AMBER
             : name === "failed" || name === "expired"
-              ? RED
+              ? ROSE
               : name === "cancelled"
-                ? "#71717A"
+                ? "#64748B"
                 : BLUE,
     }));
   }, [commands]);
@@ -606,7 +617,7 @@ export default function OverviewDashboard({
     const stage = (keys: string[]) =>
       keys.reduce((sum, key) => sum + (breakdown[key] || 0), 0);
     return [
-      { label: "New / active", value: stage(["active"]), color: LIME },
+      { label: "New / active", value: stage(["active"]), color: EMERALD },
       { label: "Submitted", value: stage(["submitted_for_review"]), color: AMBER },
       {
         label: "In review",
@@ -652,9 +663,11 @@ export default function OverviewDashboard({
       items.push({
         id: `incident-${event.id}`,
         title: pretty(event.event_type),
-        detail: event.note || `${pretty(event.actor_role)} update on incident ${event.incident_id.slice(0, 8)}`,
+        detail:
+          event.note ||
+          `${pretty(event.actor_role)} update on incident ${event.incident_id.slice(0, 8)}`,
         at: event.timestamp,
-        tone: "lime",
+        tone: "emerald",
       });
     }
     for (const event of guardEvents.slice(0, 12)) {
@@ -664,7 +677,7 @@ export default function OverviewDashboard({
         detail: event.note,
         at: event.occurred_at,
         tone:
-          event.severity === "critical" ? "red" : event.severity === "warning" ? "amber" : "cyan",
+          event.severity === "critical" ? "rose" : event.severity === "warning" ? "amber" : "cyan",
       });
     }
     for (const log of auditLogs.slice(0, 10)) {
@@ -684,42 +697,58 @@ export default function OverviewDashboard({
 
   return (
     <div className="space-y-5">
-      <section className="hero-card animate-fade-up relative overflow-hidden rounded-2xl p-6 md:p-8">
-        <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-[#B6FF55]/15 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-28 left-1/3 h-64 w-64 rounded-full bg-[#60A5FA]/10 blur-3xl" />
+      <section className="panel ai-glow animate-fade-up relative overflow-hidden p-6 md:p-7">
+        <div className="pointer-events-none absolute -right-20 -top-24 h-72 w-72 rounded-full bg-[#34D399]/15 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-28 left-1/3 h-64 w-64 rounded-full bg-[#22D3EE]/10 blur-3xl" />
         <div className="relative flex flex-col gap-6 xl:flex-row xl:items-center xl:justify-between">
           <div className="max-w-2xl">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#B6FF55]/25 bg-[#B6FF55]/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#B6FF55]">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#B6FF55] opacity-60" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#B6FF55]" />
-                </span>
-                Command center live
+              <span className="inline-flex items-center gap-2 rounded-full border border-[#34D399]/25 bg-[#34D399]/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#34D399]">
+                <Sparkles className="h-3 w-3" />
+                AI operations briefing
               </span>
-              <StatusPill tone={activeEmergencies > 0 ? "red" : "gray"}>
+              <StatusPill tone={activeEmergencies > 0 ? "rose" : "gray"}>
                 {activeEmergencies > 0
                   ? `${activeEmergencies} active ${activeEmergencies === 1 ? "emergency" : "emergencies"}`
                   : "No active emergencies"}
               </StatusPill>
+              {briefing && (
+                <StatusPill tone={briefing.used_fallback ? "amber" : "emerald"}>
+                  {briefing.used_fallback ? "Deterministic fallback" : `${briefing.provider_used} live`}
+                </StatusPill>
+              )}
             </div>
 
             <h2 className="mt-4 text-2xl font-semibold tracking-tight md:text-3xl">
               Command <span className="text-gradient">overview</span>
             </h2>
 
+            {briefingLoading ? (
+              <div className="mt-3 flex items-center gap-2 text-xs text-[#94A3B8]">
+                <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#34D399]" />
+                Generating briefing from live data...
+              </div>
+            ) : briefingError ? (
+              <p className="mt-3 max-w-xl text-xs text-[#FB7185]">{briefingError}</p>
+            ) : (
+              <p className="mt-3 max-w-2xl whitespace-pre-line text-xs leading-5 text-[#CBD5E1]">
+                {briefing?.briefing ||
+                  "Generate a live AI briefing from incident, fleet and AI telemetry."}
+              </p>
+            )}
+
             <div className="mt-4 flex flex-wrap gap-2">
               <button
                 onClick={() => onNavigate("live")}
-                className="group flex items-center gap-2 rounded-xl bg-[#B6FF55] px-4 py-2.5 text-xs font-semibold text-[#050505] transition hover:brightness-105"
+                className="btn-primary px-4 py-2.5 text-xs"
               >
                 <MapIcon className="h-4 w-4" />
                 Open live map
-                <ArrowUpRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                <ArrowUpRight className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => onNavigate("incidents")}
-                className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs font-medium text-[#F5F7F2] transition hover:border-[#B6FF55]/40 hover:bg-[#B6FF55]/10"
+                className="btn-ghost px-4 py-2.5 text-xs"
               >
                 <FileWarning className="h-4 w-4 text-[#FBBF24]" />
                 Review queue
@@ -728,21 +757,23 @@ export default function OverviewDashboard({
                 </span>
               </button>
               <button
-                onClick={() => onNavigate("casefiles")}
-                className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs font-medium text-[#F5F7F2] transition hover:border-[#A78BFA]/40 hover:bg-[#A78BFA]/10"
+                onClick={loadBriefing}
+                disabled={briefingLoading}
+                className="btn-ghost px-3 py-2.5 text-xs disabled:opacity-50"
               >
-                <FileText className="h-4 w-4 text-[#A78BFA]" />
-                Case files
+                <RefreshCw className={`h-3.5 w-3.5 ${briefingLoading ? "animate-spin" : ""}`} />
+                Refresh AI
               </button>
             </div>
 
             <div className="mt-4 flex flex-wrap gap-2">
-              <StatusPill tone={databaseOk ? "lime" : "red"}>
+              <StatusPill tone={databaseOk ? "emerald" : "rose"}>
                 {databaseOk ? "Database connected" : "Database degraded"}
               </StatusPill>
               <StatusPill tone={groqReady || geminiReady ? "violet" : "amber"}>
-                {groqReady || geminiReady ? "AI providers ready" : "Deterministic fallback"}
+                {groqReady || geminiReady ? "AI providers ready" : "Fallback mode"}
               </StatusPill>
+              <StatusPill tone="cyan">{todayIncidents} incidents today</StatusPill>
             </div>
           </div>
 
@@ -751,105 +782,81 @@ export default function OverviewDashboard({
               <div
                 className="absolute inset-0 rounded-full transition-all duration-1000"
                 style={{
-                  background: `conic-gradient(${LIME} ${integrity * 3.6}deg, rgba(255,255,255,0.06) ${integrity * 3.6}deg)`,
-                  filter: "drop-shadow(0 0 18px rgba(182,255,85,0.16))",
+                  background: `conic-gradient(${EMERALD} ${integrity * 3.6}deg, rgba(255,255,255,0.06) ${integrity * 3.6}deg)`,
+                  filter: "drop-shadow(0 0 18px rgba(52,211,153,0.16))",
                 }}
               />
-              <div className="absolute inset-[9px] rounded-full bg-[#0A0A0A]" />
+              <div className="absolute inset-[9px] rounded-full bg-[#0B1220]" />
               <div className="relative text-center">
-                <p className="text-4xl font-semibold tracking-tight text-[#F5F7F2]">
+                <p className="text-4xl font-semibold tracking-tight text-[#F8FAFC]">
                   <AnimatedNumber value={integrity} />
                 </p>
-                <p className="mt-1 text-[9px] font-semibold uppercase tracking-[0.2em] text-[#6B7280]">
+                <p className="mt-1 text-[9px] font-semibold uppercase tracking-[0.2em] text-[#64748B]">
                   Integrity
                 </p>
-                <p className="mt-1 text-[10px] text-[#B6FF55]">
+                <p className="mt-1 text-[10px] text-[#34D399]">
                   {integrity >= 90 ? "Excellent" : integrity >= 70 ? "Stable" : "Attention"}
                 </p>
               </div>
             </div>
             <div className="hidden space-y-3 sm:block">
               <div>
-                <p className="text-[10px] uppercase tracking-[0.16em] text-[#6B7280]">Fleet online</p>
-                <p className="mt-0.5 text-lg font-semibold text-[#F5F7F2]">
+                <p className="text-[10px] uppercase tracking-[0.16em] text-[#64748B]">Fleet online</p>
+                <p className="mt-0.5 text-lg font-semibold text-[#F8FAFC]">
                   {onlineDevices}
-                  <span className="text-xs text-[#6B7280]">/{guardDevices.length}</span>
+                  <span className="text-xs text-[#64748B]">/{guardDevices.length}</span>
                 </p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.16em] text-[#6B7280]">AI fallback</p>
-                <p className="mt-0.5 text-lg font-semibold text-[#F5F7F2]">{fallbackRate}%</p>
+                <p className="text-[10px] uppercase tracking-[0.16em] text-[#64748B]">AI fallback</p>
+                <p className="mt-0.5 text-lg font-semibold text-[#F8FAFC]">{fallbackRate}%</p>
               </div>
               <div>
-                <p className="text-[10px] uppercase tracking-[0.16em] text-[#6B7280]">Critical signals</p>
-                <p className="mt-0.5 text-lg font-semibold text-[#F87171]">{criticalEvents}</p>
+                <p className="text-[10px] uppercase tracking-[0.16em] text-[#64748B]">Critical signals</p>
+                <p className="mt-0.5 text-lg font-semibold text-[#FB7185]">{criticalEvents}</p>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <KpiCard
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
           label="Total incidents"
           value={totalIncidents}
           icon={<FileWarning className="h-5 w-5" />}
-          accent={LIME}
-          badge="All time"
+          accent={EMERALD}
           sub={`${dashboard.metrics.active_incidents} active`}
           progress={100}
           spark={daily.map((point) => point.value)}
           delay={40}
         />
-        <KpiCard
+        <StatCard
           label="Awaiting review"
           value={awaitingReview}
           icon={<Clock3 className="h-5 w-5" />}
           accent={AMBER}
-          badge="Queue"
           sub={`${Math.round((awaitingReview / Math.max(1, totalIncidents)) * 100)}% of total`}
           progress={(awaitingReview / Math.max(1, totalIncidents)) * 100}
           delay={90}
         />
-        <KpiCard
+        <StatCard
           label="Guard online"
           value={onlineDevices}
           icon={<Smartphone className="h-5 w-5" />}
           accent={CYAN}
-          badge="Fleet"
           sub={`${guardDevices.length} registered`}
           progress={(onlineDevices / Math.max(1, guardDevices.length)) * 100}
           delay={140}
         />
-        <KpiCard
-          label="Active lockdowns"
-          value={lockdowns}
-          icon={<ShieldAlert className="h-5 w-5" />}
-          accent={RED}
-          badge="Critical"
-          sub={`${criticalEvents} critical signals`}
-          progress={(lockdowns / Math.max(1, guardDevices.length)) * 100}
-          delay={190}
-        />
-        <KpiCard
-          label="Case files"
-          value={totalCaseFiles}
-          icon={<FileText className="h-5 w-5" />}
+        <StatCard
+          label="AI requests"
+          value={totalAiRequests}
+          icon={<Bot className="h-5 w-5" />}
           accent={VIOLET}
-          badge="Drafts"
-          sub={`${aiEnhancedFiles} AI enhanced`}
-          progress={(aiEnhancedFiles / Math.max(1, totalCaseFiles)) * 100}
-          delay={240}
-        />
-        <KpiCard
-          label="Pending commands"
-          value={pendingCommands}
-          icon={<Radio className="h-5 w-5" />}
-          accent={BLUE}
-          badge="Guard"
-          sub={`${acknowledgedCommands} acknowledged`}
-          progress={(pendingCommands / Math.max(1, commands.length)) * 100}
-          delay={290}
+          sub={`${fallbackRate}% fallback`}
+          progress={Math.min(100, totalAiRequests ? 100 - fallbackRate : 0)}
+          delay={190}
         />
       </div>
 
@@ -861,7 +868,7 @@ export default function OverviewDashboard({
           delay={80}
           action={
             <div className="flex items-center gap-2">
-              <span className="hidden rounded-full bg-[#B6FF55]/10 px-2.5 py-1 text-[10px] font-medium text-[#B6FF55] sm:inline-flex">
+              <span className="hidden rounded-full bg-[#34D399]/10 px-2.5 py-1 text-[10px] font-medium text-[#34D399] sm:inline-flex">
                 {todayIncidents} today
               </span>
               <div className="flex rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
@@ -871,8 +878,8 @@ export default function OverviewDashboard({
                     onClick={() => setRange(value)}
                     className={`rounded-md px-2 py-1 text-[10px] font-medium transition ${
                       range === value
-                        ? "bg-[#B6FF55] text-[#050505]"
-                        : "text-[#8A8F98] hover:text-[#F5F7F2]"
+                        ? "bg-[#34D399] text-[#04110D]"
+                        : "text-[#94A3B8] hover:text-[#F8FAFC]"
                     }`}
                   >
                     {value}D
@@ -887,21 +894,21 @@ export default function OverviewDashboard({
               <AreaChart data={daily} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
                 <defs>
                   <linearGradient id="incidentFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={LIME} stopOpacity={0.42} />
-                    <stop offset="100%" stopColor={LIME} stopOpacity={0} />
+                    <stop offset="0%" stopColor={EMERALD} stopOpacity={0.42} />
+                    <stop offset="100%" stopColor={EMERALD} stopOpacity={0} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid stroke={GRID} strokeDasharray="4 6" vertical={false} />
                 <XAxis
                   dataKey="label"
-                  tick={{ fill: "#6B7280", fontSize: 10 }}
+                  tick={{ fill: "#64748B", fontSize: 10 }}
                   axisLine={false}
                   tickLine={false}
                   interval="preserveStartEnd"
                 />
                 <YAxis
                   allowDecimals={false}
-                  tick={{ fill: "#6B7280", fontSize: 10 }}
+                  tick={{ fill: "#64748B", fontSize: 10 }}
                   axisLine={false}
                   tickLine={false}
                   width={34}
@@ -910,7 +917,7 @@ export default function OverviewDashboard({
                   contentStyle={TOOLTIP_STYLE}
                   labelStyle={TOOLTIP_LABEL_STYLE}
                   itemStyle={TOOLTIP_ITEM_STYLE}
-                  cursor={{ stroke: LIME, strokeOpacity: 0.18 }}
+                  cursor={{ stroke: EMERALD, strokeOpacity: 0.18 }}
                 />
                 <ReferenceLine
                   y={averageIncidents}
@@ -922,17 +929,17 @@ export default function OverviewDashboard({
                   type="monotone"
                   dataKey="value"
                   name="Incidents"
-                  stroke={LIME}
+                  stroke={EMERALD}
                   strokeWidth={2.4}
                   fill="url(#incidentFill)"
                   animationDuration={1100}
                   dot={false}
-                  activeDot={{ r: 4, fill: LIME, stroke: "#050505", strokeWidth: 2 }}
+                  activeDot={{ r: 4, fill: EMERALD, stroke: "#070B14", strokeWidth: 2 }}
                 />
               </AreaChart>
             </ResponsiveContainer>
           </div>
-          <div className="mt-2 flex items-center justify-between text-[10px] text-[#6B7280]">
+          <div className="mt-2 flex items-center justify-between text-[10px] text-[#64748B]">
             <span>avg {averageIncidents.toFixed(1)}/day</span>
             <span>
               {rangeTotal} incidents in {range} days
@@ -941,11 +948,11 @@ export default function OverviewDashboard({
         </Panel>
 
         <Panel
-          title="Incident status"
+          title="Review queue"
           icon={<Gauge className="h-4 w-4" />}
           delay={140}
           action={
-            <span className="rounded-full bg-[#B6FF55]/10 px-2.5 py-1 text-[10px] font-medium text-[#B6FF55]">
+            <span className="rounded-full bg-[#34D399]/10 px-2.5 py-1 text-[10px] font-medium text-[#34D399]">
               {totalIncidents} total
             </span>
           }
@@ -959,12 +966,26 @@ export default function OverviewDashboard({
         </Panel>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         <Panel
-          title="Category mix"
-          icon={<FileWarning className="h-4 w-4" />}
+          title="Fleet posture"
+          icon={<ShieldCheck className="h-4 w-4" />}
           delay={180}
+          action={
+            <span className="rounded-full bg-[#22D3EE]/10 px-2.5 py-1 text-[10px] font-medium text-[#22D3EE]">
+              {onlineDevices}/{guardDevices.length} online
+            </span>
+          }
         >
+          <Donut
+            data={fleetData}
+            centerValue={onlineDevices}
+            centerLabel="online"
+            emptyLabel="No Guard devices have synced yet."
+          />
+        </Panel>
+
+        <Panel title="Category mix" icon={<FileWarning className="h-4 w-4" />} delay={220}>
           {categoryData.length === 0 ? (
             <EmptyChart label="No incident categories yet." />
           ) : (
@@ -981,7 +1002,7 @@ export default function OverviewDashboard({
                     type="category"
                     dataKey="name"
                     width={104}
-                    tick={{ fill: "#9CA3AF", fontSize: 10 }}
+                    tick={{ fill: "#94A3B8", fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
                     tickFormatter={(value: string) => pretty(value)}
@@ -995,7 +1016,7 @@ export default function OverviewDashboard({
                   <Bar
                     dataKey="value"
                     name="Incidents"
-                    fill={LIME}
+                    fill={EMERALD}
                     radius={[0, 7, 7, 0]}
                     barSize={13}
                     background={{ fill: "rgba(255,255,255,0.035)" }}
@@ -1004,35 +1025,12 @@ export default function OverviewDashboard({
                     {categoryData.map((item) => (
                       <Cell key={item.name} fill={item.color} />
                     ))}
-                    <LabelList
-                      dataKey="value"
-                      position="right"
-                      fill="#9CA3AF"
-                      fontSize={10}
-                    />
+                    <LabelList dataKey="value" position="right" fill="#94A3B8" fontSize={10} />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
           )}
-        </Panel>
-
-        <Panel
-          title="Guard fleet posture"
-          icon={<ShieldCheck className="h-4 w-4" />}
-          delay={220}
-          action={
-            <span className="rounded-full bg-[#5EEAD4]/10 px-2.5 py-1 text-[10px] font-medium text-[#5EEAD4]">
-              {onlineDevices}/{guardDevices.length} online
-            </span>
-          }
-        >
-          <Donut
-            data={fleetData}
-            centerValue={onlineDevices}
-            centerLabel="online"
-            emptyLabel="No Guard devices have synced yet."
-          />
         </Panel>
 
         <Panel
@@ -1051,7 +1049,7 @@ export default function OverviewDashboard({
                 <RadialBarChart
                   innerRadius="74%"
                   outerRadius="100%"
-                  data={[{ name: "Fallback", value: fallbackRate, fill: LIME }]}
+                  data={[{ name: "Fallback", value: fallbackRate, fill: EMERALD }]}
                   startAngle={90}
                   endAngle={-270}
                 >
@@ -1068,9 +1066,9 @@ export default function OverviewDashboard({
                 <AnimatedNumber
                   value={fallbackRate}
                   suffix="%"
-                  className="text-xl font-semibold text-[#F5F7F2]"
+                  className="text-xl font-semibold text-[#F8FAFC]"
                 />
-                <p className="text-[8px] font-semibold uppercase tracking-[0.16em] text-[#6B7280]">
+                <p className="text-[8px] font-semibold uppercase tracking-[0.16em] text-[#64748B]">
                   fallback
                 </p>
               </div>
@@ -1086,14 +1084,14 @@ export default function OverviewDashboard({
                   key={row.label}
                   className="flex items-center justify-between rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-[11px]"
                 >
-                  <span className="text-[#8A8F98]">{row.label}</span>
-                  <span className="font-medium text-[#F5F7F2]">{row.value}</span>
+                  <span className="text-[#94A3B8]">{row.label}</span>
+                  <span className="font-medium text-[#F8FAFC]">{row.value}</span>
                 </div>
               ))}
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            <StatusPill tone={groqReady ? "lime" : "gray"}>
+            <StatusPill tone={groqReady ? "emerald" : "gray"}>
               Groq {groqReady ? "ready" : "off"}
             </StatusPill>
             <StatusPill tone={geminiReady ? "cyan" : "gray"}>
@@ -1109,31 +1107,31 @@ export default function OverviewDashboard({
       <div className="grid gap-5 xl:grid-cols-3">
         <Panel
           title="Guard event pulse"
-          icon={<ShieldCheck className="h-4 w-4" />}
+          icon={<Zap className="h-4 w-4" />}
           className="xl:col-span-2"
           delay={300}
           action={
             <div className="flex flex-wrap gap-2">
               <StatusPill tone="cyan">Info</StatusPill>
               <StatusPill tone="amber">Warning</StatusPill>
-              <StatusPill tone="red">Critical</StatusPill>
+              <StatusPill tone="rose">Critical</StatusPill>
             </div>
           }
         >
-          <div className="h-[240px] w-full">
+          <div className="h-[230px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={severityDaily} margin={{ top: 8, right: 8, left: -22, bottom: 0 }}>
                 <CartesianGrid stroke={GRID} strokeDasharray="4 6" vertical={false} />
                 <XAxis
                   dataKey="label"
-                  tick={{ fill: "#6B7280", fontSize: 10 }}
+                  tick={{ fill: "#64748B", fontSize: 10 }}
                   axisLine={false}
                   tickLine={false}
                   interval="preserveStartEnd"
                 />
                 <YAxis
                   allowDecimals={false}
-                  tick={{ fill: "#6B7280", fontSize: 10 }}
+                  tick={{ fill: "#64748B", fontSize: 10 }}
                   axisLine={false}
                   tickLine={false}
                   width={34}
@@ -1145,18 +1143,12 @@ export default function OverviewDashboard({
                   cursor={{ fill: "rgba(255,255,255,0.03)" }}
                 />
                 <Bar dataKey="info" name="Info" stackId="severity" fill={CYAN} barSize={18} />
-                <Bar
-                  dataKey="warning"
-                  name="Warning"
-                  stackId="severity"
-                  fill={AMBER}
-                  barSize={18}
-                />
+                <Bar dataKey="warning" name="Warning" stackId="severity" fill={AMBER} barSize={18} />
                 <Bar
                   dataKey="critical"
                   name="Critical"
                   stackId="severity"
-                  fill={RED}
+                  fill={ROSE}
                   radius={[5, 5, 0, 0]}
                   barSize={18}
                   animationDuration={950}
@@ -1167,9 +1159,52 @@ export default function OverviewDashboard({
         </Panel>
 
         <Panel
+          title="Review funnel"
+          icon={<CheckCircle2 className="h-4 w-4" />}
+          delay={340}
+          action={
+            <span className="rounded-full bg-[#FBBF24]/10 px-2.5 py-1 text-[10px] font-medium text-[#FBBF24]">
+              {awaitingReview} waiting
+            </span>
+          }
+        >
+          <div className="space-y-3">
+            {reviewStages.map((stage) => (
+              <div key={stage.label}>
+                <div className="mb-1 flex items-center justify-between text-[11px]">
+                  <span className="text-[#94A3B8]">{stage.label}</span>
+                  <span className="font-medium text-[#F8FAFC]">{stage.value}</span>
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                  <div
+                    className="bar-grow h-full rounded-full"
+                    style={{
+                      width: `${Math.max(
+                        stage.value > 0 ? 4 : 0,
+                        Math.min(100, (stage.value / Math.max(1, totalIncidents)) * 100)
+                      )}%`,
+                      background: `linear-gradient(90deg, ${stage.color}, ${stage.color}66)`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            onClick={() => onNavigate("incidents")}
+            className="btn-ghost mt-4 w-full py-2 text-[11px] text-[#34D399]"
+          >
+            Open review queue <ArrowUpRight className="h-3 w-3" />
+          </button>
+        </Panel>
+      </div>
+
+      <div className="grid gap-5 xl:grid-cols-3">
+        <Panel
           title="Case-file pipeline"
           icon={<FileText className="h-4 w-4" />}
-          delay={340}
+          className="xl:col-span-2"
+          delay={360}
           action={
             <span className="rounded-full bg-[#A78BFA]/10 px-2.5 py-1 text-[10px] font-medium text-[#A78BFA]">
               {Math.round((aiEnhancedFiles / Math.max(1, totalCaseFiles)) * 100)}% AI
@@ -1181,13 +1216,13 @@ export default function OverviewDashboard({
           ) : (
             <div className="space-y-4">
               <div className="flex items-end justify-between">
-                <p className="text-3xl font-semibold tracking-tight text-[#F5F7F2]">
+                <p className="text-3xl font-semibold tracking-tight text-[#F8FAFC]">
                   <AnimatedNumber value={totalCaseFiles} />
-                  <span className="ml-1 text-xs font-normal text-[#6B7280]">drafts</span>
+                  <span className="ml-1 text-xs font-normal text-[#64748B]">drafts</span>
                 </p>
                 <button
                   onClick={() => onNavigate("casefiles")}
-                  className="flex items-center gap-1 text-[11px] font-medium text-[#B6FF55] hover:underline"
+                  className="flex items-center gap-1 text-[11px] font-medium text-[#34D399] hover:underline"
                 >
                   Open queue <ArrowUpRight className="h-3 w-3" />
                 </button>
@@ -1205,88 +1240,70 @@ export default function OverviewDashboard({
                   />
                 ))}
               </div>
-              <div className="space-y-2.5">
+              <div className="grid gap-2 sm:grid-cols-2">
                 {casePipeline.map((item) => (
-                  <div key={item.name} className="flex items-center justify-between text-[11px]">
-                    <span className="flex items-center gap-2 text-[#9CA3AF]">
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ background: item.color }}
-                      />
+                  <div
+                    key={item.name}
+                    className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2 text-[11px]"
+                  >
+                    <span className="flex items-center gap-2 text-[#94A3B8]">
+                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: item.color }} />
                       {pretty(item.name)}
                     </span>
-                    <span className="font-medium text-[#F5F7F2]">{item.value}</span>
+                    <span className="font-medium text-[#F8FAFC]">{item.value}</span>
                   </div>
                 ))}
               </div>
               {caseFiles[0] && (
                 <button
                   onClick={() => onOpenCaseFile(caseFiles[0].incident_id)}
-                  className="mt-1 flex w-full items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2 text-left transition hover:border-[#B6FF55]/30 hover:bg-[#B6FF55]/[0.04]"
+                  className="flex w-full items-center justify-between rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5 text-left transition hover:border-[#34D399]/30 hover:bg-[#34D399]/[0.04]"
                 >
                   <span className="min-w-0">
-                    <span className="block truncate text-[11px] font-medium text-[#F5F7F2]">
+                    <span className="block truncate text-[11px] font-medium text-[#F8FAFC]">
                       {caseFiles[0].incident_title}
                     </span>
-                    <span className="text-[10px] text-[#6B7280]">
+                    <span className="text-[10px] text-[#64748B]">
                       Latest draft • v{caseFiles[0].version}
                     </span>
                   </span>
-                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#B6FF55]" />
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
                 </button>
               )}
             </div>
           )}
         </Panel>
+
+        <Panel title="Command outcomes" icon={<Send className="h-4 w-4" />} delay={400}>
+          <Donut
+            data={commandData}
+            centerValue={commands.length}
+            centerLabel="commands"
+            emptyLabel="No Guard commands have been queued yet."
+          />
+          <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded-lg bg-white/[0.03] px-3 py-2">
+              <p className="text-[#64748B]">Pending</p>
+              <p className="mt-0.5 font-semibold text-[#FBBF24]">{pendingCommands}</p>
+            </div>
+            <div className="rounded-lg bg-white/[0.03] px-3 py-2">
+              <p className="text-[#64748B]">Acknowledged</p>
+              <p className="mt-0.5 font-semibold text-[#34D399]">{acknowledgedCommands}</p>
+            </div>
+          </div>
+        </Panel>
       </div>
 
       <div className="grid gap-5 xl:grid-cols-3">
         <Panel
-          title="Review funnel"
-          icon={<Gauge className="h-4 w-4" />}
-          delay={360}
-          action={
-            <span className="rounded-full bg-[#FBBF24]/10 px-2.5 py-1 text-[10px] font-medium text-[#FBBF24]">
-              {awaitingReview} waiting
-            </span>
-          }
-        >
-          <div className="space-y-3">
-            {reviewStages.map((stage) => (
-              <div key={stage.label}>
-                <div className="mb-1 flex items-center justify-between text-[11px]">
-                  <span className="text-[#9CA3AF]">{stage.label}</span>
-                  <span className="font-medium text-[#F5F7F2]">{stage.value}</span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
-                  <div
-                    className="bar-grow h-full rounded-full"
-                    style={{
-                      width: `${Math.max(stage.value > 0 ? 4 : 0, Math.min(100, (stage.value / Math.max(1, totalIncidents)) * 100))}%`,
-                      background: `linear-gradient(90deg, ${stage.color}, ${stage.color}66)`,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-          <button
-            onClick={() => onNavigate("incidents")}
-            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.02] py-2 text-[11px] font-medium text-[#B6FF55] transition hover:border-[#B6FF55]/30 hover:bg-[#B6FF55]/[0.05]"
-          >
-            Open review queue <ArrowUpRight className="h-3 w-3" />
-          </button>
-        </Panel>
-
-        <Panel
           title="Guard fleet"
           icon={<Smartphone className="h-4 w-4" />}
           className="xl:col-span-2"
-          delay={380}
+          delay={420}
           action={
             <button
               onClick={() => onNavigate("guard")}
-              className="text-[10px] font-medium text-[#B6FF55] hover:underline"
+              className="text-[10px] font-medium text-[#34D399] hover:underline"
             >
               View all devices
             </button>
@@ -1298,23 +1315,22 @@ export default function OverviewDashboard({
             <div className="grid gap-2.5 sm:grid-cols-2">
               {topDevices.map((device) => {
                 const battery = Math.max(0, Math.min(100, device.battery_percent ?? 0));
-                const batteryColor =
-                  battery <= 20 ? RED : battery <= 45 ? AMBER : LIME;
+                const batteryColor = battery <= 20 ? ROSE : battery <= 45 ? AMBER : EMERALD;
                 return (
                   <div
                     key={device.id}
-                    className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 transition hover:border-[#B6FF55]/25"
+                    className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 transition hover:border-[#34D399]/25"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.04] text-[#9CA3AF]">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/[0.04] text-[#94A3B8]">
                           <Smartphone className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
-                          <p className="truncate text-xs font-medium text-[#F5F7F2]">
+                          <p className="truncate text-xs font-medium text-[#F8FAFC]">
                             {device.label}
                           </p>
-                          <p className="truncate text-[10px] text-[#6B7280]">
+                          <p className="truncate text-[10px] text-[#64748B]">
                             {device.user_name || device.user_email || "Unassigned"}
                           </p>
                         </div>
@@ -1322,28 +1338,28 @@ export default function OverviewDashboard({
                       <span
                         className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-semibold ${
                           device.lockdown_active
-                            ? "bg-red-500/15 text-red-300"
+                            ? "bg-[#FB7185]/15 text-[#FDA4AF]"
                             : device.online
-                              ? "bg-[#B6FF55]/10 text-[#B6FF55]"
-                              : "bg-white/[0.04] text-[#6B7280]"
+                              ? "bg-[#34D399]/10 text-[#34D399]"
+                              : "bg-white/[0.04] text-[#64748B]"
                         }`}
                       >
                         {device.lockdown_active ? "Lockdown" : device.online ? "Online" : "Offline"}
                       </span>
                     </div>
                     <div className="mt-3 flex items-center gap-2">
-                      <span className="w-8 text-[10px] text-[#6B7280]">{battery}%</span>
+                      <span className="w-8 text-[10px] text-[#64748B]">{battery}%</span>
                       <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
                         <div
                           className="bar-grow h-full rounded-full"
                           style={{ width: `${battery}%`, background: batteryColor }}
                         />
                       </div>
-                      <span className="text-[10px] text-[#6B7280]">
+                      <span className="text-[10px] text-[#64748B]">
                         {device.armed ? "Armed" : "Disarmed"}
                       </span>
                     </div>
-                    <div className="mt-2 flex items-center justify-between text-[9px] text-[#4B5563]">
+                    <div className="mt-2 flex items-center justify-between text-[9px] text-[#475569]">
                       <span>{device.network_type || "network n/a"}</span>
                       <span>
                         {device.last_seen_at && now
@@ -1357,23 +1373,8 @@ export default function OverviewDashboard({
             </div>
           )}
         </Panel>
-      </div>
 
-      <div className="grid gap-5 xl:grid-cols-3">
-        <Panel
-          title="Recent incidents"
-          icon={<FileWarning className="h-4 w-4" />}
-          className="xl:col-span-2"
-          delay={400}
-          action={
-            <button
-              onClick={() => onNavigate("incidents")}
-              className="text-[10px] font-medium text-[#B6FF55] hover:underline"
-            >
-              View queue
-            </button>
-          }
-        >
+        <Panel title="Recent incidents" icon={<FileWarning className="h-4 w-4" />} delay={460}>
           {recentIncidents.length === 0 ? (
             <EmptyChart label="No incidents have been reported yet." />
           ) : (
@@ -1382,87 +1383,33 @@ export default function OverviewDashboard({
                 <button
                   key={incident.id}
                   onClick={() => onNavigate("incidents")}
-                  className="flex w-full items-center gap-3 py-2.5 text-left transition hover:bg-white/[0.02]"
+                  className="flex w-full items-center gap-2.5 py-2.5 text-left transition hover:bg-white/[0.02]"
                 >
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
                     style={{ background: STATUS_COLORS[incident.status] || MUTED }}
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium text-[#F5F7F2]">
+                    <p className="truncate text-xs font-medium text-[#F8FAFC]">
                       {incident.title}
                     </p>
-                    <p className="mt-0.5 text-[10px] text-[#6B7280]">
+                    <p className="mt-0.5 truncate text-[10px] text-[#64748B]">
                       {pretty(incident.category)} • {incident.device_brand || "Device n/a"}
-                      {incident.device_model ? ` ${incident.device_model}` : ""}
                     </p>
                   </div>
-                  <span
-                    className="shrink-0 rounded-full px-2 py-0.5 text-[9px] font-medium"
-                    style={{
-                      color: STATUS_COLORS[incident.status] || MUTED,
-                      background: `${STATUS_COLORS[incident.status] || MUTED}14`,
-                    }}
-                  >
-                    {pretty(incident.status)}
-                  </span>
-                  <span className="hidden w-14 shrink-0 text-right text-[10px] text-[#4B5563] sm:block">
+                  <span className="shrink-0 text-[9px] text-[#64748B]">
                     {now ? relativeTime(incident.occurred_at, now) : ""}
                   </span>
                 </button>
               ))}
             </div>
           )}
-        </Panel>
-
-        <Panel
-          title="System health"
-          icon={<ShieldCheck className="h-4 w-4" />}
-          delay={420}
-        >
-          <div className="space-y-2">
-            {[
-              {
-                label: "Database",
-                value: databaseOk ? "Connected" : dashboard.system_health.database,
-                ok: databaseOk,
-              },
-              {
-                label: "ML models",
-                value: dashboard.system_health.ml_models_loaded ? "Loaded" : "Offline",
-                ok: dashboard.system_health.ml_models_loaded,
-              },
-              {
-                label: "AI providers",
-                value: groqReady || geminiReady ? "Ready" : "Fallback",
-                ok: groqReady || geminiReady,
-              },
-              {
-                label: "Outbox sync",
-                value: `${dashboard.metrics.total_synced_outbox_events.toLocaleString()} events`,
-                ok: true,
-              },
-            ].map((row) => (
-              <div
-                key={row.label}
-                className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2 text-[11px]"
-              >
-                <span className="flex items-center gap-2 text-[#9CA3AF]">
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${row.ok ? "bg-[#B6FF55]" : "bg-red-400"}`}
-                  />
-                  {row.label}
-                </span>
-                <span className="font-medium text-[#F5F7F2]">{row.value}</span>
-              </div>
-            ))}
-          </div>
-          <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.06] px-3 py-2 text-[10px] text-[#6B7280]">
-            <span>ML version</span>
-            <span className="font-mono text-[#9CA3AF]">
-              {dashboard.system_health.ml_model_version}
-            </span>
-          </div>
+          <button
+            onClick={() => onNavigate("incidents")}
+            className="btn-ghost mt-3 w-full py-2 text-[11px] text-[#34D399]"
+          >
+            Open queue <ArrowUpRight className="h-3 w-3" />
+          </button>
         </Panel>
       </div>
 
@@ -1471,10 +1418,10 @@ export default function OverviewDashboard({
           title="Live activity"
           icon={<Activity className="h-4 w-4" />}
           className="xl:col-span-2"
-          delay={380}
+          delay={480}
           action={
-            <span className="flex items-center gap-1.5 rounded-full bg-[#B6FF55]/10 px-2.5 py-1 text-[10px] font-medium text-[#B6FF55]">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#B6FF55]" />
+            <span className="flex items-center gap-1.5 rounded-full bg-[#34D399]/10 px-2.5 py-1 text-[10px] font-medium text-[#34D399]">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#34D399]" />
               streaming
             </span>
           }
@@ -1505,12 +1452,12 @@ export default function OverviewDashboard({
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="truncate text-xs font-medium text-[#F5F7F2]">{item.title}</p>
-                        <span className="shrink-0 text-[10px] text-[#6B7280]">
+                        <p className="truncate text-xs font-medium text-[#F8FAFC]">{item.title}</p>
+                        <span className="shrink-0 text-[10px] text-[#64748B]">
                           {now ? relativeTime(item.at, now) : ""}
                         </span>
                       </div>
-                      <p className="mt-0.5 line-clamp-1 text-[11px] text-[#8A8F98]">
+                      <p className="mt-0.5 line-clamp-1 text-[11px] text-[#94A3B8]">
                         {item.detail}
                       </p>
                     </div>
@@ -1521,17 +1468,50 @@ export default function OverviewDashboard({
           )}
         </Panel>
 
-        <Panel
-          title="Command outcomes"
-          icon={<Send className="h-4 w-4" />}
-          delay={420}
-        >
-          <Donut
-            data={commandData}
-            centerValue={commands.length}
-            centerLabel="commands"
-            emptyLabel="No Guard commands have been queued yet."
-          />
+        <Panel title="System health" icon={<ShieldCheck className="h-4 w-4" />} delay={520}>
+          <div className="space-y-2">
+            {[
+              {
+                label: "Database",
+                value: databaseOk ? "Connected" : dashboard.system_health.database,
+                ok: databaseOk,
+              },
+              {
+                label: "ML models",
+                value: dashboard.system_health.ml_models_loaded ? "Loaded" : "Offline",
+                ok: dashboard.system_health.ml_models_loaded,
+              },
+              {
+                label: "AI providers",
+                value: groqReady || geminiReady ? "Ready" : "Fallback",
+                ok: groqReady || geminiReady,
+              },
+              {
+                label: "Outbox sync",
+                value: `${dashboard.metrics.total_synced_outbox_events.toLocaleString()} events`,
+                ok: true,
+              },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="flex items-center justify-between rounded-lg bg-white/[0.03] px-3 py-2 text-[11px]"
+              >
+                <span className="flex items-center gap-2 text-[#94A3B8]">
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${row.ok ? "bg-[#34D399]" : "bg-[#FB7185]"}`}
+                  />
+                  {row.label}
+                </span>
+                <span className="font-medium text-[#F8FAFC]">{row.value}</span>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.06] px-3 py-2 text-[10px] text-[#64748B]">
+            <span>ML version</span>
+            <span className="font-mono text-[#94A3B8]">
+              {dashboard.system_health.ml_model_version}
+            </span>
+          </div>
         </Panel>
       </div>
     </div>

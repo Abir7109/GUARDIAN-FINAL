@@ -5,6 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.ai.provider import LLMRouter
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import require_roles
@@ -43,6 +44,7 @@ from app.services.case_file import (
 router = APIRouter(prefix="/admin", tags=["Administration & Reviewer"])
 rag_pipeline = HybridRAGPipeline()
 ml_service = MLInferenceService()
+llm_router = LLMRouter()
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -390,6 +392,22 @@ def get_ai_monitoring(
     avg_latency = round(sum(i.latency_ms for i in interactions) / total, 2) if total else 0.0
     total_tokens = sum(i.prompt_tokens + i.completion_tokens for i in interactions)
     ml_count = db.query(ModelPrediction).count()
+    feature_counts = dict(
+        db.query(AIInteraction.feature, func.count(AIInteraction.id))
+        .group_by(AIInteraction.feature)
+        .all()
+    )
+    provider_counts = dict(
+        db.query(AIInteraction.provider, func.count(AIInteraction.id))
+        .group_by(AIInteraction.provider)
+        .all()
+    )
+    recent = (
+        db.query(AIInteraction)
+        .order_by(AIInteraction.created_at.desc())
+        .limit(20)
+        .all()
+    )
 
     return {
         "llm_config": {
@@ -412,6 +430,108 @@ def get_ai_monitoring(
             "best_activity_classifier": ml_service.metadata.get("best_activity_classifier", "unavailable"),
             "best_anomaly_detector": ml_service.metadata.get("best_anomaly_detector", "unavailable"),
             "total_inferences": ml_count,
+        },
+        "feature_breakdown": feature_counts,
+        "provider_breakdown": provider_counts,
+        "recent_interactions": [
+            {
+                "id": i.id,
+                "feature": i.feature,
+                "provider": i.provider,
+                "model_name": i.model_name,
+                "used_fallback": i.used_fallback,
+                "latency_ms": i.latency_ms,
+                "prompt_tokens": i.prompt_tokens,
+                "completion_tokens": i.completion_tokens,
+                "status": i.status,
+                "created_at": i.created_at.isoformat(),
+            }
+            for i in recent
+        ],
+    }
+
+
+@router.get("/ai/briefing")
+async def get_ai_briefing(
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    total_incidents = db.query(Incident).filter(Incident.deleted_at.is_(None)).count()
+    awaiting_review = (
+        db.query(Incident)
+        .filter(
+            Incident.deleted_at.is_(None),
+            Incident.status.in_(["submitted_for_review", "under_review", "additional_info_requested"]),
+        )
+        .count()
+    )
+    active_incidents = (
+        db.query(Incident)
+        .filter(Incident.deleted_at.is_(None), Incident.status == "active")
+        .count()
+    )
+    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    critical_events = (
+        db.query(GuardEvent)
+        .filter(GuardEvent.severity == "critical", GuardEvent.occurred_at >= since)
+        .count()
+    )
+    online_since = datetime.now(timezone.utc) - timedelta(minutes=10)
+    total_devices = db.query(GuardDevice).count()
+    online_devices = (
+        db.query(GuardDevice).filter(GuardDevice.last_seen_at >= online_since).count()
+    )
+    lockdowns = (
+        db.query(GuardDevice).filter(GuardDevice.lockdown_active.is_(True)).count()
+    )
+    category_rows = (
+        db.query(Incident.category, func.count(Incident.id))
+        .filter(Incident.deleted_at.is_(None))
+        .group_by(Incident.category)
+        .order_by(func.count(Incident.id).desc())
+        .first()
+    )
+    top_category = category_rows[0] if category_rows else "none"
+    ai_total = db.query(AIInteraction).count()
+    ai_fallback = db.query(AIInteraction).filter(AIInteraction.used_fallback.is_(True)).count()
+
+    deterministic = (
+        f"Operational briefing: {total_incidents} total incidents, {active_incidents} active, "
+        f"{awaiting_review} awaiting review. Top category: {top_category.replace('_', ' ')}. "
+        f"Guard fleet: {online_devices}/{total_devices} online, {lockdowns} lockdown(s), "
+        f"{critical_events} critical event(s) in the last 24 hours. "
+        f"AI layer: {ai_total} request(s), {ai_fallback} fallback(s). "
+        "Recommended next action: clear the review queue and verify any active emergency case files."
+    )
+    prompt = (
+        "Write a concise 3-bullet operations briefing for a Guardian AI reviewer. "
+        "Use ONLY the stats below. Do not invent names, numbers, or incidents. "
+        "End with one recommended action.\n"
+        f"Stats:\n{deterministic}"
+    )
+    res = await llm_router.generate(
+        user_prompt=prompt,
+        deterministic_fallback_text=deterministic,
+        contains_sensitive_incident_data=False,
+        preferred_provider="groq",
+    )
+    return {
+        "briefing": res.text,
+        "provider_used": res.provider,
+        "model_used": res.model,
+        "used_fallback": res.used_fallback,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "stats": {
+            "total_incidents": total_incidents,
+            "active_incidents": active_incidents,
+            "awaiting_review": awaiting_review,
+            "online_devices": online_devices,
+            "total_devices": total_devices,
+            "lockdowns": lockdowns,
+            "critical_events_24h": critical_events,
+            "top_category": top_category,
+            "ai_requests": ai_total,
+            "ai_fallbacks": ai_fallback,
         },
     }
 

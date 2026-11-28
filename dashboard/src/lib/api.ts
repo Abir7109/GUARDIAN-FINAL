@@ -113,6 +113,73 @@ export interface AIMonitoring {
     best_anomaly_detector: string;
     total_inferences: number;
   };
+  feature_breakdown?: Record<string, number>;
+  provider_breakdown?: Record<string, number>;
+  recent_interactions?: AIInteraction[];
+}
+
+export interface AIInteraction {
+  id: string;
+  feature: string;
+  provider: string;
+  model_name: string;
+  used_fallback: boolean;
+  latency_ms: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  status: string;
+  created_at: string;
+}
+
+export interface AIBriefing {
+  briefing: string;
+  provider_used: string;
+  model_used: string;
+  used_fallback: boolean;
+  generated_at: string;
+  stats: {
+    total_incidents: number;
+    active_incidents: number;
+    awaiting_review: number;
+    online_devices: number;
+    total_devices: number;
+    lockdowns: number;
+    critical_events_24h: number;
+    top_category: string;
+    ai_requests: number;
+    ai_fallbacks: number;
+  };
+}
+
+export interface AICitation {
+  doc_id: string;
+  title: string;
+  publisher: string;
+  source_url: string;
+  last_verified: string;
+  score: number;
+  excerpt: string;
+}
+
+export interface AIChatResponse {
+  answer: string;
+  language: string;
+  provider_used: string;
+  model_used: string;
+  used_fallback: boolean;
+  grounded: boolean;
+  citations: AICitation[];
+  uncertainty_notice?: string;
+}
+
+export interface AIAssessment {
+  assessment_type: string;
+  gd_readiness_score: number;
+  observed_signals: string[];
+  missing_information: string[];
+  rule_trace: Array<{ rule: string; passed: boolean; weight: number }>;
+  recommended_next_action: string;
+  uncertainty_notice: string;
 }
 
 export interface AdminGuardDevice {

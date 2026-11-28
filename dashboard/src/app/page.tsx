@@ -16,6 +16,7 @@ import {
   Send,
   Shield,
   Smartphone,
+  Sparkles,
   Users,
   X,
 } from "lucide-react";
@@ -24,6 +25,7 @@ import {
   AdminGuardEvent,
   AdminIncident,
   AdminUser,
+  AIAssessment,
   AIMonitoring,
   apiFetch,
   AuditLogEntry,
@@ -35,6 +37,7 @@ import {
   KnowledgeDoc,
   LiveMapResponse,
 } from "@/lib/api";
+import AiCopilot from "@/components/AiCopilot";
 import LiveGuardMap from "@/components/LiveGuardMap";
 import OverviewDashboard from "@/components/OverviewDashboard";
 import { downloadCaseFilePdf } from "@/lib/pdf";
@@ -86,6 +89,12 @@ export default function AdminDashboardPage() {
   const [caseFileLoading, setCaseFileLoading] = useState<boolean>(false);
   const [caseFileError, setCaseFileError] = useState<string>("");
   const [caseFileNotice, setCaseFileNotice] = useState<string>("");
+
+  const [aiAssessment, setAiAssessment] = useState<AIAssessment | null>(null);
+  const [aiAssessmentBusy, setAiAssessmentBusy] = useState<boolean>(false);
+  const [aiAssessmentError, setAiAssessmentError] = useState<string>("");
+  const [aiSummaryBusy, setAiSummaryBusy] = useState<boolean>(false);
+  const [aiSummaryNotice, setAiSummaryNotice] = useState<string>("");
 
   const [commandDeviceId, setCommandDeviceId] = useState<string>("");
   const [commandType, setCommandType] = useState<string>("request_checkin");
@@ -269,6 +278,56 @@ export default function AdminDashboardPage() {
     await loadAllData(token);
   }
 
+  async function runAiAssessment() {
+    if (!selectedIncident) return;
+    setAiAssessmentBusy(true);
+    setAiAssessmentError("");
+    try {
+      const res = await apiFetch<AIAssessment>(
+        `/ai/assess/${selectedIncident.id}`,
+        {},
+        token
+      );
+      setAiAssessment(res);
+    } catch (err) {
+      setAiAssessmentError(err instanceof Error ? err.message : "AI assessment failed");
+    } finally {
+      setAiAssessmentBusy(false);
+    }
+  }
+
+  async function generateAiSummary() {
+    if (!selectedIncident) return;
+    setAiSummaryBusy(true);
+    setAiSummaryNotice("");
+    try {
+      const res = await apiFetch<{ summary: string; provider_used: string; used_fallback: boolean }>(
+        `/ai/summarise/${selectedIncident.id}`,
+        { method: "POST" },
+        token
+      );
+      setSelectedIncident((current) =>
+        current ? { ...current, ai_summary: res.summary } : current
+      );
+      setIncidents((current) =>
+        current.map((incident) =>
+          incident.id === selectedIncident.id
+            ? { ...incident, ai_summary: res.summary }
+            : incident
+        )
+      );
+      setAiSummaryNotice(
+        res.used_fallback
+          ? "Summary generated with deterministic fallback."
+          : `Summary generated with ${res.provider_used}.`
+      );
+    } catch (err) {
+      setAiSummaryNotice(err instanceof Error ? err.message : "AI summary failed");
+    } finally {
+      setAiSummaryBusy(false);
+    }
+  }
+
   async function toggleDoc(id: string) {
     await apiFetch(`/admin/knowledge/${id}/toggle`, { method: "POST" }, token);
     await loadAllData(token);
@@ -448,47 +507,47 @@ export default function AdminDashboardPage() {
   if (!token) {
     if (autoLoginPending) {
       return (
-        <main className="flex min-h-screen items-center justify-center bg-[#050505] p-6">
-          <div className="flex items-center gap-3 rounded-2xl border border-[#262626] bg-[#171717] px-6 py-5 text-sm text-[#9CA3AF]">
-            <RefreshCw className="h-4 w-4 animate-spin text-[#B6FF55]" />
+        <main className="flex min-h-screen items-center justify-center bg-[#050B12] p-6">
+          <div className="flex items-center gap-3 panel px-6 py-5 text-sm text-[#94A3B8]">
+            <RefreshCw className="h-4 w-4 animate-spin text-[#34D399]" />
             Opening development console...
           </div>
         </main>
       );
     }
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#050505] p-6">
-        <div className="w-full max-w-md rounded-2xl border border-[#262626] bg-[#171717] p-8 shadow-2xl">
+      <main className="flex min-h-screen items-center justify-center bg-[#050B12] p-6">
+        <div className="w-full max-w-md panel p-8 shadow-2xl">
           <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#B6FF55]/15 text-[#B6FF55]">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#34D399]/15 text-[#34D399]">
               <Shield className="h-6 w-6" />
             </div>
             <div>
-              <h1 className="text-xl font-semibold text-[#F5F7F2]">Guardian AI Console</h1>
-              <p className="text-xs text-[#9CA3AF]">Reviewer & Administration Portal</p>
+              <h1 className="text-xl font-semibold text-[#F8FAFC]">Guardian AI Console</h1>
+              <p className="text-xs text-[#94A3B8]">Reviewer & Administration Portal</p>
             </div>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">Reviewer / Admin Email</label>
+              <label className="mb-1 block text-xs text-[#94A3B8]">Reviewer / Admin Email</label>
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                className="w-full rounded-xl border border-[#262626] bg-[#111111] px-4 py-3 text-sm text-[#F5F7F2] focus:border-[#B6FF55] focus:outline-none"
+                className="field px-4 py-3 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#9CA3AF]">Password</label>
+              <label className="mb-1 block text-xs text-[#94A3B8]">Password</label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
                 placeholder="Enter reviewer password"
-                className="w-full rounded-xl border border-[#262626] bg-[#111111] px-4 py-3 text-sm text-[#F5F7F2] focus:border-[#B6FF55] focus:outline-none"
+                className="field px-4 py-3 text-sm"
               />
             </div>
             {authError && (
@@ -496,7 +555,7 @@ export default function AdminDashboardPage() {
             )}
             <button
               type="submit"
-              className="w-full rounded-xl bg-[#B6FF55] py-3 text-sm font-semibold text-[#050505] transition hover:brightness-105"
+              className="btn-primary w-full py-3 text-sm"
             >
               Sign In to Admin Console
             </button>
@@ -528,18 +587,18 @@ export default function AdminDashboardPage() {
     deviceId.slice(0, 8);
   const commandStatusClass = (status: string) =>
     status === "acknowledged"
-      ? "bg-[#B6FF55]/15 text-[#B6FF55]"
+      ? "bg-[#34D399]/15 text-[#34D399]"
       : status === "pending" || status === "delivered"
         ? "bg-amber-500/15 text-amber-300"
         : status === "failed" || status === "expired"
           ? "bg-red-500/15 text-red-400"
-          : "bg-[#262626] text-[#9CA3AF]";
+          : "bg-white/[0.06] text-[#94A3B8]";
   const caseFileStatusClass = (status: string) =>
     status === "ai_enhanced"
-      ? "bg-[#B6FF55]/15 text-[#B6FF55]"
+      ? "bg-[#34D399]/15 text-[#34D399]"
       : status === "on_device_draft" || status === "manual_draft"
         ? "bg-amber-500/15 text-amber-300"
-        : "bg-[#262626] text-[#9CA3AF]";
+        : "bg-white/[0.06] text-[#94A3B8]";
 
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
     { id: "overview", label: "Overview", icon: <Activity className="h-4 w-4" /> },
@@ -552,60 +611,93 @@ export default function AdminDashboardPage() {
     { id: "monitoring", label: "AI & ML Monitor", icon: <Cpu className="h-4 w-4" /> },
     { id: "audit", label: "Audit Logs", icon: <Lock className="h-4 w-4" /> },
   ];
+  const primaryNav = navItems.slice(0, 5);
+  const systemNav = navItems.slice(5);
 
   return (
-    <div className="app-shell relative flex min-h-screen overflow-hidden bg-[#050505] text-[#F5F7F2]">
+    <div className="app-shell relative flex min-h-screen overflow-hidden bg-[#050B12] text-[#F8FAFC]">
       <div className="ambient-grid pointer-events-none absolute inset-0" />
-      <div className="pointer-events-none absolute -left-32 top-[-10%] h-[28rem] w-[28rem] rounded-full bg-[#B6FF55]/[0.05] blur-[120px]" />
-      <div className="pointer-events-none absolute right-[-12%] top-1/3 h-[26rem] w-[26rem] rounded-full bg-[#60A5FA]/[0.05] blur-[120px]" />
+      <div className="pointer-events-none absolute -left-32 top-[-10%] h-[28rem] w-[28rem] rounded-full bg-[#34D399]/[0.07] blur-[120px]" />
+      <div className="pointer-events-none absolute right-[-12%] top-1/3 h-[26rem] w-[26rem] rounded-full bg-[#22D3EE]/[0.06] blur-[120px]" />
 
-      <aside className="relative z-10 hidden w-64 flex-col border-r border-white/[0.06] bg-[#0A0A0A]/80 p-5 backdrop-blur-xl md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:h-screen md:overflow-y-auto">
-        <div className="mb-8 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B6FF55] text-[#050505] shadow-[0_0_24px_rgba(182,255,85,0.25)]">
+      <aside className="sidebar-panel relative z-10 hidden w-64 flex-col p-5 md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:h-screen md:overflow-y-auto">
+        <div className="mb-7 flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#34D399] to-[#22D3EE] text-[#04110D] shadow-[0_0_28px_rgba(52,211,153,0.3)]">
             <Shield className="h-5 w-5" />
           </div>
           <div>
             <p className="text-sm font-bold tracking-tight">Guardian AI</p>
-            <p className="text-[11px] text-[#9CA3AF]">Admin & Review</p>
+            <p className="text-[10px] uppercase tracking-[0.16em] text-[#64748B]">Command center</p>
           </div>
         </div>
 
-        <nav className="flex-1 space-y-1.5">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
-                tab === item.id
-                  ? "bg-gradient-to-r from-[#B6FF55]/[0.14] to-transparent font-semibold text-[#B6FF55]"
-                  : "text-[#9CA3AF] hover:bg-white/[0.04] hover:text-[#F5F7F2]"
-              }`}
-            >
-              {tab === item.id && (
-                <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[#B6FF55]" />
-              )}
-              {item.icon}
-              {item.label}
-            </button>
-          ))}
+        <nav className="flex-1 space-y-5">
+          <div>
+            <p className="mb-2 px-3.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#475569]">
+              Operations
+            </p>
+            <div className="space-y-1">
+              {primaryNav.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => setTab(item.id)}
+                  className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
+                    tab === item.id
+                      ? "bg-gradient-to-r from-[#34D399]/[0.16] to-transparent font-semibold text-[#34D399]"
+                      : "text-[#94A3B8] hover:bg-white/[0.04] hover:text-[#F8FAFC]"
+                  }`}
+                >
+                  {tab === item.id && (
+                    <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[#34D399]" />
+                  )}
+                  {item.icon}
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <p className="mb-2 px-3.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#475569]">
+              Governance
+            </p>
+            <div className="space-y-1">
+              {systemNav.map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => setTab(item.id)}
+                  className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
+                    tab === item.id
+                      ? "bg-gradient-to-r from-[#34D399]/[0.16] to-transparent font-semibold text-[#34D399]"
+                      : "text-[#94A3B8] hover:bg-white/[0.04] hover:text-[#F8FAFC]"
+                  }`}
+                >
+                  {tab === item.id && (
+                    <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[#34D399]" />
+                  )}
+                  {item.icon}
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </nav>
 
         <div className="mt-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
-          <div className="flex items-center gap-2 text-[11px] text-[#9CA3AF]">
+          <div className="flex items-center gap-2 text-[11px] text-[#94A3B8]">
             <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#B6FF55] opacity-50" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#B6FF55]" />
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#34D399] opacity-50" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#34D399]" />
             </span>
             Live sync every 12s
           </div>
-          <p className="mt-1.5 text-[10px] text-[#4B5563]">
+          <p className="mt-1.5 text-[10px] text-[#475569]">
             Signed in as {role || "reviewer"}
           </p>
         </div>
 
         <button
           onClick={handleLogout}
-          className="mt-3 flex items-center gap-2 rounded-xl border border-white/[0.06] px-3.5 py-2.5 text-xs text-[#9CA3AF] transition hover:border-red-500/40 hover:text-red-400"
+          className="mt-3 flex items-center gap-2 rounded-xl border border-white/[0.06] px-3.5 py-2.5 text-xs text-[#94A3B8] transition hover:border-red-500/40 hover:text-red-400"
         >
           <LogOut className="h-4 w-4" /> Sign Out
         </button>
@@ -648,26 +740,30 @@ export default function AdminDashboardPage() {
             </div>
           </div>
         )}
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#6B7280]">
-              <span className="h-1 w-1 rounded-full bg-[#B6FF55]" />
+            <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#64748B]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
               Guardian command center
             </div>
-            <h1 className="text-2xl font-bold tracking-tight">
+            <h1 className="text-2xl font-bold tracking-tight text-[#F8FAFC]">
               {navItems.find((n) => n.id === tab)?.label}
             </h1>
-            <p className="text-xs text-[#9CA3AF]">Live operations • Internal review only</p>
+            <p className="mt-0.5 text-xs text-[#64748B]">Live operations • Internal review only</p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="hidden items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] text-[#9CA3AF] sm:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#B6FF55]" />
+            <span className="hidden items-center gap-2 rounded-xl border border-[#34D399]/20 bg-[#34D399]/[0.06] px-3 py-2 text-[11px] text-[#A7F3D0] sm:flex">
+              <Sparkles className="h-3 w-3 text-[#34D399]" />
+              AI copilot ready
+            </span>
+            <span className="hidden items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] text-[#94A3B8] sm:flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
               {dashboard ? "Backend connected" : "Connecting..."}
             </span>
             <button
               onClick={() => loadAllData(token)}
               disabled={loading}
-              className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-2 text-xs font-medium transition hover:border-[#B6FF55]/50 hover:bg-[#B6FF55]/[0.06] disabled:opacity-60"
+              className="btn-ghost flex items-center gap-2 px-4 py-2 text-xs font-medium disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
               Refresh
@@ -681,7 +777,7 @@ export default function AdminDashboardPage() {
               key={item.id}
               onClick={() => setTab(item.id)}
               className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs ${
-                tab === item.id ? "bg-[#B6FF55] font-semibold text-[#050505]" : "bg-[#171717] text-[#9CA3AF]"
+                tab === item.id ? "bg-[#34D399] font-semibold text-[#04110D]" : "bg-[#0E1626] text-[#94A3B8]"
               }`}
             >
               {item.label}
@@ -706,6 +802,7 @@ export default function AdminDashboardPage() {
             commands={commands}
             auditLogs={auditLogs}
             activeEmergencies={emergencies.length}
+            token={token}
             onNavigate={setTab}
             onOpenCaseFile={openCaseFile}
           />
@@ -715,7 +812,7 @@ export default function AdminDashboardPage() {
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="space-y-3 lg:col-span-2">
               {incidents.length === 0 ? (
-                <div className="rounded-2xl border border-[#262626] bg-[#171717] p-8 text-center text-sm text-[#9CA3AF]">
+                <div className="panel p-8 text-center text-sm text-[#94A3B8]">
                   No incidents in the database yet.
                 </div>
               ) : (
@@ -724,23 +821,26 @@ export default function AdminDashboardPage() {
                     key={inc.id}
                     onClick={() => {
                       setSelectedIncident(inc);
+                      setAiAssessment(null);
+                      setAiAssessmentError("");
+                      setAiSummaryNotice("");
                       setReviewDecision(
                         inc.status === "submitted_for_review" ? "under_review" : "approved"
                       );
                     }}
                     className={`w-full rounded-2xl border p-4 text-left transition ${
                       selectedIncident?.id === inc.id
-                        ? "border-[#B6FF55] bg-[#1E2D0F]/40"
-                        : "border-[#262626] bg-[#171717] hover:border-[#3A3A3A]"
+                        ? "border-[#34D399] bg-[#34D399]/[0.06]"
+                        : "border-white/[0.06] bg-[#0E1626] hover:border-white/[0.12]"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#F5F7F2]">{inc.title}</span>
-                      <span className="rounded-full bg-[#B6FF55]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#B6FF55]">
+                      <span className="font-semibold text-[#F8FAFC]">{inc.title}</span>
+                      <span className="rounded-full bg-[#34D399]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#34D399]">
                         {inc.status}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-[#9CA3AF]">
+                    <p className="mt-1 text-xs text-[#94A3B8]">
                       {inc.category} • {inc.device_brand || "Device N/A"} {inc.device_model || ""} • IMEI:{" "}
                       {inc.imei_masked || "Not provided"}
                     </p>
@@ -754,30 +854,110 @@ export default function AdminDashboardPage() {
               )}
             </div>
 
-            <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
+            <div className="panel p-5">
               {selectedIncident ? (
                 <form onSubmit={submitReview} className="space-y-4">
                   <h2 className="text-base font-semibold">Internal Review Decision</h2>
-                  <p className="text-xs text-[#9CA3AF]">{selectedIncident.title}</p>
+                  <p className="text-xs text-[#94A3B8]">{selectedIncident.title}</p>
                   <button
                     type="button"
                     onClick={() => openCaseFile(selectedIncident.id)}
-                    className="flex items-center gap-2 rounded-lg border border-[#B6FF55]/40 bg-[#B6FF55]/10 px-3 py-1.5 text-xs font-medium text-[#B6FF55] hover:bg-[#B6FF55]/20"
+                    className="flex items-center gap-2 rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-3 py-1.5 text-xs font-medium text-[#34D399] hover:bg-[#34D399]/20"
                   >
                     <FileText className="h-3.5 w-3.5" /> Open case file
                   </button>
+
+                  <div className="panel-soft p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 text-xs font-semibold text-[#34D399]">
+                        <Sparkles className="h-3.5 w-3.5" /> AI review assist
+                      </span>
+                      <span className="badge">grounded</span>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={runAiAssessment}
+                        disabled={aiAssessmentBusy}
+                        className="btn-ghost px-2.5 py-1.5 text-[10px] text-[#22D3EE] disabled:opacity-50"
+                      >
+                        {aiAssessmentBusy ? "Assessing..." : "Assess readiness"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={generateAiSummary}
+                        disabled={aiSummaryBusy}
+                        className="btn-ghost px-2.5 py-1.5 text-[10px] text-[#A78BFA] disabled:opacity-50"
+                      >
+                        {aiSummaryBusy ? "Summarising..." : "Generate summary"}
+                      </button>
+                    </div>
+                    {aiAssessmentError && (
+                      <p className="mt-2 text-[10px] text-[#FB7185]">{aiAssessmentError}</p>
+                    )}
+                    {aiSummaryNotice && (
+                      <p className="mt-2 text-[10px] text-[#94A3B8]">{aiSummaryNotice}</p>
+                    )}
+                    {aiAssessment && (
+                      <div className="mt-3 space-y-2">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-[#94A3B8]">GD readiness</span>
+                          <span className="font-semibold text-[#F8FAFC]">
+                            {aiAssessment.gd_readiness_score}/100
+                          </span>
+                        </div>
+                        <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                          <div
+                            className="bar-grow h-full rounded-full bg-gradient-to-r from-[#34D399] to-[#22D3EE]"
+                            style={{ width: `${aiAssessment.gd_readiness_score}%` }}
+                          />
+                        </div>
+                        {aiAssessment.observed_signals.length > 0 && (
+                          <div className="flex flex-wrap gap-1">
+                            {aiAssessment.observed_signals.slice(0, 3).map((signal) => (
+                              <span
+                                key={signal}
+                                className="rounded-full bg-[#34D399]/10 px-2 py-0.5 text-[9px] text-[#34D399]"
+                              >
+                                {signal}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {aiAssessment.missing_information.length > 0 && (
+                          <div>
+                            <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#FBBF24]">
+                              Missing for filing
+                            </p>
+                            <ul className="mt-1 space-y-0.5 text-[10px] text-[#CBD5E1]">
+                              {aiAssessment.missing_information.slice(0, 3).map((item) => (
+                                <li key={item}>• {item}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        <p className="rounded-lg bg-[#22D3EE]/[0.06] p-2 text-[10px] text-[#A5F3FC]">
+                          {aiAssessment.recommended_next_action}
+                        </p>
+                        <p className="text-[9px] text-[#64748B]">
+                          {aiAssessment.uncertainty_notice}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
                   {selectedIncident.ai_summary && (
-                    <div className="rounded-xl bg-[#111111] p-3 text-xs text-[#D1D5DB]">
-                      <span className="mb-1 block font-semibold text-[#B6FF55]">AI Summary</span>
+                    <div className="rounded-xl bg-[#0B1220] p-3 text-xs text-[#CBD5E1]">
+                      <span className="mb-1 block font-semibold text-[#34D399]">AI Summary</span>
                       {selectedIncident.ai_summary}
                     </div>
                   )}
                   <div>
-                    <label className="mb-1 block text-xs text-[#9CA3AF]">Decision</label>
+                    <label className="mb-1 block text-xs text-[#94A3B8]">Decision</label>
                     <select
                       value={reviewDecision}
                       onChange={(e) => setReviewDecision(e.target.value)}
-                      className="w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2.5 text-sm"
+                      className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2.5 text-sm"
                     >
                       <option value="under_review">Mark Under Review</option>
                       <option value="additional_info_requested">Request Additional Info</option>
@@ -786,25 +966,25 @@ export default function AdminDashboardPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs text-[#9CA3AF]">Reviewer Notes</label>
+                    <label className="mb-1 block text-xs text-[#94A3B8]">Reviewer Notes</label>
                     <textarea
                       value={reviewNotes}
                       onChange={(e) => setReviewNotes(e.target.value)}
                       required
                       rows={3}
                       placeholder="Guidance or correction requested..."
-                      className="w-full rounded-xl border border-[#262626] bg-[#111111] p-3 text-sm"
+                      className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] p-3 text-sm"
                     />
                   </div>
                   <button
                     type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#B6FF55] py-2.5 text-sm font-semibold text-[#050505]"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#34D399] py-2.5 text-sm font-semibold text-[#04110D]"
                   >
                     <CheckCircle2 className="h-4 w-4" /> Save Review Decision
                   </button>
                 </form>
               ) : (
-                <p className="text-xs text-[#9CA3AF]">
+                <p className="text-xs text-[#94A3B8]">
                   Select an incident from the queue to inspect AI summary, missing fields, and record a review decision.
                 </p>
               )}
@@ -813,13 +993,13 @@ export default function AdminDashboardPage() {
         )}
 
         {tab === "users" && (
-          <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
+          <div className="panel p-5">
             {users.length === 0 ? (
-              <p className="text-sm text-[#9CA3AF]">Admin role required to view user directory.</p>
+              <p className="text-sm text-[#94A3B8]">Admin role required to view user directory.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-[#262626] text-[#9CA3AF]">
+                  <thead className="border-b border-white/[0.06] text-[#94A3B8]">
                     <tr>
                       <th className="py-2">Name</th>
                       <th className="py-2">Email</th>
@@ -828,13 +1008,13 @@ export default function AdminDashboardPage() {
                       <th className="py-2">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#262626]">
+                  <tbody className="divide-y divide-white/[0.06]">
                     {users.map((u) => (
                       <tr key={u.id}>
                         <td className="py-3 font-medium">{u.full_name}</td>
-                        <td className="py-3 text-[#9CA3AF]">{u.email}</td>
+                        <td className="py-3 text-[#94A3B8]">{u.email}</td>
                         <td className="py-3">
-                          <span className="rounded bg-[#202020] px-2 py-0.5 text-[#B6FF55]">
+                          <span className="rounded bg-[#202020] px-2 py-0.5 text-[#34D399]">
                             {u.role}
                           </span>
                         </td>
@@ -845,7 +1025,7 @@ export default function AdminDashboardPage() {
                             onChange={(e) =>
                               updateUserRole(u.id, e.target.value as "user" | "reviewer" | "admin")
                             }
-                            className="rounded-lg border border-[#262626] bg-[#111111] px-2 py-1 text-xs"
+                            className="rounded-lg border border-white/[0.06] bg-[#0B1220] px-2 py-1 text-xs"
                           >
                             <option value="user">user</option>
                             <option value="reviewer">reviewer</option>
@@ -867,18 +1047,18 @@ export default function AdminDashboardPage() {
               {knowledge.map((doc) => (
                 <div
                   key={doc.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#262626] bg-[#171717] p-4"
+                  className="flex flex-wrap items-center justify-between gap-3 panel p-4"
                 >
                   <div>
                     <p className="text-sm font-semibold">{doc.title}</p>
-                    <p className="text-xs text-[#9CA3AF]">
+                    <p className="text-xs text-[#94A3B8]">
                       {doc.publisher} • Verified {doc.last_verified} • {doc.jurisdiction}
                     </p>
                   </div>
                   <div className="flex gap-2">
                     <button
                       onClick={() => reindexDoc(doc.id)}
-                      className="rounded-lg border border-[#262626] bg-[#202020] px-3 py-1.5 text-xs hover:border-[#B6FF55]"
+                      className="rounded-lg border border-white/[0.06] bg-[#202020] px-3 py-1.5 text-xs hover:border-[#34D399]"
                     >
                       Re-index
                     </button>
@@ -886,7 +1066,7 @@ export default function AdminDashboardPage() {
                       onClick={() => toggleDoc(doc.id)}
                       className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
                         doc.is_active
-                          ? "bg-[#B6FF55]/15 text-[#B6FF55]"
+                          ? "bg-[#34D399]/15 text-[#34D399]"
                           : "bg-red-500/15 text-red-400"
                       }`}
                     >
@@ -898,7 +1078,7 @@ export default function AdminDashboardPage() {
             </div>
             <form
               onSubmit={addKnowledgeDoc}
-              className="space-y-3 rounded-2xl border border-[#262626] bg-[#171717] p-5"
+              className="space-y-3 panel p-5"
             >
               <h2 className="text-sm font-semibold">Add Verified Source</h2>
               <input
@@ -906,28 +1086,28 @@ export default function AdminDashboardPage() {
                 onChange={(e) => setNewDocId(e.target.value)}
                 placeholder="Doc ID (e.g. btrc_notice_08)"
                 required
-                className="w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
               />
               <input
                 value={newDocTitle}
                 onChange={(e) => setNewDocTitle(e.target.value)}
                 placeholder="Document Title"
                 required
-                className="w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
               />
               <input
                 value={newDocPublisher}
                 onChange={(e) => setNewDocPublisher(e.target.value)}
                 placeholder="Official Publisher"
                 required
-                className="w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
               />
               <input
                 value={newDocUrl}
                 onChange={(e) => setNewDocUrl(e.target.value)}
                 placeholder="https://..."
                 required
-                className="w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs"
+                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
               />
               <textarea
                 value={newDocContent}
@@ -935,11 +1115,11 @@ export default function AdminDashboardPage() {
                 placeholder="Verified guidance text..."
                 rows={4}
                 required
-                className="w-full rounded-xl border border-[#262626] bg-[#111111] p-3 text-xs"
+                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] p-3 text-xs"
               />
               <button
                 type="submit"
-                className="w-full rounded-xl bg-[#B6FF55] py-2.5 text-xs font-semibold text-[#050505]"
+                className="w-full rounded-xl bg-[#34D399] py-2.5 text-xs font-semibold text-[#04110D]"
               >
                 Ingest & Index Document
               </button>
@@ -949,21 +1129,21 @@ export default function AdminDashboardPage() {
 
         {tab === "monitoring" && monitoring && (
           <div className="grid gap-4 md:grid-cols-2">
-            <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
+            <div className="panel p-5">
               <h2 className="mb-3 text-sm font-semibold">LLM Provider Telemetry</h2>
               <div className="space-y-2 text-xs">
-                <p>Primary Provider: <span className="text-[#B6FF55]">{monitoring.llm_config.primary_provider}</span> ({monitoring.llm_config.groq_model})</p>
-                <p>Fallback Provider: <span className="text-[#F5F7F2]">{monitoring.llm_config.fallback_provider}</span> ({monitoring.llm_config.gemini_model})</p>
+                <p>Primary Provider: <span className="text-[#34D399]">{monitoring.llm_config.primary_provider}</span> ({monitoring.llm_config.groq_model})</p>
+                <p>Fallback Provider: <span className="text-[#F8FAFC]">{monitoring.llm_config.fallback_provider}</span> ({monitoring.llm_config.gemini_model})</p>
                 <p>Total Requests: {monitoring.ai_stats.total_requests}</p>
                 <p>Fallback Activations: {monitoring.ai_stats.fallback_requests}</p>
                 <p>Avg Latency: {monitoring.ai_stats.avg_latency_ms} ms</p>
                 <p>Total Tokens: {monitoring.ai_stats.total_tokens}</p>
               </div>
             </div>
-            <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
+            <div className="panel p-5">
               <h2 className="mb-3 text-sm font-semibold">ML Model Inference Stats</h2>
               <div className="space-y-2 text-xs">
-                <p>Model Version: <span className="font-mono text-[#B6FF55]">{monitoring.ml_stats.model_version}</span></p>
+                <p>Model Version: <span className="font-mono text-[#34D399]">{monitoring.ml_stats.model_version}</span></p>
                 <p>Activity Classifier: {monitoring.ml_stats.best_activity_classifier}</p>
                 <p>Anomaly Detector: {monitoring.ml_stats.best_anomaly_detector}</p>
                 <p>Models Loaded: {monitoring.ml_stats.models_loaded ? "Yes" : "No"}</p>
@@ -985,16 +1165,16 @@ export default function AdminDashboardPage() {
                   val: guardDevices.filter((d) => d.armed && !d.accessibility_enabled).length,
                 },
               ].map((kpi) => (
-                <div key={kpi.label} className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
-                  <p className="text-xs text-[#9CA3AF]">{kpi.label}</p>
-                  <p className="mt-2 text-3xl font-bold text-[#B6FF55]">{kpi.val}</p>
+                <div key={kpi.label} className="panel p-5">
+                  <p className="text-xs text-[#94A3B8]">{kpi.label}</p>
+                  <p className="mt-2 text-3xl font-bold text-[#34D399]">{kpi.val}</p>
                 </div>
               ))}
             </div>
 
             {guardDevices.length === 0 ? (
-              <div className="rounded-2xl border border-[#262626] bg-[#171717] p-8 text-center">
-                <p className="text-sm text-[#9CA3AF]">
+              <div className="panel p-8 text-center">
+                <p className="text-sm text-[#94A3B8]">
                   No Guard heartbeats yet. Devices appear after an authorized app session syncs.
                 </p>
               </div>
@@ -1013,18 +1193,18 @@ export default function AdminDashboardPage() {
                       className={`rounded-2xl border p-5 ${
                         device.lockdown_active
                           ? "border-red-500/50 bg-red-500/5"
-                          : "border-[#262626] bg-[#171717]"
+                          : "border-white/[0.06] bg-[#0E1626]"
                       }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
-                          <p className="font-semibold text-[#F5F7F2]">
+                          <p className="font-semibold text-[#F8FAFC]">
                             {device.label || `${device.brand || ""} ${device.model || ""}`.trim() || "Android device"}
                           </p>
-                          <p className="text-xs text-[#9CA3AF]">
+                          <p className="text-xs text-[#94A3B8]">
                             {device.user_name || device.user_email || device.user_id}
                           </p>
-                          <p className="mt-1 font-mono text-[11px] text-[#6B7280]">
+                          <p className="mt-1 font-mono text-[11px] text-[#64748B]">
                             {device.device_fingerprint.slice(0, 18)}...
                           </p>
                         </div>
@@ -1032,14 +1212,14 @@ export default function AdminDashboardPage() {
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
                               device.online
-                                ? "bg-[#B6FF55]/15 text-[#B6FF55]"
-                                : "bg-[#262626] text-[#9CA3AF]"
+                                ? "bg-[#34D399]/15 text-[#34D399]"
+                                : "bg-white/[0.06] text-[#94A3B8]"
                             }`}
                           >
                             {device.online ? "Online" : "Offline"}
                           </span>
                           {device.armed && (
-                            <span className="rounded-full bg-[#B6FF55]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#B6FF55]">
+                            <span className="rounded-full bg-[#34D399]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#34D399]">
                               Armed
                             </span>
                           )}
@@ -1057,8 +1237,8 @@ export default function AdminDashboardPage() {
                             key={cap.label}
                             className={`rounded-xl px-2 py-1.5 text-center text-[11px] ${
                               cap.ready
-                                ? "bg-[#B6FF55]/10 text-[#B6FF55]"
-                                : "bg-[#111111] text-[#6B7280]"
+                                ? "bg-[#34D399]/10 text-[#34D399]"
+                                : "bg-[#0B1220] text-[#64748B]"
                             }`}
                           >
                             {cap.label}
@@ -1066,7 +1246,7 @@ export default function AdminDashboardPage() {
                         ))}
                       </div>
 
-                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#9CA3AF]">
+                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#94A3B8]">
                         <span>Android {device.android_version || "?"}</span>
                         <span>App {device.app_version || "?"}</span>
                         <span>Battery {device.battery_percent != null ? `${device.battery_percent}%` : "?"}</span>
@@ -1081,7 +1261,7 @@ export default function AdminDashboardPage() {
                       </div>
 
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                        <p className="text-[11px] text-[#6B7280]">
+                        <p className="text-[11px] text-[#64748B]">
                           {device.pending_commands > 0
                             ? `${device.pending_commands} command(s) queued`
                             : "Monitoring only • privileged actions need local PIN"}
@@ -1089,7 +1269,7 @@ export default function AdminDashboardPage() {
                         <div className="flex flex-wrap gap-2">
                           <button
                             onClick={() => openCommandComposer(device.id, "request_checkin")}
-                            className="rounded-lg border border-[#B6FF55]/40 bg-[#B6FF55]/10 px-3 py-1.5 text-xs font-medium text-[#B6FF55] hover:bg-[#B6FF55]/20"
+                            className="rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-3 py-1.5 text-xs font-medium text-[#34D399] hover:bg-[#34D399]/20"
                           >
                             Request check-in
                           </button>
@@ -1111,21 +1291,21 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
+            <div className="panel p-5">
               <div className="mb-4">
                 <h2 className="text-sm font-semibold">Guard Command Center</h2>
-                <p className="text-xs text-[#9CA3AF]">
+                <p className="text-xs text-[#94A3B8]">
                   Every command requires a reason and is audited. Check-ins are available to
                   reviewers; location pings are admin-only and accepted while Guard is armed.
                 </p>
               </div>
               <form onSubmit={reviewGuardCommand} className="grid gap-3 lg:grid-cols-4">
-                <label className="block text-xs text-[#9CA3AF]">
+                <label className="block text-xs text-[#94A3B8]">
                   Device
                   <select
                     value={commandDeviceId}
                     onChange={(e) => setCommandDeviceId(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs text-[#F5F7F2]"
+                    className="mt-1 w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs text-[#F8FAFC]"
                   >
                     <option value="">Select device</option>
                     {guardDevices.map((device) => (
@@ -1135,12 +1315,12 @@ export default function AdminDashboardPage() {
                     ))}
                   </select>
                 </label>
-                <label className="block text-xs text-[#9CA3AF]">
+                <label className="block text-xs text-[#94A3B8]">
                   Command
                   <select
                     value={commandType}
                     onChange={(e) => setCommandType(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs text-[#F5F7F2]"
+                    className="mt-1 w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs text-[#F8FAFC]"
                   >
                     <option value="request_checkin">Check-in request</option>
                     {isAdmin && (
@@ -1148,7 +1328,7 @@ export default function AdminDashboardPage() {
                     )}
                   </select>
                 </label>
-                <label className="block text-xs text-[#9CA3AF]">
+                <label className="block text-xs text-[#94A3B8]">
                   Expires in (minutes)
                   <input
                     type="number"
@@ -1156,10 +1336,10 @@ export default function AdminDashboardPage() {
                     max={1440}
                     value={commandExpiry}
                     onChange={(e) => setCommandExpiry(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs text-[#F5F7F2]"
+                    className="mt-1 w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs text-[#F8FAFC]"
                   />
                 </label>
-                <label className="block text-xs text-[#9CA3AF] lg:col-span-4">
+                <label className="block text-xs text-[#94A3B8] lg:col-span-4">
                   Reason (stored in command history and audit log)
                   <textarea
                     value={commandReason}
@@ -1169,7 +1349,7 @@ export default function AdminDashboardPage() {
                     maxLength={500}
                     required
                     placeholder="Why is this command needed?"
-                    className="mt-1 w-full rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs text-[#F5F7F2]"
+                    className="mt-1 w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs text-[#F8FAFC]"
                   />
                 </label>
                 <div className="flex flex-wrap items-center justify-between gap-3 lg:col-span-4">
@@ -1178,7 +1358,7 @@ export default function AdminDashboardPage() {
                   </p>
                   <button
                     type="submit"
-                    className="flex items-center gap-2 rounded-xl bg-[#B6FF55] px-4 py-2 text-xs font-semibold text-[#050505] hover:brightness-105"
+                    className="flex items-center gap-2 rounded-xl bg-[#34D399] px-4 py-2 text-xs font-semibold text-[#04110D] hover:brightness-105"
                   >
                     <Send className="h-3.5 w-3.5" /> Review command
                   </button>
@@ -1190,18 +1370,18 @@ export default function AdminDashboardPage() {
                 </p>
               )}
               {commandNotice && (
-                <p className="mt-3 rounded-lg bg-[#B6FF55]/10 p-3 text-xs text-[#B6FF55]">
+                <p className="mt-3 rounded-lg bg-[#34D399]/10 p-3 text-xs text-[#34D399]">
                   {commandNotice}
                 </p>
               )}
 
               <div className="mt-5">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-[#F5F7F2]">Command history</h3>
+                  <h3 className="text-xs font-semibold text-[#F8FAFC]">Command history</h3>
                   <select
                     value={commandStatusFilter}
                     onChange={(e) => setCommandStatusFilter(e.target.value)}
-                    className="rounded-xl border border-[#262626] bg-[#111111] px-3 py-1.5 text-xs"
+                    className="rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-1.5 text-xs"
                   >
                     <option value="all">All statuses</option>
                     <option value="pending">Pending</option>
@@ -1213,11 +1393,11 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
                 {filteredCommands.length === 0 ? (
-                  <p className="text-xs text-[#9CA3AF]">No commands queued yet.</p>
+                  <p className="text-xs text-[#94A3B8]">No commands queued yet.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="border-b border-[#262626] text-[#9CA3AF]">
+                      <thead className="border-b border-white/[0.06] text-[#94A3B8]">
                         <tr>
                           <th className="py-2">Requested</th>
                           <th className="py-2">Device</th>
@@ -1228,17 +1408,17 @@ export default function AdminDashboardPage() {
                           <th className="py-2">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-[#262626]">
+                      <tbody className="divide-y divide-white/[0.06]">
                         {filteredCommands.map((command) => (
                           <tr key={command.id}>
-                            <td className="py-2.5 font-mono text-[11px] text-[#9CA3AF]">
+                            <td className="py-2.5 font-mono text-[11px] text-[#94A3B8]">
                               {new Date(command.requested_at).toLocaleString()}
                             </td>
                             <td className="py-2.5">{deviceLabel(command.device_id)}</td>
-                            <td className="py-2.5 font-mono text-[11px] text-[#B6FF55]">
+                            <td className="py-2.5 font-mono text-[11px] text-[#34D399]">
                               {command.command}
                             </td>
-                            <td className="max-w-[220px] py-2.5 text-[11px] text-[#D1D5DB]">
+                            <td className="max-w-[220px] py-2.5 text-[11px] text-[#CBD5E1]">
                               {command.reason || "—"}
                             </td>
                             <td className="py-2.5">
@@ -1250,7 +1430,7 @@ export default function AdminDashboardPage() {
                                 {command.status}
                               </span>
                             </td>
-                            <td className="py-2.5 text-[11px] text-[#9CA3AF]">
+                            <td className="py-2.5 text-[11px] text-[#94A3B8]">
                               {command.acknowledged_at
                                 ? `Ack ${new Date(command.acknowledged_at).toLocaleTimeString()}`
                                 : command.delivered_at
@@ -1278,18 +1458,18 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
+            <div className="panel p-5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold">Guard Event Timeline</h2>
-                  <p className="text-xs text-[#9CA3AF]">
+                  <p className="text-xs text-[#94A3B8]">
                     Trigger, reply, SIM, lock and degraded-lockdown telemetry from device outboxes.
                   </p>
                 </div>
                 <select
                   value={guardDeviceFilter}
                   onChange={(e) => setGuardDeviceFilter(e.target.value)}
-                  className="rounded-xl border border-[#262626] bg-[#111111] px-3 py-2 text-xs"
+                  className="rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
                 >
                   <option value="all">All devices</option>
                   {guardDevices.map((device) => (
@@ -1300,13 +1480,13 @@ export default function AdminDashboardPage() {
                 </select>
               </div>
               {filteredGuardEvents.length === 0 ? (
-                <p className="text-xs text-[#9CA3AF]">No Guard events synced yet.</p>
+                <p className="text-xs text-[#94A3B8]">No Guard events synced yet.</p>
               ) : (
                 <div className="space-y-2">
                   {filteredGuardEvents.map((event) => (
                     <div
                       key={event.id}
-                      className="flex flex-wrap items-start justify-between gap-3 rounded-xl bg-[#111111] px-4 py-3"
+                      className="flex flex-wrap items-start justify-between gap-3 rounded-xl bg-[#0B1220] px-4 py-3"
                     >
                       <div className="flex items-start gap-3">
                         <span
@@ -1315,17 +1495,17 @@ export default function AdminDashboardPage() {
                               ? "bg-red-400"
                               : event.severity === "warning"
                                 ? "bg-amber-400"
-                                : "bg-[#B6FF55]"
+                                : "bg-[#34D399]"
                           }`}
                         />
                         <div>
-                          <p className="text-xs font-medium text-[#F5F7F2]">
-                            <span className="font-mono text-[#B6FF55]">{event.event_type}</span>
-                            <span className="ml-2 text-[#9CA3AF]">{event.source || "guard"}</span>
+                          <p className="text-xs font-medium text-[#F8FAFC]">
+                            <span className="font-mono text-[#34D399]">{event.event_type}</span>
+                            <span className="ml-2 text-[#94A3B8]">{event.source || "guard"}</span>
                           </p>
-                          <p className="mt-0.5 text-xs text-[#D1D5DB]">{event.note}</p>
+                          <p className="mt-0.5 text-xs text-[#CBD5E1]">{event.note}</p>
                           {(event.latitude != null || event.incident_id) && (
-                            <p className="mt-1 font-mono text-[10px] text-[#6B7280]">
+                            <p className="mt-1 font-mono text-[10px] text-[#64748B]">
                               {event.incident_id ? `incident ${event.incident_id.slice(0, 8)} ` : ""}
                               {event.latitude != null && event.longitude != null
                                 ? `${event.latitude.toFixed(4)}, ${event.longitude.toFixed(4)}`
@@ -1334,7 +1514,7 @@ export default function AdminDashboardPage() {
                           )}
                         </div>
                       </div>
-                      <span className="font-mono text-[10px] text-[#6B7280]">
+                      <span className="font-mono text-[10px] text-[#64748B]">
                         {new Date(event.occurred_at).toLocaleString()}
                       </span>
                     </div>
@@ -1347,16 +1527,16 @@ export default function AdminDashboardPage() {
 
         {tab === "live" && (
           <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#262626] bg-[#171717] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 panel p-4">
               <div>
                 <h2 className="text-sm font-semibold">Guard Live Map</h2>
-                <p className="text-xs text-[#9CA3AF]">
+                <p className="text-xs text-[#94A3B8]">
                   Latest location only • OpenStreetMap tiles • refreshes every 12s while visible
                 </p>
               </div>
               <button
                 onClick={refreshLiveMap}
-                className="flex items-center gap-2 rounded-xl border border-[#262626] bg-[#111111] px-3 py-1.5 text-xs hover:border-[#B6FF55]/50"
+                className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-1.5 text-xs hover:border-[#34D399]/50"
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Refresh map
               </button>
@@ -1368,11 +1548,11 @@ export default function AdminDashboardPage() {
               onOpenCaseFile={openCaseFile}
             />
 
-            <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
+            <div className="panel p-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold">Active Emergencies</h2>
-                  <p className="text-xs text-[#9CA3AF]">
+                  <p className="text-xs text-[#94A3B8]">
                     Guard incidents triggered in the last 30 minutes with a linked device event.
                   </p>
                 </div>
@@ -1381,7 +1561,7 @@ export default function AdminDashboardPage() {
                 </span>
               </div>
               {emergencies.length === 0 ? (
-                <p className="text-xs text-[#9CA3AF]">No active Guard emergencies.</p>
+                <p className="text-xs text-[#94A3B8]">No active Guard emergencies.</p>
               ) : (
                 <div className="grid gap-3 md:grid-cols-2">
                   {emergencies.map((emergency) => (
@@ -1391,10 +1571,10 @@ export default function AdminDashboardPage() {
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <p className="text-sm font-semibold text-[#F5F7F2]">
+                          <p className="text-sm font-semibold text-[#F8FAFC]">
                             {emergency.title}
                           </p>
-                          <p className="text-[11px] text-[#9CA3AF]">
+                          <p className="text-[11px] text-[#94A3B8]">
                             {emergency.device_label || deviceLabel(emergency.device_id)} •{" "}
                             {emergency.category.replace(/_/g, " ")} •{" "}
                             {new Date(emergency.occurred_at).toLocaleTimeString()}
@@ -1408,10 +1588,10 @@ export default function AdminDashboardPage() {
                           {emergency.case_file_status.replace(/_/g, " ")}
                         </span>
                       </div>
-                      <p className="mt-2 text-xs text-[#D1D5DB]">{emergency.note}</p>
+                      <p className="mt-2 text-xs text-[#CBD5E1]">{emergency.note}</p>
                       <button
                         onClick={() => openCaseFile(emergency.incident_id)}
-                        className="mt-3 flex items-center gap-1.5 rounded-lg border border-[#B6FF55]/40 bg-[#B6FF55]/10 px-2.5 py-1 text-[11px] font-medium text-[#B6FF55] hover:bg-[#B6FF55]/20"
+                        className="mt-3 flex items-center gap-1.5 rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-2.5 py-1 text-[11px] font-medium text-[#34D399] hover:bg-[#34D399]/20"
                       >
                         <FileText className="h-3 w-3" /> Open case file
                       </button>
@@ -1426,12 +1606,12 @@ export default function AdminDashboardPage() {
         {tab === "casefiles" && (
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="space-y-3 lg:col-span-1">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#262626] bg-[#171717] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 panel p-3">
                 <h2 className="text-sm font-semibold">Case files</h2>
                 <select
                   value={caseFileStatusFilter}
                   onChange={(e) => setCaseFileStatusFilter(e.target.value)}
-                  className="rounded-lg border border-[#262626] bg-[#111111] px-2 py-1 text-[11px]"
+                  className="rounded-lg border border-white/[0.06] bg-[#0B1220] px-2 py-1 text-[11px]"
                 >
                   <option value="all">All incidents</option>
                   <option value="active">Active</option>
@@ -1442,7 +1622,7 @@ export default function AdminDashboardPage() {
                 </select>
               </div>
               {filteredCaseFiles.length === 0 ? (
-                <div className="rounded-2xl border border-[#262626] bg-[#171717] p-6 text-center text-xs text-[#9CA3AF]">
+                <div className="panel p-6 text-center text-xs text-[#94A3B8]">
                   No case files yet. A draft is generated on the device at trigger time and
                   synced on reconnection.
                 </div>
@@ -1453,12 +1633,12 @@ export default function AdminDashboardPage() {
                     onClick={() => openCaseFile(file.incident_id)}
                     className={`w-full rounded-2xl border p-4 text-left transition ${
                       selectedCaseFile?.incident_id === file.incident_id
-                        ? "border-[#B6FF55] bg-[#1E2D0F]/40"
-                        : "border-[#262626] bg-[#171717] hover:border-[#3A3A3A]"
+                        ? "border-[#34D399] bg-[#34D399]/[0.06]"
+                        : "border-white/[0.06] bg-[#0E1626] hover:border-white/[0.12]"
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <span className="text-sm font-semibold text-[#F5F7F2]">
+                      <span className="text-sm font-semibold text-[#F8FAFC]">
                         {file.incident_title}
                       </span>
                       <span
@@ -1469,11 +1649,11 @@ export default function AdminDashboardPage() {
                         {file.case_file_status.replace(/_/g, " ")}
                       </span>
                     </div>
-                    <p className="mt-1 text-[11px] text-[#9CA3AF]">
+                    <p className="mt-1 text-[11px] text-[#94A3B8]">
                       {file.category.replace(/_/g, " ")} • {file.incident_status.replace(/_/g, " ")} • v
                       {file.version} • {file.source}
                     </p>
-                    <p className="mt-1 text-[11px] text-[#D1D5DB]">
+                    <p className="mt-1 text-[11px] text-[#CBD5E1]">
                       {file.owner_name || file.owner_email || "Unknown owner"} •{" "}
                       {new Date(file.created_at).toLocaleString()}
                     </p>
@@ -1488,15 +1668,15 @@ export default function AdminDashboardPage() {
               )}
             </div>
 
-            <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5 lg:col-span-2">
+            <div className="panel p-5 lg:col-span-2">
               {caseFileLoading ? (
-                <div className="flex items-center gap-2 text-xs text-[#9CA3AF]">
-                  <RefreshCw className="h-4 w-4 animate-spin text-[#B6FF55]" /> Loading case file...
+                <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                  <RefreshCw className="h-4 w-4 animate-spin text-[#34D399]" /> Loading case file...
                 </div>
               ) : caseFileError ? (
                 <p className="rounded-lg bg-red-500/10 p-3 text-xs text-red-400">{caseFileError}</p>
               ) : !selectedCaseFile ? (
-                <p className="text-xs text-[#9CA3AF]">
+                <p className="text-xs text-[#94A3B8]">
                   Select a case file from the list, live map, or incident review panel.
                 </p>
               ) : (
@@ -1504,14 +1684,14 @@ export default function AdminDashboardPage() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold">{selectedCaseFile.title}</h2>
-                      <p className="text-xs text-[#9CA3AF]">
+                      <p className="text-xs text-[#94A3B8]">
                         {selectedCaseFile.category.replace(/_/g, " ")} • incident{" "}
                         {selectedCaseFile.incident_id.slice(0, 8)} •{" "}
                         {selectedCaseFile.owner.name || selectedCaseFile.owner.email}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#262626] px-2.5 py-0.5 text-[10px] text-[#D1D5DB]">
+                      <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] text-[#CBD5E1]">
                         {selectedCaseFile.status.replace(/_/g, " ")}
                       </span>
                       <span
@@ -1524,7 +1704,7 @@ export default function AdminDashboardPage() {
                       <button
                         onClick={() => downloadCaseFilePdf(selectedCaseFile)}
                         disabled={!selectedCaseFile.draft_text}
-                        className="flex items-center gap-1.5 rounded-lg border border-[#B6FF55]/40 bg-[#B6FF55]/10 px-3 py-1.5 text-[11px] font-medium text-[#B6FF55] hover:bg-[#B6FF55]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="flex items-center gap-1.5 rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-3 py-1.5 text-[11px] font-medium text-[#34D399] hover:bg-[#34D399]/20 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <Download className="h-3.5 w-3.5" /> Download PDF
                       </button>
@@ -1540,7 +1720,7 @@ export default function AdminDashboardPage() {
                   </div>
 
                   {caseFileNotice && (
-                    <p className="rounded-lg bg-[#B6FF55]/10 p-3 text-xs text-[#B6FF55]">
+                    <p className="rounded-lg bg-[#34D399]/10 p-3 text-xs text-[#34D399]">
                       {caseFileNotice}
                     </p>
                   )}
@@ -1550,68 +1730,68 @@ export default function AdminDashboardPage() {
                   </p>
 
                   {selectedCaseFile.case_file_status === "pending" && (
-                    <p className="rounded-xl border border-[#262626] bg-[#111111] p-3 text-xs text-[#9CA3AF]">
+                    <p className="rounded-xl border border-white/[0.06] bg-[#0B1220] p-3 text-xs text-[#94A3B8]">
                       Case file pending: the draft is generated on the device at trigger time and
                       synced when connectivity returns.
                     </p>
                   )}
 
                   <div className="grid gap-2 text-xs sm:grid-cols-2">
-                    <div className="rounded-xl bg-[#111111] p-3">
-                      <span className="text-[#9CA3AF]">Occurred</span>
-                      <p className="mt-0.5 text-[#F5F7F2]">
+                    <div className="rounded-xl bg-[#0B1220] p-3">
+                      <span className="text-[#94A3B8]">Occurred</span>
+                      <p className="mt-0.5 text-[#F8FAFC]">
                         {caseFilePayload.occurred_at
                           ? new Date(caseFilePayload.occurred_at).toLocaleString()
                           : "Not provided"}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#111111] p-3">
-                      <span className="text-[#9CA3AF]">Location</span>
-                      <p className="mt-0.5 text-[#F5F7F2]">
+                    <div className="rounded-xl bg-[#0B1220] p-3">
+                      <span className="text-[#94A3B8]">Location</span>
+                      <p className="mt-0.5 text-[#F8FAFC]">
                         {caseFilePayload.location || "Not provided"}
                         {caseFilePayload.location_accuracy_meters != null
                           ? ` (±${Math.round(caseFilePayload.location_accuracy_meters)}m)`
                           : ""}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#111111] p-3">
-                      <span className="text-[#9CA3AF]">Device</span>
-                      <p className="mt-0.5 text-[#F5F7F2]">
+                    <div className="rounded-xl bg-[#0B1220] p-3">
+                      <span className="text-[#94A3B8]">Device</span>
+                      <p className="mt-0.5 text-[#F8FAFC]">
                         {caseFilePayload.device_description || "Not provided"}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#111111] p-3">
-                      <span className="text-[#9CA3AF]">IMEI (masked)</span>
-                      <p className="mt-0.5 font-mono text-[#F5F7F2]">
+                    <div className="rounded-xl bg-[#0B1220] p-3">
+                      <span className="text-[#94A3B8]">IMEI (masked)</span>
+                      <p className="mt-0.5 font-mono text-[#F8FAFC]">
                         {caseFilePayload.imei_masked || "Not provided"}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#111111] p-3">
-                      <span className="text-[#9CA3AF]">Coordinates</span>
+                    <div className="rounded-xl bg-[#0B1220] p-3">
+                      <span className="text-[#94A3B8]">Coordinates</span>
                       {selectedCaseFile.coordinates ? (
-                        <p className="mt-0.5 font-mono text-[#F5F7F2]">
+                        <p className="mt-0.5 font-mono text-[#F8FAFC]">
                           {selectedCaseFile.coordinates.latitude.toFixed(5)},{" "}
                           {selectedCaseFile.coordinates.longitude.toFixed(5)}
                           <a
                             href={`https://www.openstreetmap.org/?mlat=${selectedCaseFile.coordinates.latitude}&mlon=${selectedCaseFile.coordinates.longitude}#map=16/${selectedCaseFile.coordinates.latitude}/${selectedCaseFile.coordinates.longitude}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="ml-2 text-[#B6FF55] underline"
+                            className="ml-2 text-[#34D399] underline"
                           >
                             map
                           </a>
                         </p>
                       ) : (
-                        <p className="mt-0.5 text-[#9CA3AF]">
+                        <p className="mt-0.5 text-[#94A3B8]">
                           {caseFilePayload.coordinates_available
                             ? "Available to authorized admins only"
                             : "Not provided"}
                         </p>
                       )}
                     </div>
-                    <div className="rounded-xl bg-[#111111] p-3">
-                      <span className="text-[#9CA3AF]">Draft source</span>
-                      <p className="mt-0.5 text-[#F5F7F2]">
+                    <div className="rounded-xl bg-[#0B1220] p-3">
+                      <span className="text-[#94A3B8]">Draft source</span>
+                      <p className="mt-0.5 text-[#F8FAFC]">
                         {selectedCaseFile.draft_source || "pending"} • v
                         {selectedCaseFile.draft_version ?? "?"}
                         {selectedCaseFile.draft_created_at
@@ -1622,11 +1802,11 @@ export default function AdminDashboardPage() {
                   </div>
 
                   <div>
-                    <h3 className="mb-2 text-xs font-semibold text-[#F5F7F2]">
+                    <h3 className="mb-2 text-xs font-semibold text-[#F8FAFC]">
                       Missing information
                     </h3>
                     {selectedCaseFile.missing_information.length === 0 ? (
-                      <p className="text-xs text-[#9CA3AF]">
+                      <p className="text-xs text-[#94A3B8]">
                         Core fields present; verify NID and purchase invoice before filing.
                       </p>
                     ) : (
@@ -1645,10 +1825,10 @@ export default function AdminDashboardPage() {
 
                   {(caseFilePayload.actions_completed?.length ?? 0) > 0 && (
                     <div>
-                      <h3 className="mb-2 text-xs font-semibold text-[#F5F7F2]">
+                      <h3 className="mb-2 text-xs font-semibold text-[#F8FAFC]">
                         Protection actions completed
                       </h3>
-                      <ul className="space-y-1 text-xs text-[#D1D5DB]">
+                      <ul className="space-y-1 text-xs text-[#CBD5E1]">
                         {caseFilePayload.actions_completed?.map((action) => (
                           <li key={action}>• {action}</li>
                         ))}
@@ -1657,24 +1837,24 @@ export default function AdminDashboardPage() {
                   )}
 
                   <div>
-                    <h3 className="mb-2 text-xs font-semibold text-[#F5F7F2]">
+                    <h3 className="mb-2 text-xs font-semibold text-[#F8FAFC]">
                       Timeline ({selectedCaseFile.timeline.length})
                     </h3>
                     {selectedCaseFile.timeline.length === 0 ? (
-                      <p className="text-xs text-[#9CA3AF]">No timeline events recorded.</p>
+                      <p className="text-xs text-[#94A3B8]">No timeline events recorded.</p>
                     ) : (
                       <div className="max-h-64 space-y-2 overflow-y-auto">
                         {selectedCaseFile.timeline.map((entry, index) => (
                           <div
                             key={`${entry.timestamp}-${index}`}
-                            className="rounded-xl bg-[#111111] px-3 py-2"
+                            className="rounded-xl bg-[#0B1220] px-3 py-2"
                           >
-                            <p className="text-[11px] font-medium text-[#F5F7F2]">
-                              <span className="font-mono text-[#B6FF55]">{entry.event_type}</span>
-                              <span className="ml-2 text-[#9CA3AF]">{entry.actor_role}</span>
+                            <p className="text-[11px] font-medium text-[#F8FAFC]">
+                              <span className="font-mono text-[#34D399]">{entry.event_type}</span>
+                              <span className="ml-2 text-[#94A3B8]">{entry.actor_role}</span>
                             </p>
-                            <p className="text-xs text-[#D1D5DB]">{entry.note}</p>
-                            <p className="mt-0.5 font-mono text-[10px] text-[#6B7280]">
+                            <p className="text-xs text-[#CBD5E1]">{entry.note}</p>
+                            <p className="mt-0.5 font-mono text-[10px] text-[#64748B]">
                               {new Date(entry.timestamp).toLocaleString()}
                             </p>
                           </div>
@@ -1684,8 +1864,8 @@ export default function AdminDashboardPage() {
                   </div>
 
                   <div>
-                    <h3 className="mb-2 text-xs font-semibold text-[#F5F7F2]">Full draft</h3>
-                    <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-xl bg-[#111111] p-4 text-[11px] leading-relaxed text-[#D1D5DB]">
+                    <h3 className="mb-2 text-xs font-semibold text-[#F8FAFC]">Full draft</h3>
+                    <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-xl bg-[#0B1220] p-4 text-[11px] leading-relaxed text-[#CBD5E1]">
                       {selectedCaseFile.draft_text ||
                         "No draft text is available yet. The on-device draft will appear after the next sync."}
                     </pre>
@@ -1697,20 +1877,20 @@ export default function AdminDashboardPage() {
         )}
 
         {tab === "audit" && (
-          <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
+          <div className="panel p-5">
             <div className="space-y-2 text-xs">
               {auditLogs.map((log) => (
                 <div
                   key={log.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#111111] px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0B1220] px-4 py-3"
                 >
                   <div>
-                    <span className="font-mono font-semibold text-[#B6FF55]">{log.action}</span>
-                    <span className="ml-2 text-[#9CA3AF]">
+                    <span className="font-mono font-semibold text-[#34D399]">{log.action}</span>
+                    <span className="ml-2 text-[#94A3B8]">
                       by {log.actor_role} ({log.resource_type})
                     </span>
                   </div>
-                  <span className="font-mono text-[11px] text-[#9CA3AF]">{log.created_at}</span>
+                  <span className="font-mono text-[11px] text-[#94A3B8]">{log.created_at}</span>
                 </div>
               ))}
             </div>
@@ -1720,35 +1900,35 @@ export default function AdminDashboardPage() {
 
       {commandConfirmOpen && (
         <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-[#262626] bg-[#171717] p-6 shadow-2xl">
+          <div className="w-full max-w-md panel p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-sm font-semibold">Confirm Guard command</h2>
               <button
                 onClick={() => setCommandConfirmOpen(false)}
-                className="rounded-lg p-1 text-[#9CA3AF] hover:bg-[#262626] hover:text-[#F5F7F2]"
+                className="rounded-lg p-1 text-[#94A3B8] hover:bg-white/[0.06] hover:text-[#F8FAFC]"
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="space-y-2 text-xs">
-              <div className="flex justify-between rounded-xl bg-[#111111] p-3">
-                <span className="text-[#9CA3AF]">Device</span>
-                <span className="font-medium text-[#F5F7F2]">
+              <div className="flex justify-between rounded-xl bg-[#0B1220] p-3">
+                <span className="text-[#94A3B8]">Device</span>
+                <span className="font-medium text-[#F8FAFC]">
                   {deviceLabel(commandDeviceId)}
                 </span>
               </div>
-              <div className="flex justify-between rounded-xl bg-[#111111] p-3">
-                <span className="text-[#9CA3AF]">Command</span>
-                <span className="font-mono text-[#B6FF55]">{commandType}</span>
+              <div className="flex justify-between rounded-xl bg-[#0B1220] p-3">
+                <span className="text-[#94A3B8]">Command</span>
+                <span className="font-mono text-[#34D399]">{commandType}</span>
               </div>
-              <div className="flex justify-between rounded-xl bg-[#111111] p-3">
-                <span className="text-[#9CA3AF]">Expires in</span>
-                <span className="font-medium text-[#F5F7F2]">{commandExpiry} minutes</span>
+              <div className="flex justify-between rounded-xl bg-[#0B1220] p-3">
+                <span className="text-[#94A3B8]">Expires in</span>
+                <span className="font-medium text-[#F8FAFC]">{commandExpiry} minutes</span>
               </div>
-              <div className="rounded-xl bg-[#111111] p-3">
-                <span className="text-[#9CA3AF]">Reason</span>
-                <p className="mt-1 text-[#F5F7F2]">{commandReason.trim()}</p>
+              <div className="rounded-xl bg-[#0B1220] p-3">
+                <span className="text-[#94A3B8]">Reason</span>
+                <p className="mt-1 text-[#F8FAFC]">{commandReason.trim()}</p>
               </div>
             </div>
             <p className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-300">
@@ -1758,14 +1938,14 @@ export default function AdminDashboardPage() {
             <div className="mt-5 flex justify-end gap-2">
               <button
                 onClick={() => setCommandConfirmOpen(false)}
-                className="rounded-xl border border-[#262626] px-4 py-2 text-xs text-[#9CA3AF] hover:border-[#3A3A3A] hover:text-[#F5F7F2]"
+                className="rounded-xl border border-white/[0.06] px-4 py-2 text-xs text-[#94A3B8] hover:border-white/[0.12] hover:text-[#F8FAFC]"
               >
                 Cancel
               </button>
               <button
                 onClick={submitGuardCommand}
                 disabled={commandBusy}
-                className="flex items-center gap-2 rounded-xl bg-[#B6FF55] px-4 py-2 text-xs font-semibold text-[#050505] hover:brightness-105 disabled:opacity-50"
+                className="flex items-center gap-2 rounded-xl bg-[#34D399] px-4 py-2 text-xs font-semibold text-[#04110D] hover:brightness-105 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 {commandBusy ? "Queueing..." : "Confirm & queue"}
@@ -1774,6 +1954,8 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
+
+      <AiCopilot token={token} />
     </div>
   );
 }
