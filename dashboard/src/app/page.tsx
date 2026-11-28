@@ -559,7 +559,7 @@ export default function AdminDashboardPage() {
       <div className="pointer-events-none absolute -left-32 top-[-10%] h-[28rem] w-[28rem] rounded-full bg-[#B6FF55]/[0.05] blur-[120px]" />
       <div className="pointer-events-none absolute right-[-12%] top-1/3 h-[26rem] w-[26rem] rounded-full bg-[#60A5FA]/[0.05] blur-[120px]" />
 
-      <aside className="relative z-10 hidden w-64 flex-col border-r border-white/[0.06] bg-[#0A0A0A]/80 p-5 backdrop-blur-xl md:flex">
+      <aside className="relative z-10 hidden w-64 flex-col border-r border-white/[0.06] bg-[#0A0A0A]/80 p-5 backdrop-blur-xl md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:h-screen md:overflow-y-auto">
         <div className="mb-8 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B6FF55] text-[#050505] shadow-[0_0_24px_rgba(182,255,85,0.25)]">
             <Shield className="h-5 w-5" />
@@ -611,7 +611,7 @@ export default function AdminDashboardPage() {
         </button>
       </aside>
 
-      <main className="relative z-10 flex-1 p-5 md:p-8">
+      <main className="relative z-10 flex-1 p-5 md:py-8 md:pl-72 md:pr-8">
         {emergencies.length > 0 && (
           <div className="sticky top-0 z-40 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/50 bg-red-950/90 px-4 py-3 shadow-lg backdrop-blur">
             <div className="flex items-center gap-3">
@@ -657,9 +657,7 @@ export default function AdminDashboardPage() {
             <h1 className="text-2xl font-bold tracking-tight">
               {navItems.find((n) => n.id === tab)?.label}
             </h1>
-            <p className="text-xs text-[#9CA3AF]">
-              Live database records • Reviewer decisions never auto-submit police reports
-            </p>
+            <p className="text-xs text-[#9CA3AF]">Live operations • Internal review only</p>
           </div>
           <div className="flex items-center gap-2">
             <span className="hidden items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] text-[#9CA3AF] sm:flex">

@@ -276,7 +276,6 @@ function StatusPill({ tone, children }: { tone: Tone; children: React.ReactNode 
 
 function Panel({
   title,
-  subtitle,
   icon,
   action,
   className = "",
@@ -284,7 +283,6 @@ function Panel({
   children,
 }: {
   title: string;
-  subtitle: string;
   icon: React.ReactNode;
   action?: React.ReactNode;
   className?: string;
@@ -296,13 +294,10 @@ function Panel({
       className={`chart-card animate-fade-up p-5 ${className}`}
       style={{ animationDelay: `${delay}ms` }}
     >
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
           <div className="icon-chip">{icon}</div>
-          <div>
-            <h3 className="text-sm font-semibold tracking-tight text-[#F5F7F2]">{title}</h3>
-            <p className="mt-0.5 text-[11px] text-[#8A8F98]">{subtitle}</p>
-          </div>
+          <h3 className="text-sm font-semibold tracking-tight text-[#F5F7F2]">{title}</h3>
         </div>
         {action}
       </div>
@@ -633,7 +628,7 @@ export default function OverviewDashboard({
 
     return items
       .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
-      .slice(0, 8);
+      .slice(0, 6);
   }, [auditLogs, dashboard.recent_activity, guardEvents]);
 
   return (
@@ -659,14 +654,10 @@ export default function OverviewDashboard({
             </div>
 
             <h2 className="mt-4 text-2xl font-semibold tracking-tight md:text-3xl">
-              Guardian <span className="text-gradient">intelligence</span>, at a glance.
+              Command <span className="text-gradient">overview</span>
             </h2>
-            <p className="mt-2 max-w-xl text-xs leading-5 text-[#9CA3AF]">
-              Incident flow, Guard fleet posture, case-file readiness and AI health in one live
-              view. Every reviewer decision remains internal until a human files the report.
-            </p>
 
-            <div className="mt-5 flex flex-wrap gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               <button
                 onClick={() => onNavigate("live")}
                 className="group flex items-center gap-2 rounded-xl bg-[#B6FF55] px-4 py-2.5 text-xs font-semibold text-[#050505] transition hover:brightness-105"
@@ -694,13 +685,12 @@ export default function OverviewDashboard({
               </button>
             </div>
 
-            <div className="mt-5 flex flex-wrap gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               <StatusPill tone={databaseOk ? "lime" : "red"}>
                 {databaseOk ? "Database connected" : "Database degraded"}
               </StatusPill>
-              <StatusPill tone="cyan">12s live sync</StatusPill>
               <StatusPill tone={groqReady || geminiReady ? "violet" : "amber"}>
-                {groqReady || geminiReady ? "AI providers ready" : "Deterministic AI fallback"}
+                {groqReady || geminiReady ? "AI providers ready" : "Deterministic fallback"}
               </StatusPill>
             </div>
           </div>
@@ -815,7 +805,6 @@ export default function OverviewDashboard({
       <div className="grid gap-5 xl:grid-cols-3">
         <Panel
           title="Incident activity"
-          subtitle="Reported incidents across the last 14 days"
           icon={<Activity className="h-4 w-4" />}
           className="xl:col-span-2"
           delay={80}
@@ -879,7 +868,6 @@ export default function OverviewDashboard({
 
         <Panel
           title="Incident status"
-          subtitle="Review pipeline distribution"
           icon={<Gauge className="h-4 w-4" />}
           delay={140}
           action={
@@ -900,7 +888,6 @@ export default function OverviewDashboard({
       <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-3">
         <Panel
           title="Category mix"
-          subtitle="What guardians are reporting"
           icon={<FileWarning className="h-4 w-4" />}
           delay={180}
         >
@@ -958,7 +945,6 @@ export default function OverviewDashboard({
 
         <Panel
           title="Guard fleet posture"
-          subtitle="Online, armed and lockdown states"
           icon={<ShieldCheck className="h-4 w-4" />}
           delay={220}
           action={
@@ -977,7 +963,6 @@ export default function OverviewDashboard({
 
         <Panel
           title="AI health"
-          subtitle="Provider fallback, latency and inference"
           icon={<Bot className="h-4 w-4" />}
           delay={260}
           action={
@@ -1050,7 +1035,6 @@ export default function OverviewDashboard({
       <div className="grid gap-5 xl:grid-cols-3">
         <Panel
           title="Guard event pulse"
-          subtitle="Severity mix across the last 7 days"
           icon={<ShieldCheck className="h-4 w-4" />}
           className="xl:col-span-2"
           delay={300}
@@ -1110,7 +1094,6 @@ export default function OverviewDashboard({
 
         <Panel
           title="Case-file pipeline"
-          subtitle="Draft readiness before human review"
           icon={<FileText className="h-4 w-4" />}
           delay={340}
           action={
@@ -1186,7 +1169,6 @@ export default function OverviewDashboard({
       <div className="grid gap-5 xl:grid-cols-3">
         <Panel
           title="Live activity"
-          subtitle="Newest incident, Guard and audit events"
           icon={<Activity className="h-4 w-4" />}
           className="xl:col-span-2"
           delay={380}
@@ -1228,7 +1210,7 @@ export default function OverviewDashboard({
                           {now ? relativeTime(item.at, now) : ""}
                         </span>
                       </div>
-                      <p className="mt-0.5 line-clamp-2 text-[11px] text-[#8A8F98]">
+                      <p className="mt-0.5 line-clamp-1 text-[11px] text-[#8A8F98]">
                         {item.detail}
                       </p>
                     </div>
@@ -1241,7 +1223,6 @@ export default function OverviewDashboard({
 
         <Panel
           title="Command outcomes"
-          subtitle="Last 50 Guard commands"
           icon={<Send className="h-4 w-4" />}
           delay={420}
         >
