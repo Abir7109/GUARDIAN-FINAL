@@ -664,3 +664,224 @@ tests, commands, and limitations. Do not remove earlier entries.
     command center against a running backend.
   - Multi-OEM/background-restriction validation for 3-minute pings.
   - Production tile provider and release/R8 verification.
+
+### 2026-11-28 — Full dashboard visual redesign, AI briefing, and AI Copilot
+
+This entry records the complete admin-dashboard redesign and AI wiring work
+requested after the functional admin-panel implementation. The old UI was
+backed up before any redesign changes.
+
+#### Objectives and constraints
+
+- Replace the previous lime/dark dashboard with a cohesive emerald/cyan
+  operations-console design.
+- Reduce explanatory text and make operational data visual and scannable.
+- Keep the sidebar fixed while the main content scrolls.
+- Make the AI layer genuinely useful inside the panel:
+  - live AI operations briefing;
+  - grounded AI Copilot chat with citations;
+  - per-incident AI readiness assessment;
+  - per-incident AI summary generation;
+  - richer AI monitoring data.
+- Do not regress existing review, Guard command, live-map, case-file, user,
+  knowledge, audit, or AI-monitoring behavior.
+
+#### Backup and rollback
+
+- Backup commit: `da783bb` (`feat: add fleet, review funnel and incident visuals to overview`).
+- Git tag: `ui-backup-pre-redesign` → `da783bb`.
+- Git branch: `backup/ui-pre-redesign` → `da783bb`.
+- Both tag and branch were pushed to the deployment remote
+  (`Abir7109/guardian-ai`) and to `origin` (`nishatkh/gurdian`).
+- Offline archive:
+  `C:\Users\Abir\AppData\Local\Temp\opencode\guardian-dashboard-ui-da783bb.zip`
+  (61.1 KB).
+- To restore the old UI:
+  - `git checkout ui-backup-pre-redesign`, or
+  - `git checkout backup/ui-pre-redesign`, or
+  - extract the archive above.
+
+#### Design system
+
+- `dashboard/src/app/globals.css` gained a shared emerald/cyan token set and
+  component classes:
+  - tokens: `--bg: #070b14`, `--surface`, `--accent: #34d399`,
+    `--accent-2: #22d3ee`;
+  - layout: `.dashboard-bg`, `.app-shell`, `.sidebar-panel`, `.ambient-grid`;
+  - surfaces: `.panel`, `.panel-soft`, `.stat-card`;
+  - controls: `.field`, `.btn-primary`, `.btn-ghost`;
+  - accents: `.badge`, `.ai-glow`, `.text-gradient`;
+  - motion: `animate-fade-up`, `bar-grow`, keyframes, reduced-motion rules.
+- The dashboard shell and remaining tabs were migrated from the old
+  `#B6FF55`/`#171717` palette to the new slate/emerald palette.
+- Login screen inputs/buttons now use `.field` and `.btn-primary`.
+
+#### Shell and navigation
+
+- Sidebar is fixed on desktop:
+  `md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:h-screen md:overflow-y-auto`.
+- Main content offset: `md:py-8 md:pl-72 md:pr-8`.
+- Navigation is grouped into **Operations** (Overview, Incident Review, Guard
+  Devices, Live Map, Case Files) and **Governance** (Users & Roles, Knowledge
+  Base, AI & ML Monitor, Audit Logs).
+- Brand mark uses the emerald→cyan gradient; active nav items use an emerald
+  indicator and gradient highlight.
+- Header shows an “AI copilot ready” badge, backend connection state, and a
+  shared refresh action.
+
+#### Overview dashboard
+
+`dashboard/src/components/OverviewDashboard.tsx` was rewritten around live
+data and visual hierarchy:
+
+- AI operations briefing hero:
+  - fetches `GET /admin/ai/briefing` with the admin token;
+  - shows provider/fallback status, active-emergency state, database state,
+    provider readiness, today’s incident count;
+  - integrity radial gauge, fleet-online ratio, AI fallback rate, critical
+    signal count;
+  - quick actions to live map, review queue, and briefing refresh.
+- Four KPI stat cards with sparklines/progress: total incidents, awaiting
+  review, Guard online, AI requests.
+- Charts and operational panels:
+  - Incident volume with 7/14/30-day range selector;
+  - Review queue donut with zero-state gray ring;
+  - Fleet posture;
+  - Category mix;
+  - AI health radial;
+  - Guard event pulse by severity;
+  - Review funnel;
+  - Case-file pipeline;
+  - Command outcomes;
+  - Guard fleet device cards;
+  - Recent incidents;
+  - Live activity feed;
+  - System health.
+- All panels use shared `Panel`/`StatusPill`/`StatCard`/`Donut`/`Sparkline`
+  primitives and responsive `xl` grids.
+- Empty states are explicit; charts do not render misleading zero-value
+  visuals.
+
+#### AI Copilot
+
+New `dashboard/src/components/AiCopilot.tsx`:
+
+- Floating “Ask Guardian AI” button opens a right-side drawer.
+- Uses `POST /ai/chat` with `{ query, language: "auto" }`.
+- Renders:
+  - grounded answers;
+  - provider/model and fallback badges;
+  - citation links with title, publisher, verification date, and source URL;
+  - uncertainty notices;
+  - suggested prompts when the conversation is empty.
+- Error handling shows a readable assistant message instead of failing
+  silently.
+- Copy explicitly states that answers are limited to verified sources and that
+  Guardian AI never files reports or blocks SIMs automatically.
+- Mounted globally in `dashboard/src/app/page.tsx` with the admin token.
+
+#### Incident review AI actions
+
+`dashboard/src/app/page.tsx` now provides:
+
+- **Assess readiness** → `GET /ai/assess/{incident_id}`:
+  - GD readiness score with progress bar;
+  - observed signals;
+  - missing-information list;
+  - recommended next action;
+  - uncertainty notice.
+- **Generate summary** → `POST /ai/summarise/{incident_id}`:
+  - updates the selected incident and the incident list with the returned
+    summary;
+  - shows whether the response came from a provider or deterministic fallback.
+- AI state resets when a different incident is selected.
+- Existing review decision, notes, and case-file flow remain unchanged.
+
+#### Backend AI changes
+
+`backend/app/api/v1/admin.py`:
+
+- Imports and instantiates `LLMRouter`.
+- Extends `GET /admin/ai-monitoring` with:
+  - `feature_breakdown`;
+  - `provider_breakdown`;
+  - `recent_interactions` (latest 20 AI interactions with feature, provider,
+    model, fallback, latency, tokens, status, timestamp).
+- Adds `GET /admin/ai/briefing`:
+  - returns `briefing`, `provider_used`, `model_used`, `used_fallback`,
+    `generated_at`, and `stats`;
+  - stats include total/active/awaiting incidents, online/total devices,
+    lockdowns, critical events in 24h, top category, AI requests, and
+    fallbacks;
+  - uses the configured LLM with a deterministic fallback when no provider key
+    is available.
+
+`backend/app/api/v1/ai.py`:
+
+- Reviewers and admins may include any incident’s context in `/ai/chat`:
+  `if not inc or (inc.user_id != user.id and user.role not in {"reviewer","admin"})`.
+- Owners still cannot access another user’s incident context.
+
+`dashboard/src/lib/api.ts`:
+
+- Added `AIInteraction`, `AIBriefing`, `AICitation`, `AIChatResponse`, and
+  `AIAssessment` types.
+- `AIMonitoring` now includes optional `feature_breakdown`,
+  `provider_breakdown`, and `recent_interactions`.
+
+#### Verification
+
+- Dashboard production build:
+  - command: `npm run build` (workdir `dashboard`);
+  - result: compiled successfully, types valid;
+  - route `/` 308 kB, first load 410 kB.
+- Backend tests:
+  - command: `python -m pytest backend/app/tests -q` (workdir repo root);
+  - result: **7 passed** (only scikit-learn pickle version warnings).
+  - Note: running pytest from `backend/` fails because the configured SQLite
+    path is relative to the repo root; run from `E:\GUARDIAN`.
+- Local API checks against `http://127.0.0.1:8000`:
+  - `/health` → 200;
+  - admin login → token;
+  - `GET /api/v1/admin/ai/briefing` → 200 with deterministic fallback summary
+    and stats;
+  - `GET /api/v1/admin/ai-monitoring` → includes `feature_breakdown`,
+    `provider_breakdown`, `recent_interactions`;
+  - `POST /api/v1/ai/chat` → grounded answer with three citations and
+    uncertainty notice.
+- Local dashboard production server:
+  - `npm run start` on `http://localhost:3000` → 200.
+
+#### Git and deployment
+
+- UI commits:
+  - `fc67a12` — redesign admin overview with live charts and KPIs;
+  - `fc5de70` — pin admin sidebar and streamline overview copy;
+  - `da783bb` — add fleet, review funnel, and incident visuals;
+  - `8f461ba` — redesign dashboard UI and wire AI copilot and briefing.
+- `8f461ba` contains 7 files changed, 1,357 insertions, 614 deletions.
+- Pushed to:
+  - `render` remote (`Abir7109/guardian-ai`) `main`;
+  - `origin` remote (`nishatkh/gurdian`) `main`.
+- Backup branch/tag also pushed to both remotes.
+- Render dashboard deploy verified: live page chunk contains the new
+  “Ask Guardian AI” UI.
+- Render backend deploy was still pending at the time of this entry; live
+  `/admin/ai/briefing` returns 404 until the backend service finishes
+  redeploying.
+
+#### Known limitations and follow-ups
+
+- Render backend redeploy must finish before the live dashboard can load the
+  AI briefing; until then the overview shows its briefing error/fallback state.
+- The local development database was empty during verification, so all stats
+  and charts showed zero-state behavior. Re-test with seeded incidents/devices
+  for visual QA.
+- No LLM API keys were configured locally; AI responses used the deterministic
+  fallback. Configure `GROQ_API_KEY`/`GEMINI_API_KEY` to verify live provider
+  output and provider badges.
+- No automated UI tests or screenshot-based visual regression tests were added.
+- Manual browser verification of the new shell, AI drawer, incident AI actions,
+  and all restyled tabs against seeded data remains a follow-up.
+- The AI Copilot is intentionally read-only: it does not file reports, queue
+  commands, or change incident state.
