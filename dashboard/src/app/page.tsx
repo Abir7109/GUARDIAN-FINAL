@@ -36,20 +36,11 @@ import {
   LiveMapResponse,
 } from "@/lib/api";
 import LiveGuardMap from "@/components/LiveGuardMap";
+import OverviewDashboard from "@/components/OverviewDashboard";
 import { downloadCaseFilePdf } from "@/lib/pdf";
+import type { TabId } from "@/lib/navigation";
 
 export const dynamic = "force-dynamic";
-
-type TabId =
-  | "overview"
-  | "incidents"
-  | "guard"
-  | "live"
-  | "casefiles"
-  | "users"
-  | "knowledge"
-  | "monitoring"
-  | "audit";
 
 type CaseFilePayload = {
   occurred_at?: string;
@@ -563,10 +554,14 @@ export default function AdminDashboardPage() {
   ];
 
   return (
-    <div className="flex min-h-screen bg-[#050505] text-[#F5F7F2]">
-      <aside className="hidden w-64 flex-col border-r border-[#262626] bg-[#111111] p-5 md:flex">
+    <div className="app-shell relative flex min-h-screen overflow-hidden bg-[#050505] text-[#F5F7F2]">
+      <div className="ambient-grid pointer-events-none absolute inset-0" />
+      <div className="pointer-events-none absolute -left-32 top-[-10%] h-[28rem] w-[28rem] rounded-full bg-[#B6FF55]/[0.05] blur-[120px]" />
+      <div className="pointer-events-none absolute right-[-12%] top-1/3 h-[26rem] w-[26rem] rounded-full bg-[#60A5FA]/[0.05] blur-[120px]" />
+
+      <aside className="relative z-10 hidden w-64 flex-col border-r border-white/[0.06] bg-[#0A0A0A]/80 p-5 backdrop-blur-xl md:flex">
         <div className="mb-8 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B6FF55] text-[#050505]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#B6FF55] text-[#050505] shadow-[0_0_24px_rgba(182,255,85,0.25)]">
             <Shield className="h-5 w-5" />
           </div>
           <div>
@@ -580,27 +575,43 @@ export default function AdminDashboardPage() {
             <button
               key={item.id}
               onClick={() => setTab(item.id)}
-              className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
+              className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
                 tab === item.id
-                  ? "bg-[#B6FF55]/15 font-semibold text-[#B6FF55]"
-                  : "text-[#9CA3AF] hover:bg-[#171717] hover:text-[#F5F7F2]"
+                  ? "bg-gradient-to-r from-[#B6FF55]/[0.14] to-transparent font-semibold text-[#B6FF55]"
+                  : "text-[#9CA3AF] hover:bg-white/[0.04] hover:text-[#F5F7F2]"
               }`}
             >
+              {tab === item.id && (
+                <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[#B6FF55]" />
+              )}
               {item.icon}
               {item.label}
             </button>
           ))}
         </nav>
 
+        <div className="mt-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+          <div className="flex items-center gap-2 text-[11px] text-[#9CA3AF]">
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#B6FF55] opacity-50" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#B6FF55]" />
+            </span>
+            Live sync every 12s
+          </div>
+          <p className="mt-1.5 text-[10px] text-[#4B5563]">
+            Signed in as {role || "reviewer"}
+          </p>
+        </div>
+
         <button
           onClick={handleLogout}
-          className="mt-6 flex items-center gap-2 rounded-xl border border-[#262626] px-3.5 py-2.5 text-xs text-[#9CA3AF] hover:border-red-500/40 hover:text-red-400"
+          className="mt-3 flex items-center gap-2 rounded-xl border border-white/[0.06] px-3.5 py-2.5 text-xs text-[#9CA3AF] transition hover:border-red-500/40 hover:text-red-400"
         >
           <LogOut className="h-4 w-4" /> Sign Out
         </button>
       </aside>
 
-      <main className="flex-1 p-5 md:p-8">
+      <main className="relative z-10 flex-1 p-5 md:p-8">
         {emergencies.length > 0 && (
           <div className="sticky top-0 z-40 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/50 bg-red-950/90 px-4 py-3 shadow-lg backdrop-blur">
             <div className="flex items-center gap-3">
@@ -639,6 +650,10 @@ export default function AdminDashboardPage() {
         )}
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div>
+            <div className="mb-1 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#6B7280]">
+              <span className="h-1 w-1 rounded-full bg-[#B6FF55]" />
+              Guardian command center
+            </div>
             <h1 className="text-2xl font-bold tracking-tight">
               {navItems.find((n) => n.id === tab)?.label}
             </h1>
@@ -647,10 +662,14 @@ export default function AdminDashboardPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <span className="hidden items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] text-[#9CA3AF] sm:flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#B6FF55]" />
+              {dashboard ? "Backend connected" : "Connecting..."}
+            </span>
             <button
               onClick={() => loadAllData(token)}
               disabled={loading}
-              className="flex items-center gap-2 rounded-xl border border-[#262626] bg-[#171717] px-4 py-2 text-xs font-medium hover:border-[#B6FF55]/50"
+              className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-2 text-xs font-medium transition hover:border-[#B6FF55]/50 hover:bg-[#B6FF55]/[0.06] disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
               Refresh
@@ -679,76 +698,19 @@ export default function AdminDashboardPage() {
         )}
 
         {tab === "overview" && dashboard && (
-          <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {[
-                { label: "Total Incidents", val: dashboard.metrics.total_incidents },
-                { label: "Active Incidents", val: dashboard.metrics.active_incidents },
-                { label: "Awaiting Review", val: dashboard.metrics.awaiting_review },
-                { label: "Closed / Approved", val: dashboard.metrics.closed_incidents },
-                { label: "Guard Devices Online", val: dashboard.metrics.guard_devices_online ?? 0 },
-                { label: "Active Lockdowns", val: dashboard.metrics.guard_lockdowns_active ?? 0 },
-              ].map((kpi) => (
-                <div key={kpi.label} className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
-                  <p className="text-xs text-[#9CA3AF]">{kpi.label}</p>
-                  <p className="mt-2 text-3xl font-bold text-[#B6FF55]">{kpi.val}</p>
-                </div>
-              ))}
-            </div>
-
-            <div className="grid gap-6 lg:grid-cols-2">
-              <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
-                <h2 className="mb-4 text-sm font-semibold">Incident Status Breakdown</h2>
-                {Object.keys(dashboard.status_breakdown).length === 0 ? (
-                  <p className="text-xs text-[#9CA3AF]">No incidents recorded yet.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {Object.entries(dashboard.status_breakdown).map(([status, count]) => (
-                      <div key={status}>
-                        <div className="mb-1 flex justify-between text-xs">
-                          <span className="capitalize text-[#F5F7F2]">{status.replace(/_/g, " ")}</span>
-                          <span className="text-[#B6FF55]">{count}</span>
-                        </div>
-                        <div className="h-2 rounded-full bg-[#111111]">
-                          <div
-                            className="h-2 rounded-full bg-[#B6FF55]"
-                            style={{
-                              width: `${Math.min(
-                                100,
-                                (count / Math.max(1, dashboard.metrics.total_incidents)) * 100
-                              )}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-2xl border border-[#262626] bg-[#171717] p-5">
-                <h2 className="mb-4 text-sm font-semibold">System & Synchronization Health</h2>
-                <div className="space-y-2 text-xs">
-                  <div className="flex justify-between rounded-xl bg-[#111111] p-3">
-                    <span className="text-[#9CA3AF]">Database Connection</span>
-                    <span className="font-medium text-[#B6FF55]">{dashboard.system_health.database}</span>
-                  </div>
-                  <div className="flex justify-between rounded-xl bg-[#111111] p-3">
-                    <span className="text-[#9CA3AF]">ML Model Version</span>
-                    <span className="font-mono text-[#F5F7F2]">
-                      {dashboard.system_health.ml_model_version}
-                    </span>
-                  </div>
-                  <div className="flex justify-between rounded-xl bg-[#111111] p-3">
-                    <span className="text-[#9CA3AF]">Outbox Events Synced</span>
-                    <span className="font-medium text-[#F5F7F2]">
-                      {dashboard.metrics.total_synced_outbox_events}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <OverviewDashboard
+            dashboard={dashboard}
+            incidents={incidents}
+            guardDevices={guardDevices}
+            guardEvents={guardEvents}
+            monitoring={monitoring}
+            caseFiles={caseFiles}
+            commands={commands}
+            auditLogs={auditLogs}
+            activeEmergencies={emergencies.length}
+            onNavigate={setTab}
+            onOpenCaseFile={openCaseFile}
+          />
         )}
 
         {tab === "incidents" && (
