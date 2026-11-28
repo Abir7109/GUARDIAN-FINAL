@@ -28,15 +28,32 @@ REPORT_DRAFT_COLUMNS = [
 ]
 
 
+def _existing_columns(table_name: str) -> set[str]:
+    inspector = sa.inspect(op.get_bind())
+    return {column["name"] for column in inspector.get_columns(table_name)}
+
+
 def upgrade() -> None:
+    # Migration 001 creates tables from the current metadata, so fresh databases
+    # may already contain these columns. Only add what is actually missing.
+    existing = _existing_columns("guard_devices")
     for column in GUARD_DEVICE_COLUMNS:
-        op.add_column("guard_devices", column)
+        if column.name not in existing:
+            op.add_column("guard_devices", column)
+
+    existing = _existing_columns("report_drafts")
     for column in REPORT_DRAFT_COLUMNS:
-        op.add_column("report_drafts", column)
+        if column.name not in existing:
+            op.add_column("report_drafts", column)
 
 
 def downgrade() -> None:
+    existing = _existing_columns("report_drafts")
     for column in reversed(REPORT_DRAFT_COLUMNS):
-        op.drop_column("report_drafts", column.name)
+        if column.name in existing:
+            op.drop_column("report_drafts", column.name)
+
+    existing = _existing_columns("guard_devices")
     for column in reversed(GUARD_DEVICE_COLUMNS):
-        op.drop_column("guard_devices", column.name)
+        if column.name in existing:
+            op.drop_column("guard_devices", column.name)
