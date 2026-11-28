@@ -797,6 +797,22 @@ New `dashboard/src/components/AiCopilot.tsx`:
 - AI state resets when a different incident is selected.
 - Existing review decision, notes, and case-file flow remain unchanged.
 
+#### AI & ML monitoring tab
+
+`dashboard/src/app/page.tsx` monitoring tab was upgraded from plain text to an
+AI observability view:
+
+- KPI cards: AI requests, fallback rate, average latency, tokens used.
+- LLM provider panel with primary/fallback model names, configured/no-key
+  badges, request and fallback totals.
+- ML inference panel with model version, activity classifier, anomaly detector,
+  loaded state, and logged inference count.
+- Feature-breakdown bars sourced from `feature_breakdown`.
+- Provider-breakdown list sourced from `provider_breakdown`.
+- Recent AI interactions table (latest 20) with feature, provider, model,
+  latency, tokens, success/fallback status, and timestamp.
+- Empty states explain that Copilot or incident assessments generate telemetry.
+
 #### Backend AI changes
 
 `backend/app/api/v1/admin.py`:
@@ -834,7 +850,7 @@ New `dashboard/src/components/AiCopilot.tsx`:
 - Dashboard production build:
   - command: `npm run build` (workdir `dashboard`);
   - result: compiled successfully, types valid;
-  - route `/` 308 kB, first load 410 kB.
+  - route `/` 308 kB, first load 411 kB.
 - Backend tests:
   - command: `python -m pytest backend/app/tests -q` (workdir repo root);
   - result: **7 passed** (only scikit-learn pickle version warnings).

@@ -1128,27 +1128,235 @@ export default function AdminDashboardPage() {
         )}
 
         {tab === "monitoring" && monitoring && (
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="panel p-5">
-              <h2 className="mb-3 text-sm font-semibold">LLM Provider Telemetry</h2>
-              <div className="space-y-2 text-xs">
-                <p>Primary Provider: <span className="text-[#34D399]">{monitoring.llm_config.primary_provider}</span> ({monitoring.llm_config.groq_model})</p>
-                <p>Fallback Provider: <span className="text-[#F8FAFC]">{monitoring.llm_config.fallback_provider}</span> ({monitoring.llm_config.gemini_model})</p>
-                <p>Total Requests: {monitoring.ai_stats.total_requests}</p>
-                <p>Fallback Activations: {monitoring.ai_stats.fallback_requests}</p>
-                <p>Avg Latency: {monitoring.ai_stats.avg_latency_ms} ms</p>
-                <p>Total Tokens: {monitoring.ai_stats.total_tokens}</p>
+          <div className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {[
+                { label: "AI requests", value: monitoring.ai_stats.total_requests, tone: "text-[#34D399]" },
+                {
+                  label: "Fallback rate",
+                  value: `${Math.round(
+                    (monitoring.ai_stats.fallback_requests /
+                      Math.max(1, monitoring.ai_stats.total_requests)) *
+                      100
+                  )}%`,
+                  tone: "text-[#FBBF24]",
+                },
+                { label: "Avg latency", value: `${monitoring.ai_stats.avg_latency_ms} ms`, tone: "text-[#22D3EE]" },
+                { label: "Tokens used", value: monitoring.ai_stats.total_tokens, tone: "text-[#A78BFA]" },
+              ].map((kpi) => (
+                <div key={kpi.label} className="stat-card p-5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#64748B]">
+                    {kpi.label}
+                  </p>
+                  <p className={`mt-2 text-3xl font-semibold ${kpi.tone}`}>{kpi.value}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid gap-5 lg:grid-cols-2">
+              <div className="panel p-5">
+                <div className="mb-4 flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">LLM providers</h2>
+                  <span className="badge">
+                    {monitoring.llm_config.groq_configured || monitoring.llm_config.gemini_configured
+                      ? "live keys"
+                      : "fallback mode"}
+                  </span>
+                </div>
+                <div className="space-y-3 text-xs">
+                  {[
+                    {
+                      name: monitoring.llm_config.primary_provider,
+                      model: monitoring.llm_config.groq_model,
+                      ready: monitoring.llm_config.groq_configured,
+                      role: "Primary",
+                    },
+                    {
+                      name: monitoring.llm_config.fallback_provider,
+                      model: monitoring.llm_config.gemini_model,
+                      ready: monitoring.llm_config.gemini_configured,
+                      role: "Fallback",
+                    },
+                  ].map((provider) => (
+                    <div
+                      key={provider.name}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3"
+                    >
+                      <div>
+                        <p className="font-medium text-[#F8FAFC]">
+                          {provider.name}{" "}
+                          <span className="text-[10px] text-[#64748B]">({provider.role})</span>
+                        </p>
+                        <p className="mt-0.5 font-mono text-[10px] text-[#64748B]">{provider.model}</p>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] ${
+                          provider.ready
+                            ? "bg-[#34D399]/15 text-[#34D399]"
+                            : "bg-[#FBBF24]/10 text-[#FBBF24]"
+                        }`}
+                      >
+                        {provider.ready ? "configured" : "no key"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-xl bg-white/[0.03] p-3">
+                    <p className="text-[10px] uppercase tracking-[0.14em] text-[#64748B]">Requests</p>
+                    <p className="mt-1 text-lg font-semibold text-[#F8FAFC]">
+                      {monitoring.ai_stats.total_requests}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white/[0.03] p-3">
+                    <p className="text-[10px] uppercase tracking-[0.14em] text-[#64748B]">Fallbacks</p>
+                    <p className="mt-1 text-lg font-semibold text-[#FBBF24]">
+                      {monitoring.ai_stats.fallback_requests}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="panel p-5">
+                <div className="mb-4 flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold">ML inference</h2>
+                  <span className="badge">{monitoring.ml_stats.models_loaded ? "loaded" : "offline"}</span>
+                </div>
+                <p className="font-mono text-[11px] text-[#34D399]">
+                  {monitoring.ml_stats.model_version}
+                </p>
+                <div className="mt-4 space-y-2 text-xs">
+                  {[
+                    ["Activity classifier", monitoring.ml_stats.best_activity_classifier],
+                    ["Anomaly detector", monitoring.ml_stats.best_anomaly_detector],
+                    ["Logged inferences", monitoring.ml_stats.total_inferences],
+                  ].map(([label, value]) => (
+                    <div
+                      key={String(label)}
+                      className="flex items-center justify-between rounded-xl bg-white/[0.03] px-3 py-2"
+                    >
+                      <span className="text-[#94A3B8]">{label}</span>
+                      <span className="font-medium text-[#F8FAFC]">{value}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
-            <div className="panel p-5">
-              <h2 className="mb-3 text-sm font-semibold">ML Model Inference Stats</h2>
-              <div className="space-y-2 text-xs">
-                <p>Model Version: <span className="font-mono text-[#34D399]">{monitoring.ml_stats.model_version}</span></p>
-                <p>Activity Classifier: {monitoring.ml_stats.best_activity_classifier}</p>
-                <p>Anomaly Detector: {monitoring.ml_stats.best_anomaly_detector}</p>
-                <p>Models Loaded: {monitoring.ml_stats.models_loaded ? "Yes" : "No"}</p>
-                <p>Logged Inferences: {monitoring.ml_stats.total_inferences}</p>
+
+            <div className="grid gap-5 lg:grid-cols-2">
+              <div className="panel p-5">
+                <h2 className="mb-3 text-sm font-semibold">Feature breakdown</h2>
+                {Object.keys(monitoring.feature_breakdown || {}).length === 0 ? (
+                  <p className="text-xs text-[#64748B]">No AI calls recorded yet.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {Object.entries(monitoring.feature_breakdown || {})
+                      .sort((a, b) => b[1] - a[1])
+                      .slice(0, 8)
+                      .map(([feature, count]) => {
+                        const max = Math.max(
+                          ...Object.values(monitoring.feature_breakdown || {})
+                        );
+                        return (
+                          <div key={feature}>
+                            <div className="mb-1 flex justify-between text-[11px]">
+                              <span className="text-[#CBD5E1]">{feature.replaceAll("_", " ")}</span>
+                              <span className="text-[#94A3B8]">{count}</span>
+                            </div>
+                            <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                              <div
+                                className="bar-grow h-full rounded-full bg-gradient-to-r from-[#34D399] to-[#22D3EE]"
+                                style={{ width: `${Math.round((count / Math.max(1, max)) * 100)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
               </div>
+
+              <div className="panel p-5">
+                <h2 className="mb-3 text-sm font-semibold">Provider breakdown</h2>
+                {Object.keys(monitoring.provider_breakdown || {}).length === 0 ? (
+                  <p className="text-xs text-[#64748B]">No provider calls recorded yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {Object.entries(monitoring.provider_breakdown || {}).map(([provider, count]) => (
+                      <div
+                        key={provider}
+                        className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs"
+                      >
+                        <span className="text-[#CBD5E1]">{provider}</span>
+                        <span className="rounded-full bg-[#22D3EE]/10 px-2 py-0.5 text-[#22D3EE]">
+                          {count}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="panel overflow-hidden">
+              <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4">
+                <h2 className="text-sm font-semibold">Recent AI interactions</h2>
+                <span className="text-[10px] text-[#64748B]">latest 20</span>
+              </div>
+              {(monitoring.recent_interactions || []).length === 0 ? (
+                <p className="px-5 py-6 text-xs text-[#64748B]">
+                  No AI interactions yet. Use the Copilot or run an incident assessment to generate telemetry.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-white/[0.02] text-[10px] uppercase tracking-[0.12em] text-[#64748B]">
+                      <tr>
+                        <th className="px-4 py-2.5">Feature</th>
+                        <th className="px-4 py-2.5">Provider</th>
+                        <th className="px-4 py-2.5">Model</th>
+                        <th className="px-4 py-2.5">Latency</th>
+                        <th className="px-4 py-2.5">Tokens</th>
+                        <th className="px-4 py-2.5">Status</th>
+                        <th className="px-4 py-2.5">When</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {(monitoring.recent_interactions || []).map((interaction) => (
+                        <tr key={interaction.id} className="text-[#CBD5E1]">
+                          <td className="px-4 py-2.5 font-medium text-[#F8FAFC]">
+                            {interaction.feature.replaceAll("_", " ")}
+                          </td>
+                          <td className="px-4 py-2.5">{interaction.provider}</td>
+                          <td className="px-4 py-2.5 font-mono text-[10px] text-[#64748B]">
+                            {interaction.model_name}
+                          </td>
+                          <td className="px-4 py-2.5">{interaction.latency_ms} ms</td>
+                          <td className="px-4 py-2.5">
+                            {interaction.prompt_tokens + interaction.completion_tokens}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] ${
+                                interaction.status === "success"
+                                  ? "bg-[#34D399]/15 text-[#34D399]"
+                                  : interaction.used_fallback
+                                    ? "bg-[#FBBF24]/10 text-[#FBBF24]"
+                                    : "bg-[#FB7185]/10 text-[#FDA4AF]"
+                              }`}
+                            >
+                              {interaction.used_fallback ? "fallback" : interaction.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-[10px] text-[#64748B]">
+                            {new Date(interaction.created_at).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}
