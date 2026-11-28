@@ -48,4 +48,4 @@ services:
     autoDeploy: true
     envVars:
       - key: BACKEND_URL
-        value: https://guardian-api.onrender.com/api/v1
+        value: https://guardian-api-edy8.onrender.com/api/v1

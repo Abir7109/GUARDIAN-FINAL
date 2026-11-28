@@ -70,7 +70,7 @@ Release builds are minified, resource-shrunk, signed, and point at HTTPS by defa
   guardian.keystore.keyAlias=upload
   guardian.keystore.keyPassword=...
   ```
-- Backend URL: `guardian.backend.url.release` in `local.properties` (or `GUARDIAN_BACKEND_URL_RELEASE`) overrides the default `https://guardian-api.onrender.com`. Debug builds use `guardian.backend.url.debug` / `GUARDIAN_BACKEND_URL_DEBUG` (default `http://10.0.2.2:8000`).
+- Backend URL: `guardian.backend.url.release` in `local.properties` (or `GUARDIAN_BACKEND_URL_RELEASE`) overrides the default `https://guardian-api-edy8.onrender.com`. Debug builds use `guardian.backend.url.debug` / `GUARDIAN_BACKEND_URL_DEBUG` (default `http://10.0.2.2:8000`).
 - Verify: `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
 - Release network security permits HTTPS only; debug builds additionally permit cleartext to `10.0.2.2`, `localhost`, `127.0.0.1`, and `192.168.0.102`.
 

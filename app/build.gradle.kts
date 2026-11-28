@@ -24,7 +24,7 @@ val debugBackendUrl =
   localOrEnv("guardian.backend.url.debug", "GUARDIAN_BACKEND_URL_DEBUG") ?: "http://10.0.2.2:8000"
 val releaseBackendUrl =
   localOrEnv("guardian.backend.url.release", "GUARDIAN_BACKEND_URL_RELEASE")
-    ?: "https://guardian-api.onrender.com"
+    ?: "https://guardian-api-edy8.onrender.com"
 
 android {
   namespace = "com.example"
