@@ -51,7 +51,7 @@ Steps:
    - `FIELD_ENCRYPTION_KEY` — `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
    - `BOOTSTRAP_ADMIN_PASSWORD` — a strong admin password (email defaults to `admin@guardianai.app`)
    - `GROQ_API_KEY` / `GEMINI_API_KEY` — optional; deterministic fallback is used when unset
-3. Deploy. Open `https://guardian-dashboard.onrender.com`; the root URL is the admin login.
+3. Deploy. Open `https://guardian-dashboard-e7b6.onrender.com`; the root URL is the admin login.
 4. If Render assigns different service names, update `ALLOWED_ORIGINS`, the dashboard `BACKEND_URL`, and the Android release URL to match.
 
 Render free services sleep after inactivity, so the first request can take 30–60 seconds. The Android client uses 30s connect / 60s read timeouts to tolerate cold starts.

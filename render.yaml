@@ -31,7 +31,7 @@ services:
       - key: BOOTSTRAP_ADMIN_PASSWORD
         sync: false
       - key: ALLOWED_ORIGINS
-        value: https://guardian-dashboard.onrender.com
+        value: https://guardian-dashboard-e7b6.onrender.com
       - key: GROQ_API_KEY
         sync: false
       - key: GEMINI_API_KEY
