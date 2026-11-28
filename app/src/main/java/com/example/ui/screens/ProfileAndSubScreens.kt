@@ -361,7 +361,7 @@ fun ProfileScreen(
                     },
                 )
                 ConsentSwitchRow(
-                    label = if (bn) "ব্যাকগ্রাউন্ড আউটবক্স সিঙ্ক সক্রিয় রাখুন" else "Auto-sync queued incidents when online",
+                    label = if (bn) "অটো-সিঙ্ক সম্পন্ন হলে নোটিফিকেশন" else "Notify me when queued incidents finish syncing",
                     checked = state.prefs.notifySync,
                     onCheckedChange = {
                         viewModel.updatePrivacyPrefs(state.prefs.consentLocation, state.prefs.consentAi, it)

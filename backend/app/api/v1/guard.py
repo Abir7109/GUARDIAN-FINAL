@@ -119,6 +119,11 @@ def upload_guard_location(
     db: Session = Depends(get_db),
 ):
     device = _device_for_user(db, user, body.device_fingerprint)
+    if body.source == "routine" and not device.armed:
+        raise HTTPException(
+            status_code=409,
+            detail="Routine location sharing requires Guard to be armed",
+        )
     now = _utcnow()
     _apply_location(
         device,
@@ -154,7 +159,10 @@ def ingest_guard_events(
     for event in body.events:
         existing = (
             db.query(GuardEvent)
-            .filter(GuardEvent.client_event_id == event.client_event_id)
+            .filter(
+                GuardEvent.device_id == device.id,
+                GuardEvent.client_event_id == event.client_event_id,
+            )
             .first()
         )
         if existing:

@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.util.Base64
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -53,9 +54,22 @@ class ExampleRobolectricTest {
         assertFalse(KeystoreCryptoManager.isValidLuhnImei(invalidImei))
         assertEquals("•••• •••• •••• 3809", KeystoreCryptoManager.maskImei(validImei))
 
-        val encrypted = KeystoreCryptoManager.encrypt(validImei)
-        assertNotEquals(validImei, encrypted)
-        assertEquals(validImei, KeystoreCryptoManager.decrypt(encrypted))
+        val encryptedResult = runCatching { KeystoreCryptoManager.encrypt(validImei) }
+        if (encryptedResult.isSuccess) {
+            val encrypted = encryptedResult.getOrThrow()
+            assertNotEquals(validImei, encrypted)
+            assertTrue(KeystoreCryptoManager.isEncrypted(encrypted))
+            assertEquals(validImei, KeystoreCryptoManager.decrypt(encrypted))
+        } else {
+            // JVM/Robolectric has no Android Keystore: encryption must fail closed
+            // rather than silently downgrading to plaintext storage.
+            assertTrue(
+                encryptedResult.exceptionOrNull() is KeystoreCryptoManager.SecureStorageException
+            )
+        }
+        // Legacy plaintext values remain readable so existing installs can migrate.
+        val legacy = "PLAIN:" + Base64.encodeToString(validImei.toByteArray(), Base64.NO_WRAP)
+        assertEquals(validImei, KeystoreCryptoManager.decrypt(legacy))
     }
 
     @Test
@@ -107,7 +121,10 @@ class ExampleRobolectricTest {
             occurredAtMillis = 1_700_000_000_000L,
             deviceBrand = "Samsung",
             deviceModel = "Galaxy A55",
-            imeiEncrypted = KeystoreCryptoManager.encrypt("356938035643809"),
+            imeiEncrypted = "PLAIN:" + Base64.encodeToString(
+                "356938035643809".toByteArray(),
+                Base64.NO_WRAP,
+            ),
             imeiLast4 = "3809",
             locationLabel = "Farmgate, Dhaka",
         )
@@ -201,9 +218,9 @@ class ExampleRobolectricTest {
 
         // Verify 5-tab navigation shell is active on Home
         composeRule.onNodeWithTag("nav_home").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_incidents").performClick()
+        composeRule.onNodeWithTag("nav_assistant").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Incident Records").assertIsDisplayed()
+        composeRule.onNodeWithText("Guardian AI").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_emergency").performClick()
         composeRule.waitForIdle()

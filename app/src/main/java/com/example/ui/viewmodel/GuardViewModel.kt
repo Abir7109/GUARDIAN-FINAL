@@ -16,6 +16,7 @@ import com.example.guard.GuardPermissions
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardServiceController
 import com.example.guard.GuardSettings
+import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardTriggerManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -169,6 +170,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
             GuardController.setArmed(true)
             GuardServiceController.startProtection(app)
             GuardEventLogger.log(app, GuardEventLogger.Types.ARMED, "Guard armed", actorRole = "owner")
+            GuardTelemetryWorker.enqueue(app)
             _message.value = "Guardian Guard armed"
             onResult(GuardArmResult.ARMED)
         }
@@ -184,6 +186,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 GuardLockdownController.release(app)
                 GuardTriggerManager.clearCooldown()
                 GuardEventLogger.log(app, GuardEventLogger.Types.DISARMED, "Guard disarmed", actorRole = "owner")
+                GuardTelemetryWorker.enqueue(app)
                 _message.value = "Guardian Guard disarmed"
             }
             onResult(ok)

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -118,7 +119,22 @@ def create_incident(
         imei_last4=clean_imei[-4:] if len(clean_imei) >= 4 else None,
     )
     db.add(inc)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        # Concurrent request created the same client incident id first.
+        db.rollback()
+        existing = (
+            db.query(Incident)
+            .filter(
+                Incident.client_incident_id == body.client_incident_id,
+                Incident.user_id == user.id,
+            )
+            .first()
+        )
+        if existing:
+            return _to_incident_response(existing)
+        raise
 
     loc_obj: Optional[IncidentLocation] = None
     if body.location:
@@ -278,7 +294,10 @@ def add_incident_event(
     if body.client_event_id:
         dup = (
             db.query(IncidentEvent)
-            .filter(IncidentEvent.client_event_id == body.client_event_id)
+            .filter(
+                IncidentEvent.incident_id == inc.id,
+                IncidentEvent.client_event_id == body.client_event_id,
+            )
             .first()
         )
         if dup:
@@ -326,7 +345,7 @@ def get_timeline(
     db: Session = Depends(get_db),
 ):
     inc = db.get(Incident, incident_id)
-    if not inc:
+    if not inc or inc.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Incident not found")
     if inc.user_id != user.id and user.role not in {"reviewer", "admin"}:
         raise HTTPException(status_code=403, detail="Forbidden")
@@ -512,7 +531,10 @@ def sync_offline_outbox(
     for item in body.items:
         already = (
             db.query(SyncEvent)
-            .filter(SyncEvent.client_event_id == item.client_event_id)
+            .filter(
+                SyncEvent.user_id == user.id,
+                SyncEvent.client_event_id == item.client_event_id,
+            )
             .first()
         )
         if already:
@@ -525,74 +547,77 @@ def sync_offline_outbox(
             continue
 
         try:
-            p = item.payload
-            if item.entity_type == "incident_upsert":
-                cid = str(p.get("client_incident_id") or item.client_event_id)
-                inc = _sync_incident_upsert(db, user, item, cid)
-                incident_id_map[cid] = inc.id
-
-            elif item.entity_type == "incident_event":
-                cid = p.get("client_incident_id")
-                inc = None
-                if p.get("incident_id"):
-                    inc = db.get(Incident, p["incident_id"])
-                elif cid:
-                    inc = _find_incident_by_client_id(db, str(cid), user)
-                if inc and inc.user_id == user.id:
-                    db.add(
-                        IncidentEvent(
-                            incident_id=inc.id,
-                            client_event_id=item.client_event_id,
-                            event_type=p.get("event_type", "observation"),
-                            note=p.get("note", ""),
-                            actor_role=user.role,
-                            event_timestamp=item.original_timestamp,
-                        )
-                    )
-                    if cid:
-                        incident_id_map[str(cid)] = inc.id
-                else:
-                    raise ValueError("Target incident not found for offline event")
-
-            elif item.entity_type == "incident_case_file":
-                cid = str(p.get("client_incident_id") or "")
-                inc = handle_incident_case_file_sync(db, user, p, item.client_event_id)
-                if cid:
+            # Each item runs in its own savepoint so one bad payload cannot
+            # poison the session or roll back previously processed items.
+            with db.begin_nested():
+                p = item.payload
+                if item.entity_type == "incident_upsert":
+                    cid = str(p.get("client_incident_id") or item.client_event_id)
+                    inc = _sync_incident_upsert(db, user, item, cid)
                     incident_id_map[cid] = inc.id
-                case_file_incidents.add(inc.id)
 
-            elif item.entity_type == "checklist_toggle":
-                checklist = (
-                    db.query(ProtectionChecklist)
-                    .filter(ProtectionChecklist.user_id == user.id)
-                    .first()
-                )
-                if checklist and p.get("category"):
-                    ci = (
-                        db.query(ChecklistItem)
-                        .filter(
-                            ChecklistItem.checklist_id == checklist.id,
-                            ChecklistItem.category == p["category"],
+                elif item.entity_type == "incident_event":
+                    cid = p.get("client_incident_id")
+                    inc = None
+                    if p.get("incident_id"):
+                        inc = db.get(Incident, p["incident_id"])
+                    elif cid:
+                        inc = _find_incident_by_client_id(db, str(cid), user)
+                    if inc and inc.user_id == user.id:
+                        db.add(
+                            IncidentEvent(
+                                incident_id=inc.id,
+                                client_event_id=item.client_event_id,
+                                event_type=p.get("event_type", "observation"),
+                                note=p.get("note", ""),
+                                actor_role=user.role,
+                                event_timestamp=item.original_timestamp,
+                            )
                         )
+                        if cid:
+                            incident_id_map[str(cid)] = inc.id
+                    else:
+                        raise ValueError("Target incident not found for offline event")
+
+                elif item.entity_type == "incident_case_file":
+                    cid = str(p.get("client_incident_id") or "")
+                    inc = handle_incident_case_file_sync(db, user, p, item.client_event_id)
+                    if cid:
+                        incident_id_map[cid] = inc.id
+                    case_file_incidents.add(inc.id)
+
+                elif item.entity_type == "checklist_toggle":
+                    checklist = (
+                        db.query(ProtectionChecklist)
+                        .filter(ProtectionChecklist.user_id == user.id)
                         .first()
                     )
-                    if ci:
-                        ci.is_completed = bool(p.get("is_completed", True))
-                        ci.completed_at = item.original_timestamp if ci.is_completed else None
-                        if p.get("notes") is not None:
-                            ci.notes = str(p["notes"])
+                    if checklist and p.get("category"):
+                        ci = (
+                            db.query(ChecklistItem)
+                            .filter(
+                                ChecklistItem.checklist_id == checklist.id,
+                                ChecklistItem.category == p["category"],
+                            )
+                            .first()
+                        )
+                        if ci:
+                            ci.is_completed = bool(p.get("is_completed", True))
+                            ci.completed_at = item.original_timestamp if ci.is_completed else None
+                            if p.get("notes") is not None:
+                                ci.notes = str(p["notes"])
 
-            else:
-                raise ValueError(f"Unsupported entity_type: {item.entity_type}")
+                else:
+                    raise ValueError(f"Unsupported entity_type: {item.entity_type}")
 
-            db.add(
-                SyncEvent(
-                    user_id=user.id,
-                    client_event_id=item.client_event_id,
-                    entity_type=item.entity_type,
-                    status="processed",
+                db.add(
+                    SyncEvent(
+                        user_id=user.id,
+                        client_event_id=item.client_event_id,
+                        entity_type=item.entity_type,
+                        status="processed",
+                    )
                 )
-            )
             processed.append(item.client_event_id)
         except Exception as exc:
             failed.append({"client_event_id": item.client_event_id, "error": str(exc)})

@@ -50,6 +50,25 @@ data class ExtractedNarrativeFields(
     val imeiDetected: Boolean,
 )
 
+data class LocalActionPlanStep(
+    val key: String,
+    val title: String,
+    val detail: String,
+    val priority: String,
+    val timeframe: String,
+    val completed: Boolean,
+)
+
+data class LocalActionPlan(
+    val headline: String,
+    val steps: List<LocalActionPlanStep>,
+    val missingInformation: List<String>,
+    val disclaimer: String,
+    val grounded: Boolean,
+    val provider: String,
+    val offline: Boolean,
+)
+
 class LocalSecurityEngine(private val context: Context) {
 
     private val docs: List<LocalKnowledgeDoc> by lazy { loadBundledDocs() }
@@ -303,5 +322,162 @@ class LocalSecurityEngine(private val context: Context) {
             appendLine()
             appendLine("Official Bangladesh Police Online GD Portal: https://gd.police.gov.bd/")
         }
+    }
+
+    fun buildActionPlan(
+        incident: IncidentEntity?,
+        checklist: List<ChecklistItemEntity>,
+        bn: Boolean,
+    ): LocalActionPlan {
+        val done = checklist.associate { it.category to it.isCompleted }
+        val category = incident?.category ?: "suspected_theft"
+        val missing = buildList {
+            if (incident != null) {
+                if (incident.description.trim().length < 15) {
+                    add(if (bn) "ঘটনার বিস্তারিত বিবরণ" else "Detailed incident narrative")
+                }
+                if (incident.imeiLast4.length != 4) {
+                    add(if (bn) "১৫-ডিজিট IMEI" else "15-digit IMEI")
+                }
+                if (incident.deviceBrand.isBlank() && incident.deviceModel.isBlank()) {
+                    add(if (bn) "ডিভাইসের ব্র্যান্ড ও মডেল" else "Device brand and model")
+                }
+                if (incident.locationLabel.isBlank()) {
+                    add(if (bn) "হারানোর স্থান ও থানা এলাকা" else "Approximate location & Thana area")
+                }
+            }
+        }
+        val steps = mutableListOf<LocalActionPlanStep>()
+        fun addStep(
+            key: String,
+            titleEn: String,
+            titleBn: String,
+            detailEn: String,
+            detailBn: String,
+            priority: String,
+            timeframeEn: String,
+            timeframeBn: String,
+            completed: Boolean = false,
+        ) {
+            steps += LocalActionPlanStep(
+                key = key,
+                title = if (bn) titleBn else titleEn,
+                detail = if (bn) detailBn else detailEn,
+                priority = priority,
+                timeframe = if (bn) timeframeBn else timeframeEn,
+                completed = completed,
+            )
+        }
+
+        if (category == "snatching") {
+            addStep(
+                "emergency_999",
+                "Call 999 or go to the nearest Thana",
+                "৯৯৯-এ কল করুন বা নিকটস্থ থানায় যান",
+                "Your safety comes first. Report the snatching immediately and note the time, place, and any suspect description.",
+                "আপনার নিরাপত্তাই প্রথম। ছিনতাইয়ের ঘটনা সঙ্গে সঙ্গে জানান এবং সময়, স্থান ও সন্দেহভাজনের বর্ণনা লিখে রাখুন।",
+                "critical",
+                "Immediately",
+                "অবিলম্বে",
+            )
+        }
+        addStep(
+            "sim",
+            "Block the lost SIM",
+            "হারানো সিম ব্লক করুন",
+            "Call your operator customer care (121 from the same network; GP from another number: 01711594594) with your NID to suspend the SIM.",
+            "আপনার NID দিয়ে অপারেটরের কাস্টমার কেয়ারে (স্ব-স্ব নেটওয়ার্ক থেকে ১২১; অন্য নম্বর থেকে জিপি: ০১৭১১৫৯৪৫৯৪) কল করে সিম স্থগিত করুন।",
+            "critical",
+            "Within 15 minutes",
+            "১৫ মিনিটের মধ্যে",
+            done["sim_operator"] == true,
+        )
+        addStep(
+            "mfs",
+            "Freeze bKash / Nagad / Rocket",
+            "বিকাশ / নগদ / রকেট ফ্রিজ করুন",
+            "Call bKash 16247, Nagad 16167, or Rocket 16216 and ask to temporarily lock the wallet. Never share PIN or OTP.",
+            "বিকাশ ১৬২৪৭, নগদ ১৬১৬৭ বা রকেট ১৬২১৬-এ কল করে ওয়ালেট সাময়িকভাবে লক করুন। পিন বা ওটিপি কখনো শেয়ার করবেন না।",
+            "critical",
+            "Within 15 minutes",
+            "১৫ মিনিটের মধ্যে",
+            done["mfs"] == true,
+        )
+        addStep(
+            "lock_device",
+            "Lock the device remotely",
+            "রিমোটে ডিভাইস লক করুন",
+            "Use Google Find Hub (google.com/android/find) or Apple Find My to lock the phone and show a recovery message.",
+            "Google Find Hub (google.com/android/find) বা Apple Find My দিয়ে ফোন লক করুন এবং ফেরত পাওয়ার বার্তা দেখান।",
+            "high",
+            "Within 30 minutes",
+            "৩০ মিনিটের মধ্যে",
+            done["google_account"] == true || done["apple_account"] == true,
+        )
+        addStep(
+            "bank",
+            "Freeze cards and mobile banking",
+            "কার্ড ও মোবাইল ব্যাংকিং ফ্রিজ করুন",
+            "Call your bank hotline from another phone and disable mobile banking sessions linked to the lost SIM.",
+            "অন্য ফোন থেকে ব্যাংক হটলাইনে কল করে হারানো সিমের সঙ্গে যুক্ত মোবাইল ব্যাংকিং সেশন বন্ধ করুন।",
+            "high",
+            "Within 1 hour",
+            "১ ঘণ্টার মধ্যে",
+            done["banking"] == true,
+        )
+        addStep(
+            "accounts",
+            "Secure email and social accounts",
+            "ইমেইল ও সোশ্যাল অ্যাকাউন্ট সুরক্ষিত করুন",
+            "Change your Google/Apple password and revoke sessions on email, Facebook, Instagram, WhatsApp, and Telegram.",
+            "Google/Apple পাসওয়ার্ড পরিবর্তন করুন এবং ইমেইল, ফেসবুক, ইনস্টাগ্রাম, হোয়াটসঅ্যাপ ও টেলিগ্রামের সেশন বাতিল করুন।",
+            "medium",
+            "Today",
+            "আজকের মধ্যে",
+            done["email"] == true || done["social_media"] == true || done["messaging"] == true,
+        )
+        if (missing.isNotEmpty()) {
+            addStep(
+                "missing_info",
+                "Gather the missing GD details",
+                "জিডির অসম্পূর্ণ তথ্য সংগ্রহ করুন",
+                "Before filing, collect: ${missing.joinToString(", ")}. Bring NID and the original purchase invoice.",
+                "দাখিলের আগে সংগ্রহ করুন: ${missing.joinToString(", ")}। NID ও কেনার মূল ক্যাশ মেমো সঙ্গে রাখুন।",
+                "medium",
+                "Before filing",
+                "দাখিলের আগে",
+            )
+        }
+        addStep(
+            "gd",
+            "File the police GD with the prefilled draft",
+            "প্রস্তুত খসড়া দিয়ে পুলিশ জিডি করুন",
+            "Open gd.police.gov.bd or visit the nearest Thana with the Guardian draft, NID, invoice, and 15-digit IMEI. Keep the GD copy for SIM replacement and BTRC/NEIR follow-up.",
+            "Guardian খসড়া, NID, ক্যাশ মেমো ও ১৫-ডিজিট IMEI নিয়ে gd.police.gov.bd-এ বা নিকটস্থ থানায় জিডি করুন। সিম প্রতিস্থাপন ও BTRC/NEIR অনুসরণের জন্য জিডির কপি রাখুন।",
+            "high",
+            "Today",
+            "আজকের মধ্যে",
+            done["police_gd"] == true,
+        )
+
+        val headline = when {
+            category == "snatching" && bn -> "ছিনতাই: প্রথমে ৯৯৯/থানা, তারপর সিম ও টাকা সুরক্ষিত করুন।"
+            category == "snatching" -> "Snatching: contact 999/Thana first, then secure your SIM and money."
+            bn -> "প্রথমে সিম ও টাকা সুরক্ষিত করুন, তারপর প্রস্তুত জিডি দাখিল করুন।"
+            else -> "Secure your SIM and money first, then file the prefilled GD."
+        }
+        return LocalActionPlan(
+            headline = headline,
+            steps = steps,
+            missingInformation = missing,
+            disclaimer = if (bn) {
+                "এটি শুধুমাত্র নির্দেশনা — অফিসিয়াল পুলিশ রিপোর্ট নয়। তথ্য যাচাই করে জিডি দাখিল করুন।"
+            } else {
+                "GUIDANCE ONLY — not a police report. Verify every detail before filing the GD."
+            },
+            grounded = true,
+            provider = "offline_rules",
+            offline = true,
+        )
     }
 }

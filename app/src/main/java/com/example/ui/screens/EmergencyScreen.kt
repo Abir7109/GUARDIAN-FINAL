@@ -410,8 +410,8 @@ fun EmergencyScreen(
             title = { Text(if (bn) "ঘটনা নিশ্চিত করুন" else "Confirm Emergency Incident", color = TextPrimary) },
             text = {
                 Text(
-                    text = if (bn) "এটি আপনার ডিভাইসে অফলাইনে সংরক্ষিত হবে এবং নেটওয়ার্ক পেলে সিঙ্ক হবে। এটি সরাসরি পুলিশ বা ৯৯৯-এ কল করবে না।"
-                    else "This saves the incident locally in encrypted storage and queues it for sync. It does NOT automatically contact police or external services.",
+                    text = if (bn) "ঘটনাটি ডিভাইসে এনক্রিপ্টেডভাবে সংরক্ষিত হবে এবং একটি প্রস্তুত জিডি খসড়া তৈরি হবে। নেটওয়ার্ক থাকলে এটি Guardian রিভিউ ডেস্কে পাঠানো হবে যাতে প্রশাসক নিকটস্থ থানায় জিডি করতে সহায়তা করেন। এটি সরাসরি পুলিশ বা ৯৯৯-এ কিছু পাঠায় না।"
+                    else "This saves the incident locally in encrypted storage and prepares a prefilled GD draft. If online, the draft and device details are sent to the Guardian review desk so an admin can help file it at the nearest police station. It does NOT contact police or 999 directly.",
                     color = TextSecondary,
                 )
             },
@@ -498,11 +498,24 @@ fun EmergencyScreen(
                                     val shareText = "Guardian AI Alert: ${active.title} (${active.category}). " +
                                         (if (includeLoc && active.locationLabel.isNotBlank()) "Area: ${active.locationLabel}. " else "") +
                                         "Please assist if unreachable."
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                    val phone = viewModel.decryptContactPhone(contact.phoneEncrypted)
+                                    val sent = if (phone.isNotBlank()) {
+                                        runCatching {
+                                            val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$phone")).apply {
+                                                putExtra("sms_body", shareText)
+                                            }
+                                            context.startActivity(smsIntent)
+                                        }.isSuccess
+                                    } else {
+                                        false
                                     }
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share with ${contact.name}"))
+                                    if (!sent) {
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share with ${contact.name}"))
+                                    }
                                     showShareContactDialog = false
                                 },
                                 modifier = Modifier.fillMaxWidth(),

@@ -27,7 +27,7 @@ object GuardLocationUploader {
         val prefs = UserPreferencesRepository(context).prefsFlow.first()
         if (prefs.accessToken.isBlank()) return false
         return try {
-            val response = GuardianApiService.create().sendGuardLocation(
+            val response = GuardianApiService.create(context).sendGuardLocation(
                 "Bearer ${prefs.accessToken}",
                 GuardLocationPingReq(
                     deviceFingerprint = GuardTelemetryQueue(context).deviceFingerprint(),

@@ -4,7 +4,9 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+
+from app.core.security import get_current_user
 
 
 class SlidingWindowRateLimiter:
@@ -25,6 +27,7 @@ class SlidingWindowRateLimiter:
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail="Rate limit exceeded. Please wait before retrying.",
+                    headers={"Retry-After": str(self.window_seconds)},
                 )
             q.append(now)
 
@@ -41,5 +44,18 @@ def rate_limit_by_ip(limiter: SlidingWindowRateLimiter):
     def dependency(request: Request) -> None:
         ip = request.client.host if request.client else "unknown"
         limiter.check(f"{request.url.path}:{ip}")
+
+    return dependency
+
+
+def rate_limit_by_user(limiter: SlidingWindowRateLimiter):
+    """Limit authenticated traffic per account instead of per proxy IP.
+
+    The dashboard reaches the API through a same-origin Next.js proxy, so IP
+    based limits would lump every admin/reviewer into a single bucket.
+    """
+
+    def dependency(request: Request, user=Depends(get_current_user)) -> None:
+        limiter.check(f"{request.url.path}:user:{user.id}")
 
     return dependency

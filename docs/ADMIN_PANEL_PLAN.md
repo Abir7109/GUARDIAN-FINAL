@@ -790,7 +790,7 @@ New `dashboard/src/components/AiCopilot.tsx`:
   - missing-information list;
   - recommended next action;
   - uncertainty notice.
-- **Generate summary** → `POST /ai/summarise/{incident_id}`:
+- **Generate summary** → `POST /ai/summarise?incident_id={incident_id}`:
   - updates the selected incident and the incident list with the returned
     summary;
   - shows whether the response came from a provider or deterministic fallback.
@@ -901,3 +901,30 @@ AI observability view:
   and all restyled tabs against seeded data remains a follow-up.
 - The AI Copilot is intentionally read-only: it does not file reports, queue
   commands, or change incident state.
+
+### 2026-11-28 — Emergency GD pipeline, Assistant tab, action plans
+
+- Emergency creation now immediately builds the prefilled `[DRAFT ONLY]` GD
+  on-device, enqueues `incident_case_file`, and performs a direct outbox push
+  when online. The incident, device name, and draft reach the admin case-file
+  queue without waiting for the periodic worker.
+- `GET /admin/incidents` now returns `device_name`, `case_file_status`, and
+  `has_case_file`; case-file list/detail responses include `device_name` and
+  `imei_masked`.
+- Dashboard case files add **Copy GD**, **Online GD** (`gd.police.gov.bd`), and
+  a police filing pack (draft, NID, invoice, IMEI, receipt) so reviewers can
+  support filing at the nearest station without claiming the GD is submitted.
+- Android removes the Incident Records tab and makes **Assistant** a first-class
+  tab (Home, Assistant, Emergency, Activity, Profile). Incidents remain
+  reachable from Home/Activity and the Emergency flow.
+- Incident Detail adds an incident-aware **AI Action Plan** with critical
+  SIM/MFS/999 steps, timeframes, completed flags, citations, and an offline
+  deterministic fallback. Backend endpoint: `POST /ai/action-plan`.
+- "Alert Trusted Contact" now opens an `smsto:` intent with the message
+  prefilled (share-sheet fallback); the Home sync pill is tappable.
+- The Profile privacy toggle now controls a real low-priority "Guardian sync
+  complete" notification after queued outbox records sync (respects
+  POST_NOTIFICATIONS on Android 13+).
+- Verified: backend `7 passed`, Android `:app:testDebugUnitTest` BUILD
+  SUCCESSFUL, dashboard `next build` successful.
+

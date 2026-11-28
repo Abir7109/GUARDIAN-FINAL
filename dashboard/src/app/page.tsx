@@ -5,8 +5,10 @@ import {
   Activity,
   BookOpen,
   CheckCircle2,
+  Copy,
   Cpu,
   Download,
+  ExternalLink,
   FileText,
   FileWarning,
   Lock,
@@ -29,6 +31,7 @@ import {
   AIMonitoring,
   apiFetch,
   AuditLogEntry,
+  AuthTokenResponse,
   CaseFileDetail,
   CaseFileListItem,
   DashboardResponse,
@@ -36,6 +39,8 @@ import {
   GuardCommandCreateResponse,
   KnowledgeDoc,
   LiveMapResponse,
+  REFRESH_STORAGE_KEY,
+  TOKEN_STORAGE_KEY,
 } from "@/lib/api";
 import AiCopilot from "@/components/AiCopilot";
 import LiveGuardMap from "@/components/LiveGuardMap";
@@ -116,7 +121,7 @@ export default function AdminDashboardPage() {
   const [newDocContent, setNewDocContent] = useState("");
 
   useEffect(() => {
-    const saved = window.sessionStorage.getItem("guardian_admin_token");
+    const saved = window.sessionStorage.getItem(TOKEN_STORAGE_KEY);
     const savedRole = window.sessionStorage.getItem("guardian_admin_role");
     if (savedRole) setRole(savedRole);
     if (saved) {
@@ -131,7 +136,7 @@ export default function AdminDashboardPage() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await apiFetch<{ access_token: string; role: string }>("/auth/login", {
+        const res = await apiFetch<AuthTokenResponse>("/auth/login", {
           method: "POST",
           body: JSON.stringify({
             email: process.env.NEXT_PUBLIC_DEV_ADMIN_EMAIL || "admin@guardianai.app",
@@ -142,7 +147,8 @@ export default function AdminDashboardPage() {
         if (res.role !== "admin" && res.role !== "reviewer") {
           throw new Error("Dev auto-login account is not an admin or reviewer.");
         }
-        window.sessionStorage.setItem("guardian_admin_token", res.access_token);
+        window.sessionStorage.setItem(TOKEN_STORAGE_KEY, res.access_token);
+        window.sessionStorage.setItem(REFRESH_STORAGE_KEY, res.refresh_token);
         window.sessionStorage.setItem("guardian_admin_role", res.role);
         setRole(res.role);
         setToken(res.access_token);
@@ -158,6 +164,16 @@ export default function AdminDashboardPage() {
       cancelled = true;
     };
   }, [devAutoLogin]);
+
+  useEffect(() => {
+    const onTokenRefreshed = (event: Event) => {
+      const detail = (event as CustomEvent<AuthTokenResponse>).detail;
+      if (detail?.access_token) setToken(detail.access_token);
+      if (detail?.role) setRole(detail.role);
+    };
+    window.addEventListener("guardian:token-refreshed", onTokenRefreshed);
+    return () => window.removeEventListener("guardian:token-refreshed", onTokenRefreshed);
+  }, []);
 
   const loadAllData = useCallback(async (authToken: string) => {
     setLoading(true);
@@ -233,7 +249,7 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     setAuthError("");
     try {
-      const res = await apiFetch<{ access_token: string; role: string }>("/auth/login", {
+      const res = await apiFetch<AuthTokenResponse>("/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
@@ -241,7 +257,8 @@ export default function AdminDashboardPage() {
         setAuthError("Access denied: Reviewer or Admin role is required.");
         return;
       }
-      window.sessionStorage.setItem("guardian_admin_token", res.access_token);
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, res.access_token);
+      window.sessionStorage.setItem(REFRESH_STORAGE_KEY, res.refresh_token);
       window.sessionStorage.setItem("guardian_admin_role", res.role);
       setRole(res.role);
       setToken(res.access_token);
@@ -251,7 +268,8 @@ export default function AdminDashboardPage() {
   }
 
   function handleLogout() {
-    window.sessionStorage.removeItem("guardian_admin_token");
+    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.sessionStorage.removeItem(REFRESH_STORAGE_KEY);
     window.sessionStorage.removeItem("guardian_admin_role");
     setToken("");
     setRole("");
@@ -265,17 +283,22 @@ export default function AdminDashboardPage() {
   async function submitReview(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedIncident || !reviewNotes.trim()) return;
-    await apiFetch(
-      `/admin/incidents/${selectedIncident.id}/review`,
-      {
-        method: "POST",
-        body: JSON.stringify({ decision: reviewDecision, notes: reviewNotes }),
-      },
-      token
-    );
-    setReviewNotes("");
-    setSelectedIncident(null);
-    await loadAllData(token);
+    setError("");
+    try {
+      await apiFetch(
+        `/admin/incidents/${selectedIncident.id}/review`,
+        {
+          method: "POST",
+          body: JSON.stringify({ decision: reviewDecision, notes: reviewNotes }),
+        },
+        token
+      );
+      setReviewNotes("");
+      setSelectedIncident(null);
+      await loadAllData(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Review submission failed");
+    }
   }
 
   async function runAiAssessment() {
@@ -302,7 +325,7 @@ export default function AdminDashboardPage() {
     setAiSummaryNotice("");
     try {
       const res = await apiFetch<{ summary: string; provider_used: string; used_fallback: boolean }>(
-        `/ai/summarise/${selectedIncident.id}`,
+        `/ai/summarise?incident_id=${encodeURIComponent(selectedIncident.id)}`,
         { method: "POST" },
         token
       );
@@ -329,49 +352,69 @@ export default function AdminDashboardPage() {
   }
 
   async function toggleDoc(id: string) {
-    await apiFetch(`/admin/knowledge/${id}/toggle`, { method: "POST" }, token);
-    await loadAllData(token);
+    setError("");
+    try {
+      await apiFetch(`/admin/knowledge/${id}/toggle`, { method: "POST" }, token);
+      await loadAllData(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to toggle knowledge document");
+    }
   }
 
   async function reindexDoc(id: string) {
-    await apiFetch(`/admin/knowledge/${id}/reindex`, { method: "POST" }, token);
-    await loadAllData(token);
+    setError("");
+    try {
+      await apiFetch(`/admin/knowledge/${id}/reindex`, { method: "POST" }, token);
+      await loadAllData(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to re-index knowledge document");
+    }
   }
 
   async function addKnowledgeDoc(e: React.FormEvent) {
     e.preventDefault();
-    await apiFetch(
-      "/admin/knowledge",
-      {
-        method: "POST",
-        body: JSON.stringify({
-          id: newDocId,
-          title: newDocTitle,
-          publisher: newDocPublisher,
-          source_url: newDocUrl,
-          last_verified: new Date().toISOString().slice(0, 10),
-          language: "bilingual",
-          jurisdiction: "BD",
-          content: newDocContent,
-        }),
-      },
-      token
-    );
-    setNewDocId("");
-    setNewDocTitle("");
-    setNewDocPublisher("");
-    setNewDocUrl("");
-    setNewDocContent("");
-    await loadAllData(token);
+    setError("");
+    try {
+      await apiFetch(
+        "/admin/knowledge",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            id: newDocId,
+            title: newDocTitle,
+            publisher: newDocPublisher,
+            source_url: newDocUrl,
+            last_verified: new Date().toISOString().slice(0, 10),
+            language: "bilingual",
+            jurisdiction: "BD",
+            content: newDocContent,
+          }),
+        },
+        token
+      );
+      setNewDocId("");
+      setNewDocTitle("");
+      setNewDocPublisher("");
+      setNewDocUrl("");
+      setNewDocContent("");
+      await loadAllData(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add knowledge document");
+    }
   }
 
   async function updateUserRole(userId: string, role: "user" | "reviewer" | "admin") {
-    await apiFetch(
-      `/admin/users/${userId}/role`,
-      { method: "PATCH", body: JSON.stringify({ role }) },
-      token
-    );
-    await loadAllData(token);
+    setError("");
+    try {
+      await apiFetch(
+        `/admin/users/${userId}/role`,
+        { method: "PATCH", body: JSON.stringify({ role }) },
+        token
+      );
+      await loadAllData(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update user role");
+    }
   }
 
   async function refreshLiveMap() {
@@ -412,6 +455,20 @@ export default function AdminDashboardPage() {
     }
   }
 
+  async function copyCaseFileText() {
+    const text = selectedCaseFile?.draft_text;
+    if (!text) {
+      setCaseFileError("No draft text available to copy yet.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCaseFileNotice("GD draft copied. Paste it into the Online GD form or print it for the Thana.");
+    } catch {
+      setCaseFileError("Clipboard unavailable. Use Download PDF instead.");
+    }
+  }
+
   async function regenerateCaseFile(incidentId: string) {
     setCaseFileError("");
     setCaseFileNotice("");
@@ -423,8 +480,7 @@ export default function AdminDashboardPage() {
         await refreshCaseFiles();
       }, 4000);
     } catch (err) {
-      setCaseFileError(err instanceof Error ? err.message : "Failed to queue regeneration");
-    }
+      setCaseFileError(err instanceof Error ? err.message : "Failed to queue regeneration");    }
   }
 
   function openCommandComposer(
@@ -841,9 +897,16 @@ export default function AdminDashboardPage() {
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-[#94A3B8]">
-                      {inc.category} • {inc.device_brand || "Device N/A"} {inc.device_model || ""} • IMEI:{" "}
-                      {inc.imei_masked || "Not provided"}
+                      {inc.category} •{" "}
+                      {inc.device_name ||
+                        `${inc.device_brand || "Device N/A"} ${inc.device_model || ""}`.trim()}{" "}
+                      • IMEI: {inc.imei_masked || "Not provided"}
                     </p>
+                    {inc.case_file_status && (
+                      <p className="mt-1 text-[11px] text-[#34D399]">
+                        GD draft: {inc.case_file_status.replace(/_/g, " ")}
+                      </p>
+                    )}
                     {inc.missing_fields.length > 0 && (
                       <p className="mt-2 text-[11px] text-amber-400">
                         Missing: {inc.missing_fields.join(", ")}
@@ -1055,75 +1118,84 @@ export default function AdminDashboardPage() {
                       {doc.publisher} • Verified {doc.last_verified} • {doc.jurisdiction}
                     </p>
                   </div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => reindexDoc(doc.id)}
-                      className="rounded-lg border border-white/[0.06] bg-[#202020] px-3 py-1.5 text-xs hover:border-[#34D399]"
-                    >
-                      Re-index
-                    </button>
-                    <button
-                      onClick={() => toggleDoc(doc.id)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                        doc.is_active
-                          ? "bg-[#34D399]/15 text-[#34D399]"
-                          : "bg-red-500/15 text-red-400"
-                      }`}
-                    >
-                      {doc.is_active ? "Active" : "Disabled"}
-                    </button>
-                  </div>
+                  {isAdmin && (
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => reindexDoc(doc.id)}
+                        className="rounded-lg border border-white/[0.06] bg-[#202020] px-3 py-1.5 text-xs hover:border-[#34D399]"
+                      >
+                        Re-index
+                      </button>
+                      <button
+                        onClick={() => toggleDoc(doc.id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
+                          doc.is_active
+                            ? "bg-[#34D399]/15 text-[#34D399]"
+                            : "bg-red-500/15 text-red-400"
+                        }`}
+                      >
+                        {doc.is_active ? "Active" : "Disabled"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
-            <form
-              onSubmit={addKnowledgeDoc}
-              className="space-y-3 panel p-5"
-            >
-              <h2 className="text-sm font-semibold">Add Verified Source</h2>
-              <input
-                value={newDocId}
-                onChange={(e) => setNewDocId(e.target.value)}
-                placeholder="Doc ID (e.g. btrc_notice_08)"
-                required
-                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
-              />
-              <input
-                value={newDocTitle}
-                onChange={(e) => setNewDocTitle(e.target.value)}
-                placeholder="Document Title"
-                required
-                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
-              />
-              <input
-                value={newDocPublisher}
-                onChange={(e) => setNewDocPublisher(e.target.value)}
-                placeholder="Official Publisher"
-                required
-                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
-              />
-              <input
-                value={newDocUrl}
-                onChange={(e) => setNewDocUrl(e.target.value)}
-                placeholder="https://..."
-                required
-                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
-              />
-              <textarea
-                value={newDocContent}
-                onChange={(e) => setNewDocContent(e.target.value)}
-                placeholder="Verified guidance text..."
-                rows={4}
-                required
-                className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] p-3 text-xs"
-              />
-              <button
-                type="submit"
-                className="w-full rounded-xl bg-[#34D399] py-2.5 text-xs font-semibold text-[#04110D]"
+            {isAdmin ? (
+              <form
+                onSubmit={addKnowledgeDoc}
+                className="space-y-3 panel p-5"
               >
-                Ingest & Index Document
-              </button>
-            </form>
+                <h2 className="text-sm font-semibold">Add Verified Source</h2>
+                <input
+                  value={newDocId}
+                  onChange={(e) => setNewDocId(e.target.value)}
+                  placeholder="Doc ID (e.g. btrc_notice_08)"
+                  required
+                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                />
+                <input
+                  value={newDocTitle}
+                  onChange={(e) => setNewDocTitle(e.target.value)}
+                  placeholder="Document Title"
+                  required
+                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                />
+                <input
+                  value={newDocPublisher}
+                  onChange={(e) => setNewDocPublisher(e.target.value)}
+                  placeholder="Official Publisher"
+                  required
+                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                />
+                <input
+                  value={newDocUrl}
+                  onChange={(e) => setNewDocUrl(e.target.value)}
+                  placeholder="https://..."
+                  required
+                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                />
+                <textarea
+                  value={newDocContent}
+                  onChange={(e) => setNewDocContent(e.target.value)}
+                  placeholder="Verified guidance text..."
+                  rows={4}
+                  required
+                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] p-3 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="w-full rounded-xl bg-[#34D399] py-2.5 text-xs font-semibold text-[#04110D]"
+                >
+                  Ingest & Index Document
+                </button>
+              </form>
+            ) : (
+              <div className="panel h-fit p-5 text-xs leading-relaxed text-[#94A3B8]">
+                Reviewers have read-only access to the verified knowledge base.
+                Only admins can add, re-index, or disable sources.
+              </div>
+            )}
           </div>
         )}
 
@@ -1862,6 +1934,10 @@ export default function AdminDashboardPage() {
                       {file.version} • {file.source}
                     </p>
                     <p className="mt-1 text-[11px] text-[#CBD5E1]">
+                      Device: {file.device_name || "Not provided"} • IMEI:{" "}
+                      {file.imei_masked || "Not provided"}
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#CBD5E1]">
                       {file.owner_name || file.owner_email || "Unknown owner"} •{" "}
                       {new Date(file.created_at).toLocaleString()}
                     </p>
@@ -1916,6 +1992,21 @@ export default function AdminDashboardPage() {
                       >
                         <Download className="h-3.5 w-3.5" /> Download PDF
                       </button>
+                      <button
+                        onClick={copyCaseFileText}
+                        disabled={!selectedCaseFile.draft_text}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#CBD5E1] hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Copy className="h-3.5 w-3.5" /> Copy GD
+                      </button>
+                      <a
+                        href="https://gd.police.gov.bd/"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-center gap-1.5 rounded-lg border border-[#60A5FA]/40 bg-[#60A5FA]/10 px-3 py-1.5 text-[11px] font-medium text-[#60A5FA] hover:bg-[#60A5FA]/20"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> Online GD
+                      </a>
                       {isAdmin && (
                         <button
                           onClick={() => regenerateCaseFile(selectedCaseFile.incident_id)}
@@ -2029,6 +2120,25 @@ export default function AdminDashboardPage() {
                         ))}
                       </div>
                     )}
+                  </div>
+
+                  <div className="rounded-xl border border-[#60A5FA]/25 bg-[#60A5FA]/[0.06] p-3">
+                    <h3 className="text-xs font-semibold text-[#F8FAFC]">Police filing pack</h3>
+                    <p className="mt-1 text-[11px] text-[#CBD5E1]">
+                      Device: {selectedCaseFile.device_name || caseFilePayload.device_description || "Not provided"} • IMEI:{" "}
+                      {selectedCaseFile.imei_masked || caseFilePayload.imei_masked || "Not provided"}
+                    </p>
+                    <ul className="mt-2 space-y-1 text-[11px] text-[#CBD5E1]">
+                      <li>• Guardian GD draft (copy or download the PDF above)</li>
+                      <li>• Owner NID copy and original purchase invoice</li>
+                      <li>• 15-digit IMEI from the box or invoice</li>
+                      <li>• File at the nearest Thana or https://gd.police.gov.bd/</li>
+                      <li>• Keep the GD receipt for SIM replacement and BTRC/NEIR follow-up</li>
+                    </ul>
+                    <p className="mt-2 text-[10px] text-[#94A3B8]">
+                      Reviewer approval is internal only. It does not submit a GD to the police; an
+                      authorized person must file it and record the receipt.
+                    </p>
                   </div>
 
                   {(caseFilePayload.actions_completed?.length ?? 0) > 0 && (

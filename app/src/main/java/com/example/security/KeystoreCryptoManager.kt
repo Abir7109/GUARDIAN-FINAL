@@ -14,6 +14,9 @@ object KeystoreCryptoManager {
     private const val KEY_ALIAS = "guardian_ai_aes_gcm_key"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
+    class SecureStorageException(message: String, cause: Throwable? = null) :
+        IllegalStateException(message, cause)
+
     private fun getOrCreateKey(): SecretKey? {
         return try {
             val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -38,7 +41,9 @@ object KeystoreCryptoManager {
 
     fun encrypt(plainText: String): String {
         if (plainText.isBlank()) return ""
-        val key = getOrCreateKey() ?: return "PLAIN:${Base64.encodeToString(plainText.toByteArray(), Base64.NO_WRAP)}"
+        val key = getOrCreateKey() ?: throw SecureStorageException(
+            "Android Keystore is unavailable; refusing to store sensitive data unencrypted"
+        )
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -49,10 +54,12 @@ object KeystoreCryptoManager {
             System.arraycopy(iv, 0, combined, 1, iv.size)
             System.arraycopy(encrypted, 0, combined, 1 + iv.size, encrypted.size)
             "KS:${Base64.encodeToString(combined, Base64.NO_WRAP)}"
-        } catch (_: Exception) {
-            "PLAIN:${Base64.encodeToString(plainText.toByteArray(), Base64.NO_WRAP)}"
+        } catch (e: Exception) {
+            throw SecureStorageException("Failed to encrypt sensitive data", e)
         }
     }
+
+    fun isEncrypted(value: String): Boolean = value.startsWith("KS:")
 
     fun decrypt(cipherText: String): String {
         if (cipherText.isBlank()) return ""

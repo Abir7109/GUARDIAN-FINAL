@@ -522,6 +522,30 @@ def test_guard_live_map_location_and_case_file_flow(client: TestClient):
     assert owner_view.status_code == 200
     assert "23.7465" not in owner_view.text
 
+    incident_row = next(
+        item
+        for item in client.get(
+            "/api/v1/admin/incidents", headers=_auth_header(admin_token)
+        ).json()
+        if item["id"] == inc_id
+    )
+    assert "device_name" in incident_row
+    assert incident_row["has_case_file"] is True
+    assert incident_row["case_file_status"] in {"ai_enhanced", "on_device_draft"}
+    assert case_file["device_name"] is None or isinstance(case_file["device_name"], str)
+
+    plan = client.post(
+        "/api/v1/ai/action-plan",
+        headers=_auth_header(user_token),
+        json={"incident_id": inc_id, "language": "en"},
+    )
+    assert plan.status_code == 200, plan.text
+    plan_body = plan.json()
+    assert plan_body["steps"]
+    assert any(step["key"] == "gd" for step in plan_body["steps"])
+    assert plan_body["disclaimer"]
+    assert plan_body["language"] == "en"
+
 
 def test_guard_command_center_permissions_and_cancel(client: TestClient):
     admin_login = client.post(

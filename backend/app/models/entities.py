@@ -86,7 +86,7 @@ class Incident(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     device_id: Mapped[Optional[str]] = mapped_column(ForeignKey("devices.id", ondelete="SET NULL"))
-    client_incident_id: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True)
+    client_incident_id: Mapped[Optional[str]] = mapped_column(String(64))
     category: Mapped[str] = mapped_column(String(48), nullable=False)  # lost_phone, suspected_theft, snatching, sim_compromise
     status: Mapped[str] = mapped_column(String(48), default="draft", index=True, nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -108,13 +108,17 @@ class Incident(Base):
     locations: Mapped[list["IncidentLocation"]] = relationship(back_populates="incident", cascade="all, delete-orphan")
     evidence: Mapped[list["IncidentEvidence"]] = relationship(back_populates="incident", cascade="all, delete-orphan")
 
+    __table_args__ = (
+        Index("ux_incidents_user_client_incident", "user_id", "client_incident_id", unique=True),
+    )
+
 
 class IncidentEvent(Base):
     __tablename__ = "incident_events"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     incident_id: Mapped[str] = mapped_column(ForeignKey("incidents.id", ondelete="CASCADE"), index=True, nullable=False)
-    client_event_id: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True)
+    client_event_id: Mapped[Optional[str]] = mapped_column(String(64))
     event_type: Mapped[str] = mapped_column(String(48), nullable=False)
     note: Mapped[str] = mapped_column(Text, nullable=False)
     actor_role: Mapped[str] = mapped_column(String(32), default="user")
@@ -122,6 +126,15 @@ class IncidentEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     incident: Mapped["Incident"] = relationship(back_populates="events")
+
+    __table_args__ = (
+        Index(
+            "ux_incident_events_incident_client_event",
+            "incident_id",
+            "client_event_id",
+            unique=True,
+        ),
+    )
 
 
 class IncidentLocation(Base):
@@ -357,10 +370,14 @@ class SyncEvent(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
-    client_event_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    client_event_id: Mapped[str] = mapped_column(String(64), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(48), nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="processed")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        Index("ux_sync_events_user_client_event", "user_id", "client_event_id", unique=True),
+    )
 
 
 class GuardDevice(Base):
@@ -407,7 +424,7 @@ class GuardEvent(Base):
     device_id: Mapped[str] = mapped_column(ForeignKey("guard_devices.id", ondelete="CASCADE"), index=True, nullable=False)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     incident_id: Mapped[Optional[str]] = mapped_column(ForeignKey("incidents.id", ondelete="SET NULL"), index=True)
-    client_event_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    client_event_id: Mapped[str] = mapped_column(String(64), nullable=False)
     event_type: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     severity: Mapped[str] = mapped_column(String(24), default="info")
     source: Mapped[Optional[str]] = mapped_column(String(32))
@@ -417,6 +434,10 @@ class GuardEvent(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        Index("ux_guard_events_device_client_event", "device_id", "client_event_id", unique=True),
+    )
 
 
 class GuardCommand(Base):

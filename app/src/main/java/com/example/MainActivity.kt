@@ -30,11 +30,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -85,7 +85,6 @@ import com.example.ui.screens.GuardScreen
 import com.example.ui.screens.GuardSetupScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncidentDetailScreen
-import com.example.ui.screens.IncidentsScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.guard.GuardServiceController
@@ -102,7 +101,6 @@ import com.example.ui.viewmodel.GuardianViewModel
 
 object GuardianRoutes {
     const val HOME = "home"
-    const val INCIDENTS = "incidents"
     const val EMERGENCY = "emergency"
     const val ACTIVITY = "activity"
     const val PROFILE = "profile"
@@ -207,7 +205,7 @@ fun GuardianAppRoot(
     val tabs = remember {
         listOf(
             NavTabItem(GuardianRoutes.HOME, "Home", "হোম", Icons.Outlined.Home),
-            NavTabItem(GuardianRoutes.INCIDENTS, "Incidents", "ঘটনা", Icons.Outlined.Report),
+            NavTabItem(GuardianRoutes.ASSISTANT, "Assistant", "সহকারী", Icons.Outlined.AutoAwesome),
             NavTabItem(GuardianRoutes.EMERGENCY, "Emergency", "জরুরি", Icons.Outlined.GppMaybe, isEmergency = true),
             NavTabItem(GuardianRoutes.ACTIVITY, "Activity", "কার্যক্রম", Icons.Outlined.History),
             NavTabItem(GuardianRoutes.PROFILE, "Profile", "প্রোফাইল", Icons.Outlined.Person),
@@ -316,13 +314,6 @@ fun GuardianAppRoot(
                                         onSyncNow = { viewModel.triggerSyncNow() },
                                     )
                                 }
-                                composable(GuardianRoutes.INCIDENTS) {
-                                    IncidentsScreen(
-                                        state = state,
-                                        onCreateIncident = { navigateTop(GuardianRoutes.EMERGENCY) },
-                                        onSelectIncident = { id -> navController.navigate(GuardianRoutes.incidentDetail(id)) },
-                                    )
-                                }
                                 composable(GuardianRoutes.EMERGENCY) {
                                     EmergencyScreen(
                                         state = state,
@@ -334,7 +325,7 @@ fun GuardianAppRoot(
                                     ActivityScreen(
                                         state = state,
                                         onSyncNow = { viewModel.triggerSyncNow() },
-                                        onOpenAssistant = { navController.navigate(GuardianRoutes.ASSISTANT) },
+                                        onOpenAssistant = { navigateTop(GuardianRoutes.ASSISTANT) },
                                     )
                                 }
                                 composable(GuardianRoutes.PROFILE) {
@@ -378,7 +369,7 @@ fun GuardianAppRoot(
                                         state = state,
                                         isBusy = isBusy,
                                         viewModel = viewModel,
-                                        onBack = { navController.popBackStack() },
+                                        onBack = null,
                                     )
                                 }
                                 composable(GuardianRoutes.CHECKLIST) {

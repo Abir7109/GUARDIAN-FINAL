@@ -15,6 +15,7 @@ import com.example.data.local.SyncOutboxEntity
 import com.example.data.local.TrustedContactEntity
 import com.example.data.local.UserSessionPrefs
 import com.example.domain.ExplainableAssessment
+import com.example.domain.LocalActionPlan
 import com.example.domain.PdfReportExporter
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.Flow
@@ -93,6 +94,12 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _actionPlan = MutableStateFlow<LocalActionPlan?>(null)
+    val actionPlan: StateFlow<LocalActionPlan?> = _actionPlan.asStateFlow()
+
+    private val _actionPlanLoading = MutableStateFlow(false)
+    val actionPlanLoading: StateFlow<Boolean> = _actionPlanLoading.asStateFlow()
+
     fun clearBanner() {
         _statusBanner.value = null
     }
@@ -146,7 +153,14 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             } else {
                 _statusBanner.value = "Device & encrypted IMEI saved in local Keystore vault."
             }
-            val enc = if (clean.isNotBlank()) KeystoreCryptoManager.encrypt(clean) else ""
+            val enc = if (clean.isNotBlank()) {
+                runCatching { KeystoreCryptoManager.encrypt(clean) }.getOrElse {
+                    _statusBanner.value = "Secure storage unavailable — IMEI was not saved."
+                    ""
+                }
+            } else {
+                ""
+            }
             repo.prefsRepo.saveDeviceInfo(brand.trim(), model.trim(), enc, clean.takeLast(4))
         }
     }
@@ -181,10 +195,23 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 accuracy = accuracy,
                 locationConsent = locationConsent,
             )
-            _statusBanner.value = "Incident saved offline & queued for sync."
+            repo.generateGuardCaseFile(id, "emergency_creation")
+            val syncMessage = repo.pushPendingNow()
+            _statusBanner.value = syncMessage
             onCreated(id)
         }
     }
+
+    fun loadActionPlan(incident: IncidentEntity?) {
+        viewModelScope.launch {
+            _actionPlanLoading.value = true
+            _actionPlan.value = null
+            _actionPlan.value = repo.getActionPlan(incident, uiState.value.prefs.language)
+            _actionPlanLoading.value = false
+        }
+    }
+
+    fun decryptContactPhone(encrypted: String): String = KeystoreCryptoManager.decrypt(encrypted)
 
     fun addObservation(incidentId: String, note: String) {
         if (note.isBlank()) return
@@ -233,8 +260,12 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     fun addTrustedContact(name: String, relation: String, phone: String, consent: Boolean) {
         if (name.isBlank() || phone.isBlank()) return
         viewModelScope.launch {
-            repo.addTrustedContact(name, relation, phone, consent)
-            _statusBanner.value = "Trusted contact saved securely."
+            try {
+                repo.addTrustedContact(name, relation, phone, consent)
+                _statusBanner.value = "Trusted contact saved securely."
+            } catch (e: KeystoreCryptoManager.SecureStorageException) {
+                _statusBanner.value = e.message ?: "Secure storage unavailable — contact was not saved."
+            }
         }
     }
 

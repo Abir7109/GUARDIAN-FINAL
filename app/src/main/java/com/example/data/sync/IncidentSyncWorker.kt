@@ -38,7 +38,7 @@ class IncidentSyncWorker(
             return Result.success()
         }
 
-        val api = GuardianApiService.create()
+        val api = GuardianApiService.create(applicationContext)
         val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
@@ -87,6 +87,9 @@ class IncidentSyncWorker(
                     }
                 }
                 UserPreferencesRepository(applicationContext).setLastSync(System.currentTimeMillis())
+                if (prefs.notifySync && doneIds.isNotEmpty()) {
+                    SyncNotifier.notifySynced(applicationContext, doneIds.size)
+                }
                 Result.success()
             } else {
                 pending.forEach { outboxDao.markFailed(it.clientEventId, "HTTP ${resp.code()}") }

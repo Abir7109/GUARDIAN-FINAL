@@ -36,7 +36,7 @@ class GuardTelemetryWorker(
 
         val queue = GuardTelemetryQueue(applicationContext)
         val fingerprint = queue.deviceFingerprint()
-        val api = GuardianApiService.create()
+        val api = GuardianApiService.create(applicationContext)
         val bearer = "Bearer ${prefs.accessToken}"
         val settings = GuardPreferencesRepository(applicationContext).settingsFlow.first()
         val permissions = GuardPermissions.snapshot(applicationContext)

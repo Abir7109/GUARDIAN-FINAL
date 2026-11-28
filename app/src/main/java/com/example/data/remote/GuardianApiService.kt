@@ -1,8 +1,16 @@
 package com.example.data.remote
 
+import android.content.Context
+import com.example.data.local.UserPreferencesRepository
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.Authenticator
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response as OkHttpResponse
+import okhttp3.Route
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Response
 import retrofit2.Retrofit
@@ -15,6 +23,40 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
 import com.example.BuildConfig
+
+private class TokenRefreshAuthenticator(private val context: Context) : Authenticator {
+    override fun authenticate(route: Route?, response: OkHttpResponse): Request? {
+        if (response.priorResponse != null) return null
+        if (response.request.url.encodedPath.contains("/auth/")) return null
+
+        val prefs = UserPreferencesRepository(context)
+        val session = runBlocking { prefs.prefsFlow.first() }
+        if (session.refreshToken.isBlank()) return null
+
+        val refreshed = runCatching {
+            runBlocking {
+                val resp = GuardianApiService.createForRefresh()
+                    .refresh(AuthRefreshReq(session.refreshToken))
+                if (resp.isSuccessful) resp.body() else null
+            }
+        }.getOrNull()
+
+        if (refreshed == null) {
+            if (response.code == 401 || response.code == 403) {
+                runBlocking { prefs.clearTokens() }
+            }
+            return null
+        }
+
+        runBlocking { prefs.updateTokens(refreshed.accessToken, refreshed.refreshToken) }
+        return response.request.newBuilder()
+            .header("Authorization", "Bearer ${refreshed.accessToken}")
+            .build()
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class AuthRefreshReq(@Json(name = "refresh_token") val refreshToken: String)
 
 @JsonClass(generateAdapter = true)
 data class AuthLoginReq(val email: String, val password: String)
@@ -166,6 +208,37 @@ data class AiChatRes(
 )
 
 @JsonClass(generateAdapter = true)
+data class ActionPlanReq(
+    @Json(name = "incident_id") val incidentId: String? = null,
+    val language: String = "en",
+    val query: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class ActionPlanStepDto(
+    val key: String,
+    val title: String,
+    val detail: String,
+    val priority: String,
+    val timeframe: String,
+    val completed: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class ActionPlanRes(
+    val headline: String,
+    val steps: List<ActionPlanStepDto>,
+    val language: String,
+    @Json(name = "provider_used") val providerUsed: String,
+    @Json(name = "model_used") val modelUsed: String,
+    @Json(name = "used_fallback") val usedFallback: Boolean,
+    val grounded: Boolean,
+    val citations: List<CitationDto>,
+    @Json(name = "missing_information") val missingInformation: List<String>,
+    val disclaimer: String,
+)
+
+@JsonClass(generateAdapter = true)
 data class ReportDraftReq(
     @Json(name = "incident_id") val incidentId: String,
     val language: String = "en",
@@ -188,6 +261,9 @@ interface GuardianApiService {
 
     @POST("api/v1/auth/register")
     suspend fun register(@Body req: AuthRegisterReq): Response<AuthRes>
+
+    @POST("api/v1/auth/refresh")
+    suspend fun refresh(@Body req: AuthRefreshReq): Response<AuthRes>
 
     @POST("api/v1/sync/outbox")
     suspend fun syncOutbox(
@@ -212,6 +288,12 @@ interface GuardianApiService {
         @Header("Authorization") bearer: String,
         @Body req: ReportDraftReq,
     ): Response<ReportDraftRes>
+
+    @POST("api/v1/ai/action-plan")
+    suspend fun getActionPlan(
+        @Header("Authorization") bearer: String,
+        @Body req: ActionPlanReq,
+    ): Response<ActionPlanRes>
 
     @GET("api/v1/resources")
     suspend fun getResources(): Response<List<Map<String, Any>>>
@@ -248,17 +330,24 @@ interface GuardianApiService {
     ): Response<Map<String, Any>>
 
     companion object {
-        fun create(): GuardianApiService {
+        fun create(context: Context): GuardianApiService = build(context.applicationContext)
+
+        internal fun createForRefresh(): GuardianApiService = build(null)
+
+        private fun build(context: Context?): GuardianApiService {
             val logging = HttpLoggingInterceptor().apply {
                 level = HttpLoggingInterceptor.Level.BASIC
             }
-            val client = OkHttpClient.Builder()
+            val clientBuilder = OkHttpClient.Builder()
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .callTimeout(90, TimeUnit.SECONDS)
                 .addInterceptor(logging)
-                .build()
+            if (context != null) {
+                clientBuilder.authenticator(TokenRefreshAuthenticator(context))
+            }
+            val client = clientBuilder.build()
             val moshi = com.squareup.moshi.Moshi.Builder()
                 .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
                 .build()

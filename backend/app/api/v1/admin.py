@@ -46,6 +46,16 @@ rag_pipeline = HybridRAGPipeline()
 ml_service = MLInferenceService()
 llm_router = LLMRouter()
 
+# Reviewer decisions are a subset of the incident state machine. Reviewers may
+# close an incident straight from the queue, but cannot resurrect closed or
+# cancelled incidents or skip the review pipeline.
+REVIEWER_DECISION_TRANSITIONS: dict[str, set[str]] = {
+    "submitted_for_review": {"under_review", "additional_info_requested", "closed"},
+    "under_review": {"additional_info_requested", "approved", "closed"},
+    "additional_info_requested": {"under_review", "closed"},
+    "approved": {"closed"},
+}
+
 
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -156,25 +166,34 @@ def list_admin_incidents(
     if status_filter:
         q = q.filter(Incident.status == status_filter)
     rows = q.order_by(Incident.updated_at.desc()).limit(100).all()
-    return [
-        {
-            "id": inc.id,
-            "user_id": inc.user_id,
-            "title": inc.title,
-            "category": inc.category,
-            "status": inc.status,
-            "review_status": inc.review_status,
-            "device_brand": inc.device_brand,
-            "device_model": inc.device_model,
-            "imei_masked": f"***********{inc.imei_last4}" if inc.imei_last4 else None,
-            "ai_summary": inc.ai_summary,
-            "missing_fields": inc.missing_fields or [],
-            "reviewer_notes": inc.reviewer_notes,
-            "occurred_at": inc.occurred_at.isoformat(),
-            "updated_at": inc.updated_at.isoformat(),
-        }
-        for inc in rows
-    ]
+    items: list[dict] = []
+    for inc in rows:
+        file_status = case_file_status(db, inc.id)
+        items.append(
+            {
+                "id": inc.id,
+                "user_id": inc.user_id,
+                "title": inc.title,
+                "category": inc.category,
+                "status": inc.status,
+                "review_status": inc.review_status,
+                "device_brand": inc.device_brand,
+                "device_model": inc.device_model,
+                "device_name": " ".join(
+                    part for part in [inc.device_brand, inc.device_model] if part
+                )
+                or None,
+                "imei_masked": f"***********{inc.imei_last4}" if inc.imei_last4 else None,
+                "case_file_status": file_status,
+                "has_case_file": file_status != "pending",
+                "ai_summary": inc.ai_summary,
+                "missing_fields": inc.missing_fields or [],
+                "reviewer_notes": inc.reviewer_notes,
+                "occurred_at": inc.occurred_at.isoformat(),
+                "updated_at": inc.updated_at.isoformat(),
+            }
+        )
+    return items
 
 
 @router.post("/incidents/{incident_id}/review")
@@ -187,6 +206,16 @@ def review_incident(
     inc = db.get(Incident, incident_id)
     if not inc or inc.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Incident not found")
+
+    allowed_decisions = REVIEWER_DECISION_TRANSITIONS.get(inc.status, set())
+    if body.decision not in allowed_decisions:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Review decision '{body.decision}' is not allowed while incident "
+                f"status is '{inc.status}'"
+            ),
+        )
 
     prev = inc.status
     inc.status = body.decision
@@ -257,6 +286,27 @@ def update_user_role(
     target = db.get(User, user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+
+    losing_admin = target.role == "admin" and (
+        body.role != "admin" or body.is_active is False
+    )
+    if losing_admin:
+        other_active_admins = (
+            db.query(User)
+            .filter(
+                User.role == "admin",
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+                User.id != target.id,
+            )
+            .count()
+        )
+        if other_active_admins == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot remove the last active admin account",
+            )
+
     prev_role = target.role
     target.role = body.role
     if body.is_active is not None:
@@ -781,6 +831,13 @@ def list_case_files(
                 "category": incident.category,
                 "incident_status": incident.status,
                 "review_status": incident.review_status,
+                "device_name": " ".join(
+                    part for part in [incident.device_brand, incident.device_model] if part
+                )
+                or None,
+                "imei_masked": f"***********{incident.imei_last4}"
+                if incident.imei_last4
+                else None,
                 "version": draft.version,
                 "source": draft.source,
                 "case_file_status": case_file_status(db, incident.id),
@@ -820,6 +877,13 @@ def get_admin_incident_case_file(
         "category": incident.category,
         "status": incident.status,
         "review_status": incident.review_status,
+        "device_name": " ".join(
+            part for part in [incident.device_brand, incident.device_model] if part
+        )
+        or None,
+        "imei_masked": f"***********{incident.imei_last4}"
+        if incident.imei_last4
+        else None,
         "case_file_status": case_file_status(db, incident.id),
         "is_official_gd": False,
         "disclaimer": payload.get(

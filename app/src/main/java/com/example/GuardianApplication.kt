@@ -41,6 +41,9 @@ class GuardianApplication : Application() {
             repository.ensureSeeded()
         }
         appScope.launch {
+            preferencesRepository.migrateLegacySecrets()
+        }
+        appScope.launch {
             guardPreferencesRepository.settingsFlow.collect { settings ->
                 GuardController.setArmed(settings.armed)
             }

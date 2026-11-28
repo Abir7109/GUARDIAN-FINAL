@@ -21,7 +21,7 @@ Create `/backend/.env` from `/backend/.env.example` (Docker Compose reads this f
 ```bash
 alembic -c backend/alembic.ini upgrade head
 ```
-The initial migration `001_initial_schema.py` creates all relational tables (`users`, `devices`, `incidents`, `incident_events`, `incident_evidence`, `checklist_items`, `trusted_contacts`, `contact_share_logs`, `emergency_resources`, `knowledge_documents`, `knowledge_chunks`, `sync_outbox_events`, `audit_logs`, `ai_interaction_logs`, `consent_records`, `ml_inference_logs`, `guard_devices`, `guard_events`, `guard_commands`). Migration `002_guard_live_location.py` adds Guard live-location fields and `report_drafts.source`.
+The initial migration `001_initial_schema.py` creates all relational tables (`users`, `devices`, `incidents`, `incident_events`, `incident_evidence`, `checklist_items`, `trusted_contacts`, `contact_share_logs`, `emergency_resources`, `knowledge_documents`, `knowledge_chunks`, `sync_outbox_events`, `audit_logs`, `ai_interaction_logs`, `consent_records`, `ml_inference_logs`, `guard_devices`, `guard_events`, `guard_commands`). Migration `002_guard_live_location.py` adds Guard live-location fields and `report_drafts.source`. Migration `003_tenant_scoped_idempotency.py` replaces the legacy global unique indexes on `client_incident_id` / `client_event_id` with tenant-scoped composite indexes (per user, per incident, or per Guard device).
 
 On FastAPI startup, `seed_initial_data()` idempotently loads `/knowledge_base/processed/verified_documents.json`, verified Bangladesh emergency resources, and (when a bootstrap password is configured) an administrator account. Development/test environments fall back to the documented demo account (`admin@guardianai.app`); production creates no admin unless `BOOTSTRAP_ADMIN_PASSWORD` is set, and refuses to start with insecure secrets.
 
@@ -36,6 +36,8 @@ Services started:
 - `redis` (`redis:7-alpine`, port `6379`)
 - `backend` (`http://localhost:8000`) via `/infrastructure/docker/backend.Dockerfile`
 - `dashboard` (`http://localhost:3000`) via `/infrastructure/docker/dashboard.Dockerfile`. The browser calls the same-origin proxy `/api/backend/*`; the container reaches the API through the runtime `BACKEND_URL` env var (`http://backend:8000/api/v1` in Compose). No rebuild is needed when the API URL changes.
+
+> **Dashboard dev credentials:** `dashboard/.env.local` may contain `NEXT_PUBLIC_DEV_AUTO_LOGIN` plus `NEXT_PUBLIC_DEV_ADMIN_EMAIL` / `NEXT_PUBLIC_DEV_ADMIN_PASSWORD` for local development. `.env.local` is excluded from Docker build contexts via `.dockerignore` and must never be set in production; production sign-in uses the seeded admin account.
 
 ---
 
@@ -71,6 +73,7 @@ Release builds are minified, resource-shrunk, signed, and point at HTTPS by defa
   guardian.keystore.keyPassword=...
   ```
 - Backend URL: `guardian.backend.url.release` in `local.properties` (or `GUARDIAN_BACKEND_URL_RELEASE`) overrides the default `https://guardian-api-edy8.onrender.com`. Debug builds use `guardian.backend.url.debug` / `GUARDIAN_BACKEND_URL_DEBUG` (default `http://10.0.2.2:8000`).
+- Session tokens: access and refresh tokens are encrypted with an Android Keystore AES-256-GCM key before being written to DataStore; legacy plaintext values are migrated on app start. Encryption fails closed (no plaintext fallback) if the Keystore is unavailable. An OkHttp `Authenticator` refreshes the access token on `401` using `POST /api/v1/auth/refresh` and persists the rotated tokens.
 - Verify: `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
 - Release network security permits HTTPS only; debug builds additionally permit cleartext to `10.0.2.2`, `localhost`, `127.0.0.1`, and `192.168.0.102`.
 
@@ -79,7 +82,7 @@ Release builds are minified, resource-shrunk, signed, and point at HTTPS by defa
 ## 6. End-to-End Demo Flow
 1. **Android Onboarding & Offline-First Entry:** Launch the app, choose `EN` or `বাংলা`, complete the 3-slide onboarding, and tap **Continue in Offline-First Mode** (or sign in against `http://10.0.2.2:8000`).
 2. **Device Vault:** Open **Profile -> Device & Encrypted IMEI Vault**, save a Luhn-valid 15-digit IMEI (`356938035643809`), verifying it displays masked (`•••• •••• •••• 3809`).
-3. **Emergency Workflow:** Open the highlighted **Emergency** tab, log a suspected theft or snatching, optionally capture consent-based GPS coordinates, and tap **Save Incident & Start Response**.
-4. **XAI & Draft GD Export:** View the created incident's **GD Readiness & Explainable AI** score breakdown, attach an image via Android's zero-permission **Photo Picker**, preview `[DRAFT ONLY]` GD text, and export/share PDF.
-5. **Bilingual Grounded AI:** Open **Guardian AI Assistant**, ask in Bangla (`"সিম কীভাবে ব্লক করব?"`) or English (`"What do I need for Online GD?"`) to see source-cited responses, plus verify out-of-scope refusal.
-6. **Dashboard Review:** Sign into the Next.js Admin Dashboard (`http://localhost:3000`) as `admin@guardianai.app` to inspect analytics, review submitted incidents, audit logs, and manage knowledge base entries.
+3. **Emergency Workflow:** Open the highlighted **Emergency** tab, log a suspected theft or snatching, optionally capture consent-based GPS coordinates, and confirm. The app saves the incident locally, immediately builds a prefilled `[DRAFT ONLY]` GD, and — when online — pushes the incident, device name, and draft to the admin case-file queue in one direct sync attempt.
+4. **XAI & Draft GD Export:** Open the created incident from Home or Activity, review the **AI Action Plan** (critical SIM/MFS/lock steps with timeframes), the **GD Readiness & Explainable AI** score breakdown, attach an image via Android's zero-permission **Photo Picker**, preview the GD text, and export/share PDF.
+5. **Bilingual Grounded AI:** Open the **Assistant** tab (now a first-class navigation tab), ask in Bangla (`"সিম কীভাবে ব্লক করব?"`) or English (`"What do I need for Online GD?"`) to see source-cited responses and incident-aware next steps, plus verify out-of-scope refusal.
+6. **Dashboard Police Filing:** Sign into the Next.js Admin Dashboard (`http://localhost:3000`) as `admin@guardianai.app`, open **Case files**, select the incident, then use **Copy GD**, **Download PDF**, or **Online GD** (`https://gd.police.gov.bd/`) with the filing checklist (NID, invoice, IMEI, receipt) to help the owner file at the nearest station.

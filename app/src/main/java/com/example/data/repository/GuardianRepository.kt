@@ -14,12 +14,17 @@ import com.example.data.local.SyncOutboxEntity
 import com.example.data.local.TrustedContactEntity
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.UserSessionPrefs
+import com.example.data.remote.ActionPlanReq
 import com.example.data.remote.AiChatReq
 import com.example.data.remote.AuthLoginReq
 import com.example.data.remote.AuthRegisterReq
 import com.example.data.remote.GuardianApiService
 import com.example.data.remote.ReportDraftReq
+import com.example.data.remote.SyncBatchReq
+import com.example.data.remote.SyncOutboxItemDto
 import com.example.data.sync.IncidentSyncWorker
+import com.example.domain.LocalActionPlan
+import com.example.domain.LocalActionPlanStep
 import com.example.domain.LocalSecurityEngine
 import com.example.guard.GuardCaseFileBuilder
 import com.example.guard.GuardTelemetryWorker
@@ -40,7 +45,7 @@ class GuardianRepository(
     private val context: Context,
     private val db: GuardianDatabase,
     val prefsRepo: UserPreferencesRepository,
-    private val api: GuardianApiService = GuardianApiService.create(),
+    private val api: GuardianApiService = GuardianApiService.create(context),
 ) {
     val localEngine = LocalSecurityEngine(context)
 
@@ -77,6 +82,8 @@ class GuardianRepository(
             } else {
                 Result.failure(Exception("Server login failed (${resp.code()}) — verify credentials or continue Offline Mode."))
             }
+        } catch (e: KeystoreCryptoManager.SecureStorageException) {
+            Result.failure(Exception("Secure storage unavailable (${e.message}). Login was not saved."))
         } catch (ex: Exception) {
             Result.failure(Exception("Backend unreachable (${ex.message}). You can use Local Offline Mode safely."))
         }
@@ -125,7 +132,11 @@ class GuardianRepository(
     ): String {
         val now = System.currentTimeMillis()
         val cleanImei = rawImei.filter { it.isDigit() }
-        val encryptedImei = if (cleanImei.isNotBlank()) KeystoreCryptoManager.encrypt(cleanImei) else ""
+        val encryptedImei = if (cleanImei.isNotBlank()) {
+            runCatching { KeystoreCryptoManager.encrypt(cleanImei) }.getOrDefault("")
+        } else {
+            ""
+        }
         val last4 = if (cleanImei.length >= 4) cleanImei.takeLast(4) else ""
         val id = UUID.randomUUID().toString()
 
@@ -225,7 +236,7 @@ class GuardianRepository(
                 clientEventId = "casefile-${incident.id}-$now",
                 entityType = "incident_case_file",
                 payloadJson = payload.toString(),
-                originalTimestampMillis = now,
+                originalTimestampMillis = now + 1,
             )
         )
         IncidentSyncWorker.enqueue(context)
@@ -343,7 +354,11 @@ class GuardianRepository(
     ) {
         val current = db.incidentDao().getIncidentById(incidentId) ?: return
         val cleanImei = rawImei?.filter { it.isDigit() } ?: ""
-        val enc = if (cleanImei.isNotBlank()) KeystoreCryptoManager.encrypt(cleanImei) else current.imeiEncrypted
+        val enc = if (cleanImei.isNotBlank()) {
+            runCatching { KeystoreCryptoManager.encrypt(cleanImei) }.getOrDefault(current.imeiEncrypted)
+        } else {
+            current.imeiEncrypted
+        }
         val last4 = if (cleanImei.length >= 4) cleanImei.takeLast(4) else current.imeiLast4
         val updated = current.copy(
             description = description.trim(),
@@ -419,11 +434,17 @@ class GuardianRepository(
     suspend fun addTrustedContact(name: String, relation: String, rawPhone: String, smsConsent: Boolean) {
         val clean = rawPhone.trim()
         val masked = "*".repeat((clean.length - 4).coerceAtLeast(0)) + clean.takeLast(4)
+        val encryptedPhone = runCatching { KeystoreCryptoManager.encrypt(clean) }.getOrElse {
+            throw KeystoreCryptoManager.SecureStorageException(
+                "Secure storage is unavailable; trusted contact was not saved",
+                it,
+            )
+        }
         db.trustedContactDao().insertContact(
             TrustedContactEntity(
                 name = name.trim(),
                 relationshipLabel = relation.trim(),
-                phoneEncrypted = KeystoreCryptoManager.encrypt(clean),
+                phoneEncrypted = encryptedPhone,
                 phoneMasked = masked,
                 notifySmsConsent = smsConsent,
             )
@@ -454,7 +475,7 @@ class GuardianRepository(
         val checklist = checklistFlow.first()
 
         // Try live backend Groq/Gemini + Hybrid RAG first if authenticated
-        if (prefs.accessToken.isNotBlank()) {
+        if (prefs.consentAi && prefs.accessToken.isNotBlank()) {
             try {
                 val resp = api.aiChat(
                     "Bearer ${prefs.accessToken}",
@@ -522,6 +543,117 @@ class GuardianRepository(
         val localDraft = localEngine.buildReportDraft(incident, checklist, language == "bn")
         db.incidentDao().upsertIncident(incident.copy(reportDraftText = localDraft, updatedAtMillis = System.currentTimeMillis()))
         return localDraft
+    }
+
+    suspend fun getActionPlan(incident: IncidentEntity?, language: String): LocalActionPlan {
+        val prefs = prefsFlow.first()
+        val checklist = checklistFlow.first()
+        val serverId = incident?.serverId
+        if (prefs.consentAi && prefs.accessToken.isNotBlank() && serverId != null) {
+            try {
+                val resp = api.getActionPlan(
+                    "Bearer ${prefs.accessToken}",
+                    ActionPlanReq(incidentId = serverId, language = language),
+                )
+                val body = resp.body()
+                if (resp.isSuccessful && body != null) {
+                    return LocalActionPlan(
+                        headline = body.headline,
+                        steps = body.steps.map {
+                            LocalActionPlanStep(
+                                key = it.key,
+                                title = it.title,
+                                detail = it.detail,
+                                priority = it.priority,
+                                timeframe = it.timeframe,
+                                completed = it.completed,
+                            )
+                        },
+                        missingInformation = body.missingInformation,
+                        disclaimer = body.disclaimer,
+                        grounded = body.grounded,
+                        provider = "${body.providerUsed} (${body.modelUsed})",
+                        offline = false,
+                    )
+                }
+            } catch (_: Exception) {
+                // Fall through to the deterministic on-device plan
+            }
+        }
+        return localEngine.buildActionPlan(incident, checklist, language == "bn")
+    }
+
+    suspend fun pushPendingNow(): String {
+        val pending = db.syncOutboxDao().getPendingItems()
+        if (pending.isEmpty()) return "All local records are already synchronized."
+        val prefs = prefsFlow.first()
+        if (prefs.accessToken.isBlank()) {
+            return "${pending.size} record(s) saved safely offline. Sign in to sync with Guardian."
+        }
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val dtos = pending.map { item ->
+            val obj = runCatching { JSONObject(item.payloadJson) }.getOrNull()
+            val map = mutableMapOf<String, Any?>()
+            if (obj != null) {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    map[key] = toPlainValue(obj.opt(key))
+                }
+            }
+            SyncOutboxItemDto(
+                clientEventId = item.clientEventId,
+                entityType = item.entityType,
+                payload = map,
+                originalTimestamp = isoFmt.format(Date(item.originalTimestampMillis)),
+            )
+        }
+        return try {
+            val resp = api.syncOutbox("Bearer ${prefs.accessToken}", SyncBatchReq(dtos))
+            if (!resp.isSuccessful) {
+                return "Sync pending (HTTP ${resp.code()}); records remain safely queued."
+            }
+            val body = resp.body()
+            val doneIds = (body?.processedIds.orEmpty() + body?.deduplicatedIds.orEmpty()).distinct()
+            if (doneIds.isNotEmpty()) {
+                db.syncOutboxDao().markSynced(doneIds)
+            }
+            val doneSet = doneIds.toSet()
+            fun outboxCid(item: SyncOutboxEntity): String? {
+                if (item.entityType != "incident_upsert") return null
+                return runCatching {
+                    JSONObject(item.payloadJson).optString("client_incident_id").ifBlank { null }
+                }.getOrNull()
+            }
+            val pendingUpsertCids = pending.mapNotNull(::outboxCid).toSet()
+            val syncedUpsertCids = pending
+                .filter { it.clientEventId in doneSet }
+                .mapNotNull(::outboxCid)
+                .toSet()
+            body?.incidentIdMap.orEmpty().forEach { (cid, serverId) ->
+                if (cid !in pendingUpsertCids || cid in syncedUpsertCids) {
+                    runCatching { db.incidentDao().markIncidentSynced(cid, serverId) }
+                }
+            }
+            prefsRepo.setLastSync(System.currentTimeMillis())
+            "Synced ${doneIds.size} item(s) to the Guardian review desk."
+        } catch (_: Exception) {
+            "${pending.size} record(s) saved safely offline. They will sync automatically when online."
+        }
+    }
+
+    private fun toPlainValue(value: Any?): Any? = when (value) {
+        is JSONArray -> List(value.length()) { index -> toPlainValue(value.opt(index)) }
+        is JSONObject -> buildMap {
+            val keys = value.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, toPlainValue(value.opt(key)))
+            }
+        }
+        else -> value
     }
 
     suspend fun triggerManualSyncNow(): String {

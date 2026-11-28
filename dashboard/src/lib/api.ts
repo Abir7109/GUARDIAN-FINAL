@@ -1,22 +1,84 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "/api/backend";
 
+export const TOKEN_STORAGE_KEY = "guardian_admin_token";
+export const REFRESH_STORAGE_KEY = "guardian_admin_refresh";
+
+export interface AuthTokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type?: string;
+  user_id?: string;
+  email?: string;
+  full_name?: string;
+  role: string;
+  preferred_language?: string;
+}
+
+let refreshInFlight: Promise<string> | null = null;
+
+async function refreshAccessToken(): Promise<string> {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      const refreshToken = window.sessionStorage.getItem(REFRESH_STORAGE_KEY);
+      if (!refreshToken) {
+        throw new Error("Session expired. Please sign in again.");
+      }
+      const resp = await fetch(`${API_BASE}/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        cache: "no-store",
+      });
+      if (!resp.ok) {
+        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+        window.sessionStorage.removeItem(REFRESH_STORAGE_KEY);
+        throw new Error("Session expired. Please sign in again.");
+      }
+      const data = (await resp.json()) as AuthTokenResponse;
+      window.sessionStorage.setItem(TOKEN_STORAGE_KEY, data.access_token);
+      if (data.refresh_token) {
+        window.sessionStorage.setItem(REFRESH_STORAGE_KEY, data.refresh_token);
+      }
+      window.dispatchEvent(
+        new CustomEvent<AuthTokenResponse>("guardian:token-refreshed", { detail: data })
+      );
+      return data.access_token;
+    })().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
   token?: string
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(options.headers as Record<string, string> | undefined),
+  const doFetch = async (authToken?: string) => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(options.headers as Record<string, string> | undefined),
+    };
+    if (authToken) {
+      headers["Authorization"] = `Bearer ${authToken}`;
+    }
+    return fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      cache: "no-store",
+    });
   };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
+
+  let resp = await doFetch(token);
+  if (resp.status === 401 && token && !path.startsWith("/auth/")) {
+    try {
+      const refreshed = await refreshAccessToken();
+      resp = await doFetch(refreshed);
+    } catch {
+      // Keep the original 401 response so callers surface a re-login prompt.
+    }
   }
-  const resp = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-    cache: "no-store",
-  });
   if (!resp.ok) {
     const errBody = await resp.json().catch(() => ({ detail: resp.statusText }));
     throw new Error(errBody.detail || `Request failed (${resp.status})`);
@@ -61,7 +123,10 @@ export interface AdminIncident {
   review_status: string;
   device_brand?: string;
   device_model?: string;
+  device_name?: string;
   imei_masked?: string;
+  case_file_status?: string;
+  has_case_file?: boolean;
   ai_summary?: string;
   missing_fields: string[];
   reviewer_notes?: string;
@@ -274,6 +339,8 @@ export interface CaseFileListItem {
   category: string;
   incident_status: string;
   review_status: string;
+  device_name?: string;
+  imei_masked?: string;
   version: number;
   source: string;
   case_file_status: string;
@@ -299,6 +366,8 @@ export interface CaseFileDetail {
   status: string;
   review_status: string;
   case_file_status: string;
+  device_name?: string;
+  imei_masked?: string;
   is_official_gd: boolean;
   disclaimer: string;
   structured_payload: Record<string, unknown>;

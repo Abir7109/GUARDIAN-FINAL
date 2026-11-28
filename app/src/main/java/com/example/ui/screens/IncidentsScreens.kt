@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddAPhoto
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
@@ -51,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -249,6 +253,8 @@ fun IncidentDetailScreen(
     val incident by viewModel.observeIncident(incidentId).collectAsStateWithLifecycle(initialValue = null)
     val events by viewModel.observeEvents(incidentId).collectAsStateWithLifecycle(initialValue = emptyList())
     val evidence by viewModel.observeEvidence(incidentId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val actionPlan by viewModel.actionPlan.collectAsStateWithLifecycle()
+    val actionPlanLoading by viewModel.actionPlanLoading.collectAsStateWithLifecycle()
 
     var revealImei by remember { mutableStateOf(false) }
     var newNote by remember { mutableStateOf("") }
@@ -276,6 +282,10 @@ fun IncidentDetailScreen(
     val decryptedImei = remember(current.imeiEncrypted) { viewModel.decryptImei(current.imeiEncrypted) }
     val assessment = remember(current, events.size) { viewModel.computeAssessment(current, events.size) }
     val timeFmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
+
+    LaunchedEffect(current.id, bn) {
+        viewModel.loadActionPlan(current)
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = SoftCharcoal,
@@ -410,6 +420,87 @@ fun IncidentDetailScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(assessment.uncertaintyNotice, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+            }
+        }
+
+        // Incident-aware AI action plan with deterministic offline fallback
+        item {
+            OrganicEditorialCard(
+                containerColor = PowderBlueSoft,
+                blobColor = PowderBlue,
+                accentShapeColor = PastelPink,
+                dottedBorder = true,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = SoftCharcoal)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(if (bn) "AI করণীয় পরিকল্পনা" else "AI Action Plan", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(
+                            if (bn) "আপনার ঘটনা ও চেকলিস্ট অনুযায়ী ধাপে ধাপে নির্দেশনা"
+                            else "Step-by-step next actions grounded in this incident",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    actionPlan?.let {
+                        StatusPill(
+                            text = if (it.offline) "Offline" else it.provider.substringBefore(" ("),
+                            color = SoftCharcoal,
+                            backgroundColor = ButterYellowSoft,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                if (actionPlanLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SoftCharcoal, strokeWidth = 2.dp)
+                        Text(if (bn) "পরিকল্পনা তৈরি হচ্ছে..." else "Building your plan...", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    }
+                } else {
+                    actionPlan?.let { plan ->
+                        Text(plan.headline, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                        Spacer(Modifier.height(10.dp))
+                        plan.steps.forEach { step ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Icon(
+                                    imageVector = if (step.completed) Icons.Outlined.CheckCircle else Icons.Outlined.Report,
+                                    contentDescription = null,
+                                    tint = if (step.completed) SageGreen else WarmCoral,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = step.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (step.completed) TextMuted else TextPrimary,
+                                    )
+                                    Text(
+                                        text = "${step.priority.uppercase()} • ${step.timeframe}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (step.priority == "critical") WarmCoral else TextSecondary,
+                                    )
+                                    Text(step.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(plan.disclaimer, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { viewModel.loadActionPlan(current) },
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.28f)),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = SoftCreamSurface),
+                        ) {
+                            Text(if (bn) "পরিকল্পনা রিফ্রেশ" else "Refresh plan", color = SoftCharcoal)
+                        }
+                    }
+                }
             }
         }
 

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,7 +101,9 @@ fun HomeScreen(
                     text = if (state.pendingSyncCount > 0) "${state.pendingSyncCount} Pending" else "Synced",
                     color = SoftCharcoal,
                     backgroundColor = if (state.pendingSyncCount > 0) ButterYellow else SageGreenSoft,
-                    modifier = Modifier,
+                    modifier = Modifier
+                        .clickable(onClick = onSyncNow)
+                        .testTag("home_sync_pill"),
                 )
             }
         }

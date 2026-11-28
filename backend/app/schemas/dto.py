@@ -280,6 +280,35 @@ class AIChatResponse(BaseModel):
     uncertainty_notice: Optional[str] = None
 
 
+class AIActionPlanRequest(BaseModel):
+    incident_id: Optional[str] = None
+    language: Literal["en", "bn"] = "en"
+    query: Optional[str] = Field(default=None, max_length=500)
+
+
+class ActionPlanStep(BaseModel):
+    key: str
+    title: str
+    detail: str
+    priority: Literal["critical", "high", "medium"]
+    timeframe: str
+    completed: bool = False
+
+
+class AIActionPlanResponse(BaseModel):
+    headline: str
+    steps: list[ActionPlanStep]
+    language: str
+    provider_used: str
+    model_used: str
+    used_fallback: bool
+    grounded: bool
+    citations: list[CitationItem]
+    missing_information: list[str]
+    disclaimer: str
+    generated_at: datetime
+
+
 class AIExtractRequest(BaseModel):
     narrative: str = Field(min_length=3, max_length=5000)
     language: Literal["en", "bn", "auto"] = "auto"

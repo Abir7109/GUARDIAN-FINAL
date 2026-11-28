@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -60,8 +61,8 @@ class UserPreferencesRepository(private val context: Context) {
             language = p[Keys.LANGUAGE] ?: "en",
             fullName = p[Keys.FULL_NAME] ?: "Guardian User",
             email = p[Keys.EMAIL] ?: "",
-            accessToken = p[Keys.ACCESS_TOKEN] ?: "",
-            refreshToken = p[Keys.REFRESH_TOKEN] ?: "",
+            accessToken = KeystoreCryptoManager.decrypt(p[Keys.ACCESS_TOKEN] ?: ""),
+            refreshToken = KeystoreCryptoManager.decrypt(p[Keys.REFRESH_TOKEN] ?: ""),
             deviceBrand = p[Keys.DEVICE_BRAND] ?: "",
             deviceModel = p[Keys.DEVICE_MODEL] ?: "",
             deviceImeiEncrypted = p[Keys.DEVICE_IMEI_ENC] ?: "",
@@ -84,14 +85,45 @@ class UserPreferencesRepository(private val context: Context) {
         refreshToken: String,
         offlineOnly: Boolean,
     ) {
+        val encryptedAccess = if (accessToken.isBlank()) "" else KeystoreCryptoManager.encrypt(accessToken)
+        val encryptedRefresh = if (refreshToken.isBlank()) "" else KeystoreCryptoManager.encrypt(refreshToken)
         context.dataStore.edit {
             it[Keys.ONBOARDING_DONE] = true
             it[Keys.IS_LOGGED_IN] = true
             it[Keys.OFFLINE_ONLY] = offlineOnly
             it[Keys.FULL_NAME] = fullName
             it[Keys.EMAIL] = email
-            it[Keys.ACCESS_TOKEN] = accessToken
-            it[Keys.REFRESH_TOKEN] = refreshToken
+            it[Keys.ACCESS_TOKEN] = encryptedAccess
+            it[Keys.REFRESH_TOKEN] = encryptedRefresh
+        }
+    }
+
+    suspend fun updateTokens(accessToken: String, refreshToken: String) {
+        val encryptedAccess = if (accessToken.isBlank()) "" else KeystoreCryptoManager.encrypt(accessToken)
+        val encryptedRefresh = if (refreshToken.isBlank()) "" else KeystoreCryptoManager.encrypt(refreshToken)
+        context.dataStore.edit {
+            it[Keys.ACCESS_TOKEN] = encryptedAccess
+            it[Keys.REFRESH_TOKEN] = encryptedRefresh
+        }
+    }
+
+    suspend fun clearTokens() {
+        context.dataStore.edit {
+            it[Keys.ACCESS_TOKEN] = ""
+            it[Keys.REFRESH_TOKEN] = ""
+        }
+    }
+
+    suspend fun migrateLegacySecrets() {
+        context.dataStore.edit { p ->
+            for (key in listOf(Keys.ACCESS_TOKEN, Keys.REFRESH_TOKEN, Keys.DEVICE_IMEI_ENC)) {
+                val stored = p[key].orEmpty()
+                if (stored.isBlank() || stored.startsWith("KS:")) continue
+                val plain = KeystoreCryptoManager.decrypt(stored)
+                if (plain.isBlank()) continue
+                val encrypted = runCatching { KeystoreCryptoManager.encrypt(plain) }.getOrNull() ?: continue
+                p[key] = encrypted
+            }
         }
     }
 

@@ -234,9 +234,9 @@ fun AssistantScreen(
     state: GuardianMainUiState,
     isBusy: Boolean,
     viewModel: GuardianViewModel,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = onBack != null) { onBack?.invoke() }
     val context = LocalContext.current
     val bn = state.prefs.language == "bn"
     var prompt by remember { mutableStateOf("") }
@@ -264,7 +264,12 @@ fun AssistantScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(WarmIvory)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = if (onBack == null) 104.dp else 12.dp,
+            ),
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -280,8 +285,10 @@ fun AssistantScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = SoftCharcoal)
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = SoftCharcoal)
+                        }
                     }
                     Column {
                         Text("Guardian AI", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
