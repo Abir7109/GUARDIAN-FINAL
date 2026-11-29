@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   BookOpen,
+  BrainCircuit,
   CheckCircle2,
   Copy,
   Cpu,
@@ -15,6 +16,7 @@ import {
   LogOut,
   Map,
   RefreshCw,
+  Search,
   Send,
   Shield,
   Smartphone,
@@ -43,6 +45,8 @@ import {
   TOKEN_STORAGE_KEY,
 } from "@/lib/api";
 import AiCopilot from "@/components/AiCopilot";
+import CommandCenter from "@/components/CommandCenter";
+import CommandPalette from "@/components/CommandPalette";
 import LiveGuardMap from "@/components/LiveGuardMap";
 import OverviewDashboard from "@/components/OverviewDashboard";
 import { downloadCaseFilePdf } from "@/lib/pdf";
@@ -68,6 +72,7 @@ export default function AdminDashboardPage() {
   const [password, setPassword] = useState<string>("");
   const [authError, setAuthError] = useState<string>("");
   const [tab, setTab] = useState<TabId>("overview");
+  const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
   const devAutoLogin =
@@ -175,6 +180,17 @@ export default function AdminDashboardPage() {
     return () => window.removeEventListener("guardian:token-refreshed", onTokenRefreshed);
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((current) => !current);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const loadAllData = useCallback(async (authToken: string) => {
     setLoading(true);
     setError("");
@@ -227,27 +243,25 @@ export default function AdminDashboardPage() {
     const poll = async () => {
       if (document.hidden) return;
       try {
-        const [live, guard] = await Promise.all([
+        const [live, guard, inc, files, cmds] = await Promise.all([
           apiFetch<LiveMapResponse>("/admin/guard/live-map", {}, token),
           apiFetch<AdminGuardDevice[]>("/admin/guard/devices", {}, token),
+          apiFetch<AdminIncident[]>("/admin/incidents", {}, token),
+          apiFetch<CaseFileListItem[]>("/admin/case-files?limit=200", {}, token),
+          apiFetch<GuardCommand[]>("/admin/guard/commands?limit=50", {}, token),
         ]);
         setLiveMap(live);
         setGuardDevices(guard);
-        if (tab === "guard") {
-          const cmds = await apiFetch<GuardCommand[]>(
-            "/admin/guard/commands?limit=50",
-            {},
-            token
-          );
-          setCommands(cmds);
-        }
+        setIncidents(inc);
+        setCaseFiles(files);
+        setCommands(cmds);
       } catch {
         // Ignore transient polling failures; manual Refresh still reports errors.
       }
     };
     const interval = window.setInterval(poll, 12000);
     return () => window.clearInterval(interval);
-  }, [token, tab]);
+  }, [token]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -662,6 +676,7 @@ export default function AdminDashboardPage() {
 
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
     { id: "overview", label: "Overview", icon: <Activity className="h-4 w-4" /> },
+    { id: "command", label: "AI Command Center", icon: <BrainCircuit className="h-4 w-4" /> },
     { id: "incidents", label: "Incident Review", icon: <FileWarning className="h-4 w-4" /> },
     { id: "guard", label: "Guard Devices", icon: <Smartphone className="h-4 w-4" /> },
     { id: "live", label: "Live Map", icon: <Map className="h-4 w-4" /> },
@@ -821,6 +836,17 @@ export default function AdminDashboardPage() {
               {dashboard ? "Backend connected" : "Connecting..."}
             </span>
             <button
+              onClick={() => setPaletteOpen(true)}
+              className="btn-ghost flex items-center gap-2 px-3 py-2 text-xs font-medium"
+              aria-label="Open command palette"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Search</span>
+              <kbd className="hidden rounded border border-white/[0.08] bg-white/[0.04] px-1 py-0.5 text-[9px] text-[#64748B] sm:inline">
+                Ctrl K
+              </kbd>
+            </button>
+            <button
               onClick={() => loadAllData(token)}
               disabled={loading}
               className="btn-ghost flex items-center gap-2 px-4 py-2 text-xs font-medium disabled:opacity-60"
@@ -865,6 +891,29 @@ export default function AdminDashboardPage() {
             token={token}
             onNavigate={setTab}
             onOpenCaseFile={openCaseFile}
+          />
+        )}
+
+        {tab === "command" && (
+          <CommandCenter
+            incidents={incidents}
+            guardDevices={guardDevices}
+            guardEvents={guardEvents}
+            caseFiles={caseFiles}
+            monitoring={monitoring}
+            liveMap={liveMap}
+            commands={commands}
+            token={token}
+            onOpenIncident={(incident) => {
+              setSelectedIncident(incident);
+              setAiAssessment(null);
+              setAiAssessmentError("");
+              setAiSummaryNotice("");
+              setTab("incidents");
+            }}
+            onOpenCaseFile={openCaseFile}
+            onNavigate={setTab}
+            onRefresh={() => loadAllData(token)}
           />
         )}
 
@@ -2276,6 +2325,24 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        incidents={incidents}
+        guardDevices={guardDevices}
+        users={users}
+        onNavigate={setTab}
+        onOpenIncident={(incident) => {
+          setSelectedIncident(incident);
+          setAiAssessment(null);
+          setAiAssessmentError("");
+          setAiSummaryNotice("");
+          setTab("incidents");
+        }}
+        onOpenCaseFile={openCaseFile}
+        onRefresh={() => loadAllData(token)}
+      />
 
       <AiCopilot token={token} />
     </div>

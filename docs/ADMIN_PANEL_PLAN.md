@@ -928,3 +928,24 @@ AI observability view:
 - Verified: backend `7 passed`, Android `:app:testDebugUnitTest` BUILD
   SUCCESSFUL, dashboard `next build` successful.
 
+
+### 2026-11-29 - AI Command Center and global command palette
+
+- Added a new **AI Command Center** tab that turns the dashboard from a set of
+  records into an operations console:
+  - risk-ranked triage queue using incident status, category, age, GD
+    readiness, missing fields, and AI summary presence;
+  - fleet risk radar for armed-offline devices, lockdown, stale location,
+    low battery, pending commands, and disabled defence settings;
+  - operational readiness score, SLA aging buckets, live emergency strip, and
+    deterministic AI ops insights;
+  - AI operations briefing via `GET /admin/ai/briefing` with an always-available
+    deterministic fallback when the backend is stale or offline.
+- Added a global **command palette** (`Ctrl+K` / `Cmd+K`) that searches
+  incidents, devices, users, case files, navigation tabs, and quick actions.
+  Results open the relevant review or case-file view directly.
+- The 12-second background poll now refreshes incidents, case files, guard
+  devices, live map, and guard commands together so the Command Center stays
+  current without a full page reload.
+- Verified with `npm run build` in `dashboard`: compiled successfully, types
+  valid; route `/` approximately 318 kB, first load approximately 420 kB.
