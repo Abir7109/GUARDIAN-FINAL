@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -159,7 +160,7 @@ fun GuardAlarmScreen(
                             enabled = pin.length == 4,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp),
+                                .heightIn(min = 50.dp),
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = WarmCoral,
@@ -183,6 +184,63 @@ fun GuardAlarmScreen(
                             textAlign = TextAlign.Center,
                         )
                     }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            GuardianCard(modifier = Modifier.widthIn(max = 380.dp)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    StatusPill(
+                        text = if (bn) "প্রথম রেসপন্স" else "FIRST RESPONSE",
+                        color = WarmCoral,
+                        backgroundColor = WarmCoralSoft,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (bn) "সাইরেন চলার সময়" else "While the siren runs",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    val steps = if (bn) {
+                        listOf(
+                            "নিরাপদ থাকুন; চোরের মুখোমুখি হবেন না।",
+                            "বিপদ থাকলে ৯৯৯-এ কল করুন।",
+                            "অপারেটরে সিম ব্লক করুন; bKash/Nagad/ব্যাংক অ্যাপ ফ্রিজ করুন।",
+                            "gd.police.gov.bd-এ অনলাইন জিডি করুন।",
+                            "IMEI ও কেনার রসিদ হাতের কাছে রাখুন।",
+                        )
+                    } else {
+                        listOf(
+                            "Stay safe; do not confront the thief.",
+                            "Call 999 if anyone is in danger.",
+                            "Block the SIM with your operator; freeze bKash/Nagad/bank apps.",
+                            "File an online GD at gd.police.gov.bd.",
+                            "Keep your IMEI and purchase receipt ready.",
+                        )
+                    }
+                    steps.forEach { step ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                            Text("•", color = WarmCoral, style = MaterialTheme.typography.bodySmall)
+                            Spacer(Modifier.size(8.dp))
+                            Text(
+                                text = step,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (bn) {
+                            "সোর্সসহ সম্পূর্ণ এআই রেসপন্স প্ল্যান আপনার ইনসিডেন্টে সংরক্ষিত আছে। সাইরেন বন্ধ করে Guardian অ্যাপে দেখুন।"
+                        } else {
+                            "A full cited AI response plan is saved in your incident. Stop the siren, then open Guardian to view it."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                    )
                 }
             }
         }

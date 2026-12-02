@@ -47,12 +47,38 @@ import {
 import AiCopilot from "@/components/AiCopilot";
 import CommandCenter from "@/components/CommandCenter";
 import CommandPalette from "@/components/CommandPalette";
+import EmergencyMode from "@/components/EmergencyMode";
+import IncidentAgentDossier from "@/components/IncidentAgentDossier";
 import LiveGuardMap from "@/components/LiveGuardMap";
 import OverviewDashboard from "@/components/OverviewDashboard";
 import { downloadCaseFilePdf } from "@/lib/pdf";
 import type { TabId } from "@/lib/navigation";
 
 export const dynamic = "force-dynamic";
+
+const REVIEW_TRANSITIONS: Record<string, string[]> = {
+  submitted_for_review: ["under_review", "additional_info_requested", "closed"],
+  under_review: ["additional_info_requested", "approved", "closed"],
+  additional_info_requested: ["under_review", "closed"],
+  approved: ["closed"],
+  closed: [],
+};
+
+const REVIEW_DECISION_LABELS: Record<string, string> = {
+  under_review: "Mark Under Review",
+  additional_info_requested: "Request Additional Info",
+  approved: "Approve Internal Draft",
+  closed: "Close Internal Review",
+};
+
+function allowedReviewDecisions(status: string): string[] {
+  return REVIEW_TRANSITIONS[status] ?? [];
+}
+
+function defaultReviewDecision(status: string): string {
+  if (status === "under_review") return "approved";
+  return allowedReviewDecisions(status)[0] ?? "";
+}
 
 type CaseFilePayload = {
   occurred_at?: string;
@@ -118,6 +144,7 @@ export default function AdminDashboardPage() {
   const [selectedIncident, setSelectedIncident] = useState<AdminIncident | null>(null);
   const [reviewDecision, setReviewDecision] = useState<string>("under_review");
   const [reviewNotes, setReviewNotes] = useState<string>("");
+  const [reviewBusy, setReviewBusy] = useState<boolean>(false);
 
   const [newDocId, setNewDocId] = useState("");
   const [newDocTitle, setNewDocTitle] = useState("");
@@ -300,8 +327,13 @@ export default function AdminDashboardPage() {
 
   async function submitReview(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedIncident || !reviewNotes.trim()) return;
+    if (!selectedIncident || !reviewNotes.trim() || reviewBusy) return;
+    if (!allowedReviewDecisions(selectedIncident.status).includes(reviewDecision)) {
+      setError("That review decision is not valid for the current incident status.");
+      return;
+    }
     setError("");
+    setReviewBusy(true);
     try {
       await apiFetch(
         `/admin/incidents/${selectedIncident.id}/review`,
@@ -316,6 +348,8 @@ export default function AdminDashboardPage() {
       await loadAllData(token);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Review submission failed");
+    } finally {
+      setReviewBusy(false);
     }
   }
 
@@ -453,6 +487,25 @@ export default function AdminDashboardPage() {
     }
   }
 
+  function selectIncident(incident: AdminIncident) {
+    setSelectedIncident(incident);
+    setAiAssessment(null);
+    setAiAssessmentError("");
+    setAiSummaryNotice("");
+    setReviewDecision(defaultReviewDecision(incident.status));
+    setReviewNotes("");
+    setTab("incidents");
+  }
+
+  function openIncidentById(incidentId: string) {
+    const incident = incidents.find((item) => item.id === incidentId);
+    if (!incident) {
+      setTab("incidents");
+      return;
+    }
+    selectIncident(incident);
+  }
+
   async function openCaseFile(incidentId: string) {
     setTab("casefiles");
     setCaseFileLoading(true);
@@ -491,14 +544,44 @@ export default function AdminDashboardPage() {
     setCaseFileError("");
     setCaseFileNotice("");
     try {
+      const before =
+        selectedCaseFile?.incident_id === incidentId
+          ? selectedCaseFile
+          : await apiFetch<CaseFileDetail>(
+              `/admin/incidents/${incidentId}/case-file`,
+              {},
+              token
+            );
+      const beforeVersion = before?.draft_version ?? 0;
       await apiFetch(`/admin/case-files/${incidentId}/regenerate`, { method: "POST" }, token);
-      setCaseFileNotice("AI enhancement queued. Refreshing the case file in a few seconds...");
-      window.setTimeout(async () => {
-        await openCaseFile(incidentId);
-        await refreshCaseFiles();
-      }, 4000);
+      setCaseFileNotice("AI enhancement queued. Checking for the new draft...");
+
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        const detail = await apiFetch<CaseFileDetail>(
+          `/admin/incidents/${incidentId}/case-file`,
+          {},
+          token
+        );
+        if ((detail.draft_version ?? 0) > beforeVersion) {
+          setSelectedCaseFile(detail);
+          setCaseFileNotice(
+            detail.draft_source === "backend_ai"
+              ? "AI-enhanced case file is ready."
+              : "Case file refreshed with the deterministic fallback."
+          );
+          await refreshCaseFiles();
+          return;
+        }
+      }
+
+      setCaseFileNotice(
+        "AI enhancement is still processing. Use Refresh case file to check again."
+      );
+      await refreshCaseFiles();
     } catch (err) {
-      setCaseFileError(err instanceof Error ? err.message : "Failed to queue regeneration");    }
+      setCaseFileError(err instanceof Error ? err.message : "Failed to queue regeneration");
+    }
   }
 
   function openCommandComposer(
@@ -904,13 +987,7 @@ export default function AdminDashboardPage() {
             liveMap={liveMap}
             commands={commands}
             token={token}
-            onOpenIncident={(incident) => {
-              setSelectedIncident(incident);
-              setAiAssessment(null);
-              setAiAssessmentError("");
-              setAiSummaryNotice("");
-              setTab("incidents");
-            }}
+            onOpenIncident={selectIncident}
             onOpenCaseFile={openCaseFile}
             onNavigate={setTab}
             onRefresh={() => loadAllData(token)}
@@ -918,8 +995,9 @@ export default function AdminDashboardPage() {
         )}
 
         {tab === "incidents" && (
-          <div className="grid gap-6 lg:grid-cols-3">
-            <div className="space-y-3 lg:col-span-2">
+          <div className="space-y-6">
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="space-y-3 lg:col-span-2">
               {incidents.length === 0 ? (
                 <div className="panel p-8 text-center text-sm text-[#94A3B8]">
                   No incidents in the database yet.
@@ -928,15 +1006,7 @@ export default function AdminDashboardPage() {
                 incidents.map((inc) => (
                   <button
                     key={inc.id}
-                    onClick={() => {
-                      setSelectedIncident(inc);
-                      setAiAssessment(null);
-                      setAiAssessmentError("");
-                      setAiSummaryNotice("");
-                      setReviewDecision(
-                        inc.status === "submitted_for_review" ? "under_review" : "approved"
-                      );
-                    }}
+                    onClick={() => selectIncident(inc)}
                     className={`w-full rounded-2xl border p-4 text-left transition ${
                       selectedIncident?.id === inc.id
                         ? "border-[#34D399] bg-[#34D399]/[0.06]"
@@ -1073,12 +1143,18 @@ export default function AdminDashboardPage() {
                     <select
                       value={reviewDecision}
                       onChange={(e) => setReviewDecision(e.target.value)}
-                      className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2.5 text-sm"
+                      disabled={allowedReviewDecisions(selectedIncident.status).length === 0}
+                      className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2.5 text-sm disabled:opacity-50"
                     >
-                      <option value="under_review">Mark Under Review</option>
-                      <option value="additional_info_requested">Request Additional Info</option>
-                      <option value="approved">Approve Internal Draft</option>
-                      <option value="closed">Close Internal Review</option>
+                      {allowedReviewDecisions(selectedIncident.status).length === 0 ? (
+                        <option value="">No further review transitions</option>
+                      ) : (
+                        allowedReviewDecisions(selectedIncident.status).map((decision) => (
+                          <option key={decision} value={decision}>
+                            {REVIEW_DECISION_LABELS[decision] ?? decision}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                   <div>
@@ -1094,9 +1170,15 @@ export default function AdminDashboardPage() {
                   </div>
                   <button
                     type="submit"
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#34D399] py-2.5 text-sm font-semibold text-[#04110D]"
+                    disabled={
+                      reviewBusy ||
+                      allowedReviewDecisions(selectedIncident.status).length === 0 ||
+                      !reviewNotes.trim()
+                    }
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#34D399] py-2.5 text-sm font-semibold text-[#04110D] disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <CheckCircle2 className="h-4 w-4" /> Save Review Decision
+                    <CheckCircle2 className="h-4 w-4" />
+                    {reviewBusy ? "Saving..." : "Save Review Decision"}
                   </button>
                 </form>
               ) : (
@@ -1104,7 +1186,15 @@ export default function AdminDashboardPage() {
                   Select an incident from the queue to inspect AI summary, missing fields, and record a review decision.
                 </p>
               )}
+              </div>
             </div>
+            {selectedIncident && (
+              <IncidentAgentDossier
+                incidentId={selectedIncident.id}
+                token={token}
+                onOpenCaseFile={openCaseFile}
+              />
+            )}
           </div>
         )}
 
@@ -2060,6 +2150,16 @@ export default function AdminDashboardPage() {
                       >
                         <ExternalLink className="h-3.5 w-3.5" /> Online GD
                       </a>
+                      <button
+                        onClick={() => openCaseFile(selectedCaseFile.incident_id)}
+                        disabled={caseFileLoading}
+                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#CBD5E1] hover:bg-white/[0.08] disabled:opacity-40"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${caseFileLoading ? "animate-spin" : ""}`}
+                        />{" "}
+                        Refresh
+                      </button>
                       {isAdmin && (
                         <button
                           onClick={() => regenerateCaseFile(selectedCaseFile.incident_id)}
@@ -2326,6 +2426,13 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
+      <EmergencyMode
+        emergencies={liveMap?.emergencies ?? []}
+        token={token}
+        onOpenLiveMap={() => setTab("live")}
+        onOpenIncident={openIncidentById}
+      />
+
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -2333,13 +2440,7 @@ export default function AdminDashboardPage() {
         guardDevices={guardDevices}
         users={users}
         onNavigate={setTab}
-        onOpenIncident={(incident) => {
-          setSelectedIncident(incident);
-          setAiAssessment(null);
-          setAiAssessmentError("");
-          setAiSummaryNotice("");
-          setTab("incidents");
-        }}
+        onOpenIncident={selectIncident}
         onOpenCaseFile={openCaseFile}
         onRefresh={() => loadAllData(token)}
       />

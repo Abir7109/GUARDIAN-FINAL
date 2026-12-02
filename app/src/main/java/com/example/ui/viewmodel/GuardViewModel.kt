@@ -98,7 +98,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                     _message.value = "Set a 4-digit Guard PIN before finishing setup"
                 }
                 !perms.coreReady -> {
-                    _message.value = "Grant SMS, location and notification access before finishing setup"
+                    _message.value = "Grant SMS, phone number, location and notification access before finishing setup"
                 }
                 !perms.deviceLocationEnabled -> {
                     _message.value = "Turn on device location before finishing setup"
@@ -133,7 +133,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             if (!perms.coreReady) {
-                _message.value = "Grant SMS, location and notification access first"
+                _message.value = "Grant SMS, phone number, location and notification access first"
                 GuardEventLogger.log(
                     app,
                     GuardEventLogger.Types.PERMISSION_MISSING,

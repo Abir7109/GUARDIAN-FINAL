@@ -239,6 +239,103 @@ data class ActionPlanRes(
 )
 
 @JsonClass(generateAdapter = true)
+data class IncidentAgentReq(
+    @Json(name = "incident_id") val incidentId: String,
+    val query: String? = null,
+    val language: String = "auto",
+    @Json(name = "include_guard_context") val includeGuardContext: Boolean = true,
+)
+
+@JsonClass(generateAdapter = true)
+data class IncidentAgentTimelineDto(
+    val timestamp: String,
+    @Json(name = "event_type") val eventType: String,
+    val note: String,
+    @Json(name = "actor_role") val actorRole: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class IncidentAgentRuleTraceDto(
+    val rule: String,
+    val passed: Boolean,
+    val weight: Int,
+)
+
+@JsonClass(generateAdapter = true)
+data class IncidentAgentReadinessDto(
+    val score: Int,
+    val level: String,
+    val observed: List<String>,
+    val missing: List<String>,
+    @Json(name = "rule_trace") val ruleTrace: List<IncidentAgentRuleTraceDto>,
+)
+
+@JsonClass(generateAdapter = true)
+data class IncidentAgentActionDto(
+    val key: String,
+    val title: String,
+    val detail: String,
+    val priority: String,
+    val timeframe: String,
+    val completed: Boolean = false,
+    @Json(name = "requires_confirmation") val requiresConfirmation: Boolean = true,
+)
+
+@JsonClass(generateAdapter = true)
+data class IncidentAgentToolTraceDto(
+    val tool: String,
+    val status: String,
+    val detail: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class IncidentAgentGuardEventDto(
+    @Json(name = "event_type") val eventType: String,
+    val severity: String,
+    val note: String,
+    val source: String? = null,
+    @Json(name = "occurred_at") val occurredAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class IncidentAgentGuardContextDto(
+    @Json(name = "device_id") val deviceId: String,
+    val label: String,
+    val armed: Boolean,
+    @Json(name = "lockdown_active") val lockdownActive: Boolean,
+    @Json(name = "sim_state") val simState: String? = null,
+    @Json(name = "battery_percent") val batteryPercent: Int? = null,
+    @Json(name = "network_type") val networkType: String? = null,
+    @Json(name = "last_seen_at") val lastSeenAt: String? = null,
+    @Json(name = "location_sharing") val locationSharing: Boolean,
+    @Json(name = "location_age_seconds") val locationAgeSeconds: Int? = null,
+    @Json(name = "latest_events") val latestEvents: List<IncidentAgentGuardEventDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
+data class IncidentAgentRes(
+    @Json(name = "incident_id") val incidentId: String,
+    val language: String,
+    val summary: String,
+    val timeline: List<IncidentAgentTimelineDto>,
+    val readiness: IncidentAgentReadinessDto,
+    @Json(name = "missing_info") val missingInfo: List<String>,
+    @Json(name = "next_actions") val nextActions: List<IncidentAgentActionDto>,
+    val draft: String,
+    val citations: List<CitationDto>,
+    @Json(name = "tool_trace") val toolTrace: List<IncidentAgentToolTraceDto>,
+    val confidence: String,
+    @Json(name = "requires_confirmation") val requiresConfirmation: Boolean,
+    val grounded: Boolean,
+    @Json(name = "used_fallback") val usedFallback: Boolean,
+    @Json(name = "provider_used") val providerUsed: String,
+    @Json(name = "model_used") val modelUsed: String,
+    @Json(name = "guard_context") val guardContext: IncidentAgentGuardContextDto? = null,
+    val disclaimer: String,
+    @Json(name = "generated_at") val generatedAt: String,
+)
+
+@JsonClass(generateAdapter = true)
 data class ReportDraftReq(
     @Json(name = "incident_id") val incidentId: String,
     val language: String = "en",
@@ -294,6 +391,12 @@ interface GuardianApiService {
         @Header("Authorization") bearer: String,
         @Body req: ActionPlanReq,
     ): Response<ActionPlanRes>
+
+    @POST("api/v1/ai/incident-agent")
+    suspend fun buildIncidentDossier(
+        @Header("Authorization") bearer: String,
+        @Body req: IncidentAgentReq,
+    ): Response<IncidentAgentRes>
 
     @GET("api/v1/resources")
     suspend fun getResources(): Response<List<Map<String, Any>>>

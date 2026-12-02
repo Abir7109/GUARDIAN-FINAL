@@ -481,10 +481,6 @@ export default function OverviewDashboard({
     return () => window.clearInterval(interval);
   }, []);
 
-  useEffect(() => {
-    loadBriefing();
-  }, [loadBriefing]);
-
   const daily = useMemo(
     () => buildDailySeries(incidents.map((incident) => incident.occurred_at), range),
     [incidents, range]
@@ -731,10 +727,17 @@ export default function OverviewDashboard({
             ) : briefingError ? (
               <p className="mt-3 max-w-xl text-xs text-[#FB7185]">{briefingError}</p>
             ) : (
-              <p className="mt-3 max-w-2xl whitespace-pre-line text-xs leading-5 text-[#CBD5E1]">
-                {briefing?.briefing ||
-                  "Generate a live AI briefing from incident, fleet and AI telemetry."}
-              </p>
+              <>
+                <p className="mt-3 max-w-2xl whitespace-pre-line text-xs leading-5 text-[#CBD5E1]">
+                  {briefing?.briefing ||
+                    "Generate a live AI briefing from incident, fleet and AI telemetry."}
+                </p>
+                {briefing?.generated_at && (
+                  <p className="mt-1 text-[10px] text-[#64748B]">
+                    Generated {new Date(briefing.generated_at).toLocaleString()}
+                  </p>
+                )}
+              </>
             )}
 
             <div className="mt-4 flex flex-wrap gap-2">
@@ -762,7 +765,7 @@ export default function OverviewDashboard({
                 className="btn-ghost px-3 py-2.5 text-xs disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${briefingLoading ? "animate-spin" : ""}`} />
-                Refresh AI
+                {briefing ? "Refresh AI briefing" : "Generate AI briefing"}
               </button>
             </div>
 

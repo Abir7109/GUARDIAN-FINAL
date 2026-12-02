@@ -18,7 +18,7 @@ object GuardConstants {
 
     const val TRIGGER_COOLDOWN_MS = 60_000L
     const val ROUTINE_LOCATION_INTERVAL_MS = 180_000L
-    const val LOCATION_SHARING_INTERVAL_MS = 10_000L
+    const val LOCATION_SHARING_INTERVAL_MS = 15_000L
     const val LOCATION_TIMEOUT_MS = 12_000L
     const val MAX_PIN_ATTEMPTS = 5
     const val PIN_LOCKOUT_MS = 30_000L
@@ -29,6 +29,7 @@ object GuardConstants {
     const val EXTRA_LATITUDE = "guard_latitude"
     const val EXTRA_LONGITUDE = "guard_longitude"
     const val EXTRA_SENDER = "guard_sender"
+    const val EXTRA_SKIP_INITIAL_SMS = "guard_skip_initial_sms"
 
     // SMS/MMS apps stay in the notification path so RCS and SMS notifications
     // still trigger. GuardSmsReceiver supplies the real originating number for

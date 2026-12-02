@@ -28,7 +28,9 @@ object GuardEmergencyOrchestrator {
     ): ResponseResult {
         val app = context.applicationContext as? GuardianApplication
         val store = GuardRuntimeStore(context)
-        val validSender = sender?.takeIf { GuardSmsSender.isValidPhone(it) }
+        val validSender = sender
+            ?.takeIf { GuardSmsSender.isValidPhone(it) }
+            ?.takeIf { !GuardSmsSender.isOwnNumber(context, it) }
 
         val incidentId = store.recentIncidentId() ?: run {
             try {
@@ -165,7 +167,11 @@ object GuardEmergencyOrchestrator {
             app?.guardPreferencesRepository?.setLastTriggerSender(validSender)
         }
         if (!incidentId.isNullOrBlank()) {
-            GuardServiceController.startLocationSharing(context, validSender.orEmpty())
+            GuardServiceController.startLocationSharing(
+                context,
+                validSender.orEmpty(),
+                skipInitialSms = autoReplySent || smsSent,
+            )
         }
 
         var contactsAlerted = 0
@@ -177,6 +183,7 @@ object GuardEmergencyOrchestrator {
                     source,
                     device,
                     location,
+                    excludePhone = validSender,
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Trusted contact alerts failed", e)

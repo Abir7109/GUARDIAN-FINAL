@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -66,6 +67,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -227,7 +229,7 @@ fun GuardianAppRoot(
             .fillMaxSize()
             .background(WarmIvory),
     ) {
-        val useRail = maxWidth >= 720.dp
+        val useRail = maxWidth >= 600.dp
 
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
@@ -236,7 +238,7 @@ fun GuardianAppRoot(
                 snackbarHost = {
                     SnackbarHost(
                         hostState = snackbarHostState,
-                        modifier = Modifier.padding(bottom = if (showTopChrome && !useRail) 96.dp else 0.dp),
+                        modifier = Modifier.padding(bottom = if (showTopChrome && !useRail) 116.dp else 0.dp),
                     ) { data ->
                         Surface(
                             modifier = Modifier.padding(horizontal = 18.dp),
@@ -298,7 +300,7 @@ fun GuardianAppRoot(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        Box(modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+                        Box(modifier = Modifier.widthIn(max = if (useRail) 840.dp else 760.dp).fillMaxSize()) {
                             NavHost(
                                 navController = navController,
                                 startDestination = GuardianRoutes.HOME,
@@ -308,6 +310,7 @@ fun GuardianAppRoot(
                                         state = state,
                                         onOpenEmergency = { navigateTop(GuardianRoutes.EMERGENCY) },
                                         onOpenIncident = { id -> navController.navigate(GuardianRoutes.incidentDetail(id)) },
+                                        onOpenAssistant = { navigateTop(GuardianRoutes.ASSISTANT) },
                                         onOpenContacts = { navController.navigate(GuardianRoutes.CONTACTS) },
                                         onOpenGuardSetup = { navController.navigate(GuardianRoutes.GUARD_SETUP) },
                                         onOpenGuard = { navController.navigate(GuardianRoutes.GUARD) },
@@ -319,6 +322,7 @@ fun GuardianAppRoot(
                                         state = state,
                                         viewModel = viewModel,
                                         onIncidentCreated = { id -> navController.navigate(GuardianRoutes.incidentDetail(id)) },
+                                        onOpenIncident = { id -> navController.navigate(GuardianRoutes.incidentDetail(id)) },
                                     )
                                 }
                                 composable(GuardianRoutes.ACTIVITY) {
@@ -440,15 +444,15 @@ private fun WellnessFloatingCharcoalDock(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
+                .heightIn(min = 66.dp)
                 .shadow(elevation = 4.dp, shape = dockShape, ambientColor = SoftShadow, spotColor = SoftShadow),
             shape = dockShape,
             color = SoftCharcoal,
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
@@ -535,7 +539,7 @@ private fun WellnessNavBarItem(
     )
     Column(
         modifier = modifier
-            .height(54.dp)
+            .heightIn(min = 54.dp)
             .clip(RoundedCornerShape(24.dp))
             .semantics { selected = isSelected }
             .clickable(
@@ -544,7 +548,8 @@ private fun WellnessNavBarItem(
                 role = Role.Tab,
                 onClick = onClick,
             )
-            .testTag("nav_${tab.route}"),
+            .testTag("nav_${tab.route}")
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -562,6 +567,7 @@ private fun WellnessNavBarItem(
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
             color = tint,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             softWrap = false,
         )
     }

@@ -35,6 +35,7 @@ class GuardLocationSharingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var loopJob: Job? = null
     private var sender: String = ""
+    private var skipInitialSms: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -45,6 +46,8 @@ class GuardLocationSharingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         sender = intent?.getStringExtra(GuardConstants.EXTRA_SENDER) ?: sender
         if (!GuardSmsSender.isValidPhone(sender)) sender = ""
+        skipInitialSms =
+            intent?.getBooleanExtra(GuardConstants.EXTRA_SKIP_INITIAL_SMS, false) ?: skipInitialSms
         if (loopJob == null) {
             loopJob = scope.launch { shareLoop() }
         }
@@ -61,17 +64,24 @@ class GuardLocationSharingService : Service() {
             return
         }
         val start = SystemClock.elapsedRealtime()
+        var iteration = 0
+        var smsUpdates = 0
         while (scope.isActive) {
             val location = GuardLocationHelper.getCurrentLocation(this)
             if (location != null) {
                 val uploaded = GuardLocationUploader.upload(this, location, "emergency")
-                val smsSent = if (sender.isNotBlank()) {
+                val smsDue = sender.isNotBlank() &&
+                    smsUpdates < MAX_SMS_UPDATES &&
+                    (if (iteration == 0) !skipInitialSms else iteration % SMS_EVERY_N_LOOPS == 0)
+                val smsSent = if (smsDue) {
                     val message = buildString {
                         appendLine("Guardian location update:")
                         appendLine("https://maps.google.com/?q=${location.latitude},${location.longitude}")
                         append("Accuracy: ${location.accuracy.toInt()}m")
                     }
-                    GuardSmsSender.send(this, sender, message)
+                    GuardSmsSender.send(this, sender, message).also { sent ->
+                        if (sent) smsUpdates += 1
+                    }
                 } else {
                     false
                 }
@@ -99,6 +109,7 @@ class GuardLocationSharingService : Service() {
                 Log.w(TAG, "Waiting for a location fix")
                 updateNotification("Waiting for location fix")
             }
+            iteration += 1
             if (SystemClock.elapsedRealtime() - start > MAX_DURATION_MS) {
                 break
             }
@@ -155,5 +166,7 @@ class GuardLocationSharingService : Service() {
     companion object {
         private const val TAG = "GuardLocationShare"
         private const val MAX_DURATION_MS = 5 * 60 * 1000L
+        private const val SMS_EVERY_N_LOOPS = 4
+        private const val MAX_SMS_UPDATES = 5
     }
 }

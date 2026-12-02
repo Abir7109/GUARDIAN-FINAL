@@ -87,8 +87,11 @@ class IncidentSyncWorker(
                     }
                 }
                 UserPreferencesRepository(applicationContext).setLastSync(System.currentTimeMillis())
-                if (prefs.notifySync && doneIds.isNotEmpty()) {
-                    SyncNotifier.notifySynced(applicationContext, doneIds.size)
+                val notifyableDone = pending.count {
+                    it.clientEventId in doneSet && it.entityType in NOTIFYABLE_TYPES
+                }
+                if (prefs.notifySync && notifyableDone > 0) {
+                    SyncNotifier.notifySynced(applicationContext, notifyableDone)
                 }
                 Result.success()
             } else {
@@ -117,6 +120,12 @@ class IncidentSyncWorker(
 
     companion object {
         private const val WORK_NAME = "guardian_outbox_sync"
+        private val NOTIFYABLE_TYPES = setOf(
+            "incident_upsert",
+            "incident_case_file",
+            "incident_event",
+            "checklist_toggle",
+        )
 
         fun enqueue(context: Context) {
             runCatching {

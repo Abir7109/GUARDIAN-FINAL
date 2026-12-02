@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.PhoneLocked
@@ -37,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.BilingualStrings
 import com.example.ui.theme.ButterYellow
+import com.example.ui.theme.ButterYellowSoft
 import com.example.ui.theme.GuardianCard
 import com.example.ui.theme.OnCharcoal
 import com.example.ui.theme.OrganicEditorialCard
@@ -63,12 +66,14 @@ fun HomeScreen(
     state: GuardianMainUiState,
     onOpenEmergency: () -> Unit,
     onOpenIncident: (String) -> Unit,
+    onOpenAssistant: () -> Unit,
     onOpenContacts: () -> Unit,
     onOpenGuardSetup: () -> Unit,
     onOpenGuard: () -> Unit,
     onSyncNow: () -> Unit,
 ) {
     val bn = state.prefs.language == "bn"
+    val activeIncident = state.activeIncident
 
     LazyColumn(
         modifier = Modifier
@@ -117,6 +122,94 @@ fun HomeScreen(
 
         item {
             OrganicEditorialCard(
+                modifier = Modifier.testTag("home_ai_duty_officer_card"),
+                containerColor = ButterYellowSoft,
+                blobColor = ButterYellow,
+                accentShapeColor = SageGreen,
+                onClick = {
+                    if (activeIncident != null) onOpenIncident(activeIncident.id) else onOpenAssistant()
+                },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        text = "GUARDIAN AI",
+                        color = SoftCharcoal,
+                        backgroundColor = SoftCreamSurface,
+                    )
+                    Surface(
+                        modifier = Modifier.size(38.dp),
+                        shape = CircleShape,
+                        color = SoftCreamSurface,
+                        border = BorderStroke(1.dp, SoftOutline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = SoftCharcoal,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = if (activeIncident != null) {
+                        if (bn) "এআই ডিউটি অফিসার প্রস্তুত" else "Your AI duty officer is ready"
+                    } else {
+                        if (bn) "এআই ডিউটি অফিসার" else "AI duty officer"
+                    },
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (activeIncident != null) {
+                        if (bn) {
+                            "সোর্সসহ পরবর্তী ধাপ, জিডি প্রস্তুতি ও অভিযোগের খসড়া দেখুন: ${activeIncident.title}"
+                        } else {
+                            "Open cited next steps, GD readiness, and a draft complaint for \"${activeIncident.title}\"."
+                        }
+                    } else {
+                        if (bn) {
+                            "ফোন চুরি, ছিনতাই বা সিম বদলের পর এখনই কী করবেন — সোর্সসহ ধাপে ধাপে জিজ্ঞাসা করুন।"
+                        } else {
+                            "Ask what to do right now after theft, snatching, or a SIM swap — with cited steps."
+                        }
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = {
+                        if (activeIncident != null) onOpenIncident(activeIncident.id) else onOpenAssistant()
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("home_ai_primary_btn"),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (activeIncident != null) {
+                            if (bn) "এআই রেসপন্স প্ল্যান খুলুন" else "Open AI response plan"
+                        } else {
+                            if (bn) "এআই-কে জিজ্ঞাসা করুন" else "Ask Guardian AI"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+
+        item {
+            OrganicEditorialCard(
                 modifier = Modifier.testTag("home_emergency_card"),
                 containerColor = PastelPinkSoft,
                 blobColor = PastelPink,
@@ -160,7 +253,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = onOpenEmergency,
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("home_activate_emergency_btn"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("home_activate_emergency_btn"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                 ) {

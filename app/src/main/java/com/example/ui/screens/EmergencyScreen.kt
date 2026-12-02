@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.LocationOn
@@ -88,6 +91,7 @@ fun EmergencyScreen(
     state: GuardianMainUiState,
     viewModel: GuardianViewModel,
     onIncidentCreated: (String) -> Unit,
+    onOpenIncident: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val bn = state.prefs.language == "bn"
@@ -153,6 +157,7 @@ fun EmergencyScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(WarmIvory)
+            .imePadding()
             .testTag("emergency_list"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -192,7 +197,7 @@ fun EmergencyScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = { showCall999Confirm = true },
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("dial_999_button"),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dial_999_button"),
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                     ) {
@@ -204,7 +209,7 @@ fun EmergencyScreen(
                         onClick = {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://gd.police.gov.bd/")))
                         },
-                        modifier = Modifier.weight(1f).height(48.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.3f)),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = SoftCreamSurface),
@@ -212,6 +217,55 @@ fun EmergencyScreen(
                         Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Online GD", color = SoftCharcoal)
+                    }
+                }
+            }
+        }
+
+        state.activeIncident?.let { active ->
+            item {
+                OrganicEditorialCard(
+                    containerColor = ButterYellowSoft,
+                    blobColor = ButterYellow,
+                    accentShapeColor = SageGreen,
+                    onClick = { onOpenIncident(active.id) },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        StatusPill(
+                            text = "GUARDIAN AI",
+                            color = SoftCharcoal,
+                            backgroundColor = SoftCreamSurface,
+                        )
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = SoftCharcoal)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (bn) "এআই রেসপন্স প্ল্যান উপলব্ধ" else "AI response plan available",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (bn) {
+                            "সোর্সসহ পরবর্তী ধাপ ও জিডি খসড়া দেখুন: ${active.title}"
+                        } else {
+                            "Open cited next steps and the draft GD for \"${active.title}\"."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { onOpenIncident(active.id) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                    ) {
+                        Text(if (bn) "এআই প্ল্যান খুলুন" else "Open AI response plan")
                     }
                 }
             }
@@ -318,7 +372,7 @@ fun EmergencyScreen(
                         val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
                         if (hasFine) tryReadLastLocation() else locationLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
                     },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.25f)),
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -337,7 +391,7 @@ fun EmergencyScreen(
                 Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = { showActivateConfirm = true },
-                    modifier = Modifier.fillMaxWidth().height(54.dp).testTag("activate_theft_mode_button"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("activate_theft_mode_button"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                 ) {
@@ -389,7 +443,7 @@ fun EmergencyScreen(
                 Spacer(Modifier.height(12.dp))
                 OutlinedButton(
                     onClick = { showShareContactDialog = true },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.25f)),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = SoftCreamSurface),

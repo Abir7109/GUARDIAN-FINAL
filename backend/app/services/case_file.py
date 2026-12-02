@@ -20,6 +20,7 @@ from app.models.entities import (
     ProtectionChecklist,
     ReportDraft,
     User,
+    UserProfile,
 )
 from app.services.audit import record_audit
 
@@ -42,7 +43,11 @@ def _latest_location(incident: Incident) -> Optional[IncidentLocation]:
 def decrypt_incident_coordinates(incident: Incident) -> Optional[dict[str, Any]]:
     """Decrypt the latest consented coordinates for authorized admin views only."""
     location = _latest_location(incident)
-    if location is None or not location.coordinates_encrypted:
+    if (
+        location is None
+        or not location.coordinates_encrypted
+        or not location.consent_granted
+    ):
         return None
     raw = decrypt_sensitive(location.coordinates_encrypted)
     if not raw:
@@ -256,6 +261,17 @@ async def enhance_case_file(
     try:
         incident = db.get(Incident, incident_id)
         if incident is None or incident.deleted_at is not None:
+            return None
+        owner_profile = (
+            db.query(UserProfile)
+            .filter(UserProfile.user_id == incident.user_id)
+            .first()
+        )
+        if owner_profile is None or not owner_profile.consent_ai_processing:
+            logger.info(
+                "Skipping AI case-file enhancement for incident %s: owner AI consent disabled",
+                incident_id,
+            )
             return None
         if not force and _has_current_ai_enhancement(db, incident_id):
             return latest_case_file(db, incident_id).id  # type: ignore[union-attr]

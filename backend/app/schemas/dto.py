@@ -280,6 +280,30 @@ class AIChatResponse(BaseModel):
     uncertainty_notice: Optional[str] = None
 
 
+class ClaimVerificationRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+
+class VerifiedClaim(BaseModel):
+    claim: str
+    entities: list[str]
+
+
+class UnsupportedClaim(BaseModel):
+    claim: str
+    entities: list[str]
+    reason: str
+
+
+class ClaimVerificationResponse(BaseModel):
+    verified_claims: list[VerifiedClaim]
+    unsupported_claims: list[UnsupportedClaim]
+    citations_used: list[CitationItem]
+    coverage: float
+    checked_entities: int
+    disclaimer: str
+
+
 class AIActionPlanRequest(BaseModel):
     incident_id: Optional[str] = None
     language: Literal["en", "bn"] = "en"
@@ -307,6 +331,123 @@ class AIActionPlanResponse(BaseModel):
     missing_information: list[str]
     disclaimer: str
     generated_at: datetime
+
+
+class IncidentAgentRequest(BaseModel):
+    incident_id: str = Field(min_length=1)
+    query: Optional[str] = Field(default=None, max_length=500)
+    language: Literal["en", "bn", "auto"] = "auto"
+    include_guard_context: bool = True
+
+
+class IncidentAgentTimelineItem(BaseModel):
+    timestamp: datetime
+    event_type: str
+    note: str
+    actor_role: str = "user"
+
+
+class IncidentAgentReadiness(BaseModel):
+    score: int
+    level: Literal["low", "medium", "high"]
+    observed: list[str]
+    missing: list[str]
+    rule_trace: list[dict[str, Any]]
+
+
+class IncidentAgentAction(BaseModel):
+    key: str
+    title: str
+    detail: str
+    priority: Literal["critical", "high", "medium"]
+    timeframe: str
+    completed: bool = False
+    requires_confirmation: bool = True
+
+
+class IncidentAgentGuardContext(BaseModel):
+    device_id: str
+    label: str
+    armed: bool
+    lockdown_active: bool
+    sim_state: Optional[str] = None
+    battery_percent: Optional[int] = None
+    network_type: Optional[str] = None
+    last_seen_at: Optional[datetime] = None
+    location_sharing: bool
+    location_age_seconds: Optional[int] = None
+    latest_events: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class IncidentAgentToolTrace(BaseModel):
+    tool: str
+    status: str
+    detail: Optional[str] = None
+
+
+class IncidentAgentResponse(BaseModel):
+    incident_id: str
+    language: str
+    summary: str
+    timeline: list[IncidentAgentTimelineItem]
+    readiness: IncidentAgentReadiness
+    missing_info: list[str]
+    next_actions: list[IncidentAgentAction]
+    draft: str
+    citations: list[CitationItem]
+    tool_trace: list[IncidentAgentToolTrace]
+    confidence: Literal["low", "medium", "high"]
+    requires_confirmation: bool = True
+    grounded: bool
+    used_fallback: bool
+    provider_used: str
+    model_used: str
+    guard_context: Optional[IncidentAgentGuardContext] = None
+    disclaimer: str
+    generated_at: datetime
+
+
+class EmergencyBriefAction(BaseModel):
+    key: str
+    title: str
+    detail: str
+    priority: Literal["critical", "high", "medium"]
+    timeframe: str
+    requires_confirmation: bool = True
+
+
+class EmergencyBriefEvidence(BaseModel):
+    label: str
+    value: str
+
+
+class EmergencyBriefFreshness(BaseModel):
+    events_age_seconds: Optional[int] = None
+    location_age_seconds: Optional[int] = None
+    device_seen_age_seconds: Optional[int] = None
+    case_file_age_seconds: Optional[int] = None
+
+
+class EmergencyBriefResponse(BaseModel):
+    incident_id: Optional[str] = None
+    device_id: Optional[str] = None
+    device_label: Optional[str] = None
+    severity: Literal["low", "medium", "high", "critical"]
+    confidence: Literal["low", "medium", "high"]
+    summary: str
+    bullets: list[str]
+    missing_information: list[str]
+    recommended_actions: list[EmergencyBriefAction]
+    evidence: list[EmergencyBriefEvidence]
+    sources: list[CitationItem]
+    data_freshness: EmergencyBriefFreshness
+    used_fallback: bool
+    summary_cached: bool = False
+    provider_used: str
+    model_used: str
+    grounded: bool
+    generated_at: datetime
+    disclaimer: str
 
 
 class AIExtractRequest(BaseModel):

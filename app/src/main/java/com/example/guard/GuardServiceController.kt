@@ -46,9 +46,10 @@ object GuardServiceController {
         }
     }
 
-    fun startLocationSharing(context: Context, sender: String) {
+    fun startLocationSharing(context: Context, sender: String, skipInitialSms: Boolean = false) {
         val intent = Intent(context, GuardLocationSharingService::class.java)
             .putExtra(GuardConstants.EXTRA_SENDER, sender)
+            .putExtra(GuardConstants.EXTRA_SKIP_INITIAL_SMS, skipInitialSms)
         startService(context, intent, "location sharing")
     }
 

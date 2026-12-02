@@ -19,10 +19,14 @@ import com.example.data.remote.AiChatReq
 import com.example.data.remote.AuthLoginReq
 import com.example.data.remote.AuthRegisterReq
 import com.example.data.remote.GuardianApiService
+import com.example.data.remote.IncidentAgentReq
 import com.example.data.remote.ReportDraftReq
 import com.example.data.remote.SyncBatchReq
 import com.example.data.remote.SyncOutboxItemDto
 import com.example.data.sync.IncidentSyncWorker
+import com.example.domain.IncidentDossier
+import com.example.domain.IncidentDossierAction
+import com.example.domain.IncidentDossierCitation
 import com.example.domain.LocalActionPlan
 import com.example.domain.LocalActionPlanStep
 import com.example.domain.LocalSecurityEngine
@@ -581,6 +585,100 @@ class GuardianRepository(
             }
         }
         return localEngine.buildActionPlan(incident, checklist, language == "bn")
+    }
+
+    suspend fun getIncidentDossier(
+        incident: IncidentEntity,
+        language: String,
+        query: String? = null,
+    ): IncidentDossier {
+        val prefs = prefsFlow.first()
+        val checklist = checklistFlow.first()
+        val serverId = incident.serverId
+        if (prefs.consentAi && prefs.accessToken.isNotBlank() && serverId != null) {
+            try {
+                val resp = api.buildIncidentDossier(
+                    "Bearer ${prefs.accessToken}",
+                    IncidentAgentReq(
+                        incidentId = serverId,
+                        query = query?.trim()?.takeIf { it.isNotBlank() },
+                        language = language,
+                        includeGuardContext = true,
+                    ),
+                )
+                val body = resp.body()
+                if (resp.isSuccessful && body != null) {
+                    return IncidentDossier(
+                        summary = body.summary,
+                        readinessScore = body.readiness.score,
+                        readinessLevel = body.readiness.level,
+                        missingInformation = body.missingInfo,
+                        actions = body.nextActions.map {
+                            IncidentDossierAction(
+                                key = it.key,
+                                title = it.title,
+                                detail = it.detail,
+                                priority = it.priority,
+                                timeframe = it.timeframe,
+                                completed = it.completed,
+                            )
+                        },
+                        draft = body.draft,
+                        citations = body.citations.map {
+                            IncidentDossierCitation(
+                                title = it.title,
+                                publisher = it.publisher,
+                                sourceUrl = it.sourceUrl,
+                                lastVerified = it.lastVerified,
+                                excerpt = it.excerpt,
+                            )
+                        },
+                        confidence = body.confidence,
+                        grounded = body.grounded,
+                        usedFallback = body.usedFallback,
+                        provider = "${body.providerUsed} (${body.modelUsed})",
+                        disclaimer = body.disclaimer,
+                        offline = false,
+                    )
+                }
+            } catch (_: Exception) {
+                // Fall through to the deterministic on-device dossier
+            }
+        }
+        val bn = language == "bn"
+        val eventCount = db.incidentDao().getEventsForIncident(incident.id).size
+        val assessment = localEngine.assessIncident(incident, checklist, eventCount, bn)
+        val plan = localEngine.buildActionPlan(incident, checklist, bn)
+        val draft = localEngine.buildReportDraft(incident, checklist, bn)
+        val level = when {
+            assessment.readinessScore >= 75 -> "high"
+            assessment.readinessScore >= 45 -> "medium"
+            else -> "low"
+        }
+        return IncidentDossier(
+            summary = plan.headline,
+            readinessScore = assessment.readinessScore,
+            readinessLevel = level,
+            missingInformation = (assessment.missingInformation + plan.missingInformation).distinct(),
+            actions = plan.steps.map {
+                IncidentDossierAction(
+                    key = it.key,
+                    title = it.title,
+                    detail = it.detail,
+                    priority = it.priority,
+                    timeframe = it.timeframe,
+                    completed = it.completed,
+                )
+            },
+            draft = draft,
+            citations = emptyList(),
+            confidence = "low",
+            grounded = plan.grounded,
+            usedFallback = true,
+            provider = "on-device",
+            disclaimer = plan.disclaimer,
+            offline = true,
+        )
     }
 
     suspend fun pushPendingNow(): String {

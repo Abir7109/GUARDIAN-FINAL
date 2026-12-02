@@ -231,7 +231,15 @@ class HybridRAGPipeline:
         else:
             scored.sort(key=lambda x: x.hybrid_score, reverse=True)
 
-        top = scored[:top_k]
+        top: list[RetrievedChunk] = []
+        seen_doc_ids: set[str] = set()
+        for item in scored:
+            if item.doc_id in seen_doc_ids:
+                continue
+            seen_doc_ids.add(item.doc_id)
+            top.append(item)
+            if len(top) >= top_k:
+                break
         # Strict grounding threshold: require strong BM25 term match (> 0.9) OR dense semantic overlap (> 0.25) with BM25 > 0.2
         grounded = bool(top and (top[0].bm25_score > 0.9 or (top[0].dense_score > 0.25 and top[0].bm25_score > 0.2)))
         return {

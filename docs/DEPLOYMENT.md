@@ -67,7 +67,7 @@ Release builds are minified, resource-shrunk, signed, and point at HTTPS by defa
 ```
 - Keystore: place `my-upload-key.jks` in the repo root (gitignored) and add these to `local.properties`:
   ```properties
-  guardian.keystore.path=E:/GUARDIAN/my-upload-key.jks
+  guardian.keystore.path=path/to/my-upload-key.jks
   guardian.keystore.storePassword=...
   guardian.keystore.keyAlias=upload
   guardian.keystore.keyPassword=...

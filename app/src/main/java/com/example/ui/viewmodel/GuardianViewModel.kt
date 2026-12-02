@@ -15,6 +15,7 @@ import com.example.data.local.SyncOutboxEntity
 import com.example.data.local.TrustedContactEntity
 import com.example.data.local.UserSessionPrefs
 import com.example.domain.ExplainableAssessment
+import com.example.domain.IncidentDossier
 import com.example.domain.LocalActionPlan
 import com.example.domain.PdfReportExporter
 import com.example.security.KeystoreCryptoManager
@@ -99,6 +100,12 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     private val _actionPlanLoading = MutableStateFlow(false)
     val actionPlanLoading: StateFlow<Boolean> = _actionPlanLoading.asStateFlow()
+
+    private val _incidentDossier = MutableStateFlow<IncidentDossier?>(null)
+    val incidentDossier: StateFlow<IncidentDossier?> = _incidentDossier.asStateFlow()
+
+    private val _incidentDossierLoading = MutableStateFlow(false)
+    val incidentDossierLoading: StateFlow<Boolean> = _incidentDossierLoading.asStateFlow()
 
     fun clearBanner() {
         _statusBanner.value = null
@@ -209,6 +216,26 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             _actionPlan.value = repo.getActionPlan(incident, uiState.value.prefs.language)
             _actionPlanLoading.value = false
         }
+    }
+
+    fun loadIncidentDossier(incident: IncidentEntity, query: String? = null) {
+        viewModelScope.launch {
+            _incidentDossierLoading.value = true
+            _incidentDossier.value = null
+            try {
+                _incidentDossier.value = repo.getIncidentDossier(
+                    incident = incident,
+                    language = uiState.value.prefs.language,
+                    query = query,
+                )
+            } finally {
+                _incidentDossierLoading.value = false
+            }
+        }
+    }
+
+    fun clearIncidentDossier() {
+        _incidentDossier.value = null
     }
 
     fun decryptContactPhone(encrypted: String): String = KeystoreCryptoManager.decrypt(encrypted)

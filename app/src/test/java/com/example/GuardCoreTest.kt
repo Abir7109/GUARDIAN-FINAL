@@ -373,6 +373,27 @@ class GuardCoreTest {
             "com.samsung.android.lool",
             GuardOemCompat.autostartIntentsFor("samsung", "samsung").first().component?.packageName,
         )
+        assertEquals(
+            "com.hihonor.systemmanager",
+            GuardOemCompat.autostartIntentsFor("HONOR", "HONOR").first().component?.packageName,
+        )
+        assertEquals(
+            "com.transsion.phonemaster",
+            GuardOemCompat.autostartIntentsFor("Infinix", "Infinix").first().component?.packageName,
+        )
+        assertEquals(
+            "com.transsion.phonemaster",
+            GuardOemCompat.autostartIntentsFor("TECNO", "TECNO").first().component?.packageName,
+        )
+        assertEquals(
+            "com.meizu.safe",
+            GuardOemCompat.autostartIntentsFor("Meizu", "Meizu").first().component?.packageName,
+        )
+        assertEquals(
+            "com.letv.android.letvsafe",
+            GuardOemCompat.autostartIntentsFor("Letv", "Letv").first().component?.packageName,
+        )
+        assertTrue(GuardOemCompat.autostartIntentsFor("Google", "Pixel").isEmpty())
         assertTrue(GuardOemCompat.autostartIntentsFor("unknown", "unknown").isEmpty())
     }
 }

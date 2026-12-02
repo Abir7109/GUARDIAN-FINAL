@@ -16,6 +16,7 @@ object GuardContactAlerter {
         source: GuardTriggerSource,
         device: GuardDeviceInfo,
         location: Location?,
+        excludePhone: String? = null,
     ): Int {
         val app = context.applicationContext as? GuardianApplication ?: return 0
         val contacts = try {
@@ -25,9 +26,18 @@ object GuardContactAlerter {
             return 0
         }
         var sent = 0
+        val alreadySent = mutableSetOf<String>()
         contacts.filter { it.notifySmsConsent }.forEach { contact ->
             val phone = KeystoreCryptoManager.decrypt(contact.phoneEncrypted)
             if (!GuardSmsSender.isValidPhone(phone)) return@forEach
+            if (excludePhone != null && GuardSmsSender.sameNumber(phone, excludePhone)) {
+                return@forEach
+            }
+            if (GuardSmsSender.isOwnNumber(context, phone)) {
+                return@forEach
+            }
+            val digits = phone.filter(Char::isDigit).takeLast(10)
+            if (!alreadySent.add(digits)) return@forEach
             val message = buildMessage(source, device, location)
             if (GuardSmsSender.send(context, phone, message)) {
                 sent += 1

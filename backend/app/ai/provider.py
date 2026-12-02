@@ -22,8 +22,13 @@ STRICT RULES:
 
 
 def redact_sensitive_fields(text: str) -> str:
-    """Mask 15-digit IMEIs and exact lat/lng decimals before sending text to external LLMs."""
+    """Mask IMEIs, BD phone numbers, and exact lat/lng decimals before external LLM calls."""
     masked = re.sub(r"\b(\d{11})(\d{4})\b", r"***********\2", text)
+    masked = re.sub(
+        r"(?<!\d)(?:\+?880|0)1[3-9]\d{8}(?!\d)",
+        "[PHONE REDACTED]",
+        masked,
+    )
     masked = re.sub(r"(-?\d{1,2}\.\d{3})\d+", r"\1***", masked)
     return masked
 

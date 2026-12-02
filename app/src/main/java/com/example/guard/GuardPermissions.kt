@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 data class GuardPermissionState(
     val smsReceive: Boolean = false,
     val smsSend: Boolean = false,
+    val readPhoneState: Boolean = false,
     val fineLocation: Boolean = false,
     val deviceLocationEnabled: Boolean = false,
     val backgroundLocation: Boolean = false,
@@ -30,7 +31,7 @@ data class GuardPermissionState(
     val secureLock: Boolean = false,
 ) {
     val coreReady: Boolean
-        get() = smsReceive && smsSend && fineLocation && notifications
+        get() = smsReceive && smsSend && readPhoneState && fineLocation && notifications
 
     val lockdownReady: Boolean
         get() = secureLock && deviceAdmin
@@ -41,6 +42,7 @@ object GuardPermissions {
         return GuardPermissionState(
             smsReceive = hasPermission(context, Manifest.permission.RECEIVE_SMS),
             smsSend = hasPermission(context, Manifest.permission.SEND_SMS),
+            readPhoneState = hasPermission(context, Manifest.permission.READ_PHONE_STATE),
             fineLocation = hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION),
             deviceLocationEnabled = GuardLocationHelper.isLocationEnabled(context),
             backgroundLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

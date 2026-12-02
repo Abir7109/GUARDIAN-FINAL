@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -151,7 +153,7 @@ fun ActivityScreen(
                     }
                     Button(
                         onClick = onSyncNow,
-                        modifier = Modifier.height(48.dp).testTag("sync_now_button"),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("sync_now_button"),
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                     ) {
@@ -264,6 +266,7 @@ fun AssistantScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(WarmIvory)
+            .imePadding()
             .padding(
                 start = 16.dp,
                 end = 16.dp,

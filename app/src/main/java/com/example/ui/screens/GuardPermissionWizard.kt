@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -135,6 +137,17 @@ internal fun GuardPermissionWizard(
                 granted = permissions.smsSend,
                 usesRuntimeDialog = true,
                 action = { requestRuntime(arrayOf(Manifest.permission.SEND_SMS)) },
+            ),
+        )
+        add(
+            GuardPermissionStep(
+                icon = Icons.Outlined.Phone,
+                title = if (bn) "ফোন নম্বর অ্যাক্সেস" else "Phone number access",
+                why = if (bn) "নিজের নম্বরে জরুরি SMS পাঠানো এড়াতে সহায়তা করে।" else "Lets Guardian avoid sending emergency SMS to your own number.",
+                tier = GuardPermissionTier.REQUIRED,
+                granted = permissions.readPhoneState,
+                usesRuntimeDialog = true,
+                action = { requestRuntime(arrayOf(Manifest.permission.READ_PHONE_STATE)) },
             ),
         )
         add(
@@ -452,7 +465,7 @@ internal fun GuardPermissionWizard(
                 when {
                     current.granted && !isLastStep(safeIndex, steps) -> Button(
                         onClick = { index = (safeIndex + 1).coerceAtMost(steps.lastIndex) },
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SoftCharcoal,
@@ -485,7 +498,7 @@ internal fun GuardPermissionWizard(
                     }
                     else -> Button(
                         onClick = current.action,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SoftCharcoal,
@@ -552,7 +565,7 @@ internal fun GuardPermissionWizard(
         Button(
             onClick = onContinue,
             enabled = continueEnabled,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
             shape = RoundedCornerShape(50),
             colors = ButtonDefaults.buttonColors(
                 containerColor = SoftCharcoal,
@@ -598,7 +611,7 @@ internal fun GuardPermissionWizard(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = if (bn) "ব্র্যান্ড সেটআপ" else "Brand setup",
+                        text = if (bn) "ব্যাকগ্রাউন্ড নির্ভরযোগ্যতা" else "Background reliability",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = TextPrimary,
@@ -618,7 +631,7 @@ internal fun GuardPermissionWizard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (bn) "ব্র্যান্ড সেটিংস খুলুন" else "Open brand settings",
+                        text = GuardOemCompat.settingsButtonLabel(bn),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

@@ -237,6 +237,40 @@ export interface AIChatResponse {
   uncertainty_notice?: string;
 }
 
+export interface VerifiedClaim {
+  claim: string;
+  entities: string[];
+}
+
+export interface UnsupportedClaim {
+  claim: string;
+  entities: string[];
+  reason: string;
+}
+
+export interface ClaimVerificationResponse {
+  verified_claims: VerifiedClaim[];
+  unsupported_claims: UnsupportedClaim[];
+  citations_used: AICitation[];
+  coverage: number;
+  checked_entities: number;
+  disclaimer: string;
+}
+
+export async function verifyClaims(
+  text: string,
+  token: string
+): Promise<ClaimVerificationResponse> {
+  return apiFetch<ClaimVerificationResponse>(
+    "/ai/verify-claims",
+    {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    },
+    token
+  );
+}
+
 export interface AIAssessment {
   assessment_type: string;
   gd_readiness_score: number;
@@ -332,6 +366,49 @@ export interface LiveMapResponse {
   emergencies: LiveMapEmergency[];
 }
 
+export interface EmergencyBriefFreshness {
+  events_age_seconds?: number;
+  device_seen_age_seconds?: number;
+  location_age_seconds?: number;
+  case_file_age_seconds?: number;
+}
+
+export interface EmergencyBriefAction {
+  key: string;
+  title: string;
+  detail: string;
+  priority: "critical" | "high" | "medium";
+  timeframe: string;
+  requires_confirmation: boolean;
+}
+
+export interface EmergencyBriefEvidence {
+  label: string;
+  value: string;
+}
+
+export interface EmergencyBriefResponse {
+  incident_id?: string | null;
+  device_id?: string | null;
+  device_label?: string | null;
+  severity: "low" | "medium" | "high" | "critical";
+  confidence: "low" | "medium" | "high";
+  summary: string;
+  bullets: string[];
+  missing_information: string[];
+  recommended_actions: EmergencyBriefAction[];
+  evidence: EmergencyBriefEvidence[];
+  data_freshness: EmergencyBriefFreshness;
+  sources: AICitation[];
+  grounded: boolean;
+  used_fallback: boolean;
+  summary_cached: boolean;
+  provider_used: string;
+  model_used: string;
+  generated_at: string;
+  disclaimer: string;
+}
+
 export interface CaseFileListItem {
   id: string;
   incident_id: string;
@@ -389,6 +466,79 @@ export interface CaseFileDetail {
     email?: string;
     name?: string;
   };
+}
+
+export interface IncidentAgentTimelineItem {
+  timestamp: string;
+  event_type: string;
+  note: string;
+  actor_role: string;
+}
+
+export interface IncidentAgentReadiness {
+  score: number;
+  level: "low" | "medium" | "high";
+  observed: string[];
+  missing: string[];
+  rule_trace: Array<{ rule: string; passed: boolean; weight: number }>;
+}
+
+export interface IncidentAgentAction {
+  key: string;
+  title: string;
+  detail: string;
+  priority: "critical" | "high" | "medium";
+  timeframe: string;
+  completed: boolean;
+  requires_confirmation: boolean;
+}
+
+export interface IncidentAgentGuardContext {
+  device_id: string;
+  label: string;
+  armed: boolean;
+  lockdown_active: boolean;
+  sim_state?: string;
+  battery_percent?: number;
+  network_type?: string;
+  last_seen_at?: string;
+  location_sharing: boolean;
+  location_age_seconds?: number;
+  latest_events: Array<{
+    event_type: string;
+    severity: string;
+    note: string;
+    source?: string;
+    occurred_at?: string;
+  }>;
+}
+
+export interface IncidentAgentToolTrace {
+  tool: string;
+  status: string;
+  detail?: string;
+}
+
+export interface IncidentAgentResponse {
+  incident_id: string;
+  language: string;
+  summary: string;
+  timeline: IncidentAgentTimelineItem[];
+  readiness: IncidentAgentReadiness;
+  missing_info: string[];
+  next_actions: IncidentAgentAction[];
+  draft: string;
+  citations: AICitation[];
+  tool_trace: IncidentAgentToolTrace[];
+  confidence: "low" | "medium" | "high";
+  requires_confirmation: boolean;
+  grounded: boolean;
+  used_fallback: boolean;
+  provider_used: string;
+  model_used: string;
+  guard_context?: IncidentAgentGuardContext;
+  disclaimer: string;
+  generated_at: string;
 }
 
 export interface GuardCommand {

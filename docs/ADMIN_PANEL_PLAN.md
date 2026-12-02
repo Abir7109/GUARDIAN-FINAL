@@ -691,11 +691,8 @@ backed up before any redesign changes.
 - Backup commit: `da783bb` (`feat: add fleet, review funnel and incident visuals to overview`).
 - Git tag: `ui-backup-pre-redesign` → `da783bb`.
 - Git branch: `backup/ui-pre-redesign` → `da783bb`.
-- Both tag and branch were pushed to the deployment remote
-  (`Abir7109/guardian-ai`) and to `origin` (`nishatkh/gurdian`).
-- Offline archive:
-  `C:\Users\Abir\AppData\Local\Temp\opencode\guardian-dashboard-ui-da783bb.zip`
-  (61.1 KB).
+- Both tag and branch were pushed to the deployment remote and to `origin`.
+- An offline archive was kept locally for rollback (not committed).
 - To restore the old UI:
   - `git checkout ui-backup-pre-redesign`, or
   - `git checkout backup/ui-pre-redesign`, or
@@ -876,9 +873,7 @@ AI observability view:
   - `da783bb` — add fleet, review funnel, and incident visuals;
   - `8f461ba` — redesign dashboard UI and wire AI copilot and briefing.
 - `8f461ba` contains 7 files changed, 1,357 insertions, 614 deletions.
-- Pushed to:
-  - `render` remote (`Abir7109/guardian-ai`) `main`;
-  - `origin` remote (`nishatkh/gurdian`) `main`.
+- Pushed to the deployment remote and `origin` `main`.
 - Backup branch/tag also pushed to both remotes.
 - Render dashboard deploy verified: live page chunk contains the new
   “Ask Guardian AI” UI.

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -122,6 +124,7 @@ fun GuardScreen(
     val missingAccess = listOf(
         permissions.smsReceive,
         permissions.smsSend,
+        permissions.readPhoneState,
         permissions.fineLocation,
         permissions.notifications,
         permissions.deviceLocationEnabled,
@@ -179,7 +182,8 @@ fun GuardScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmIvory),
+            .background(WarmIvory)
+            .imePadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -355,7 +359,7 @@ fun GuardScreen(
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = onOpenSetup,
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                     ) {
@@ -401,12 +405,12 @@ fun GuardScreen(
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { GuardOemCompat.openAutostartSettings(context) },
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                 ) {
                     Text(
-                        text = if (bn) "ব্র্যান্ড সেটিংস খুলুন" else "Open brand settings",
+                        text = GuardOemCompat.settingsButtonLabel(bn),
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -447,7 +451,7 @@ fun GuardScreen(
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = { viewModel.setTriggerKeyword(keyword) },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                 ) {
@@ -549,7 +553,7 @@ fun GuardScreen(
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { viewModel.updateSafeZoneToCurrentLocation() },
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = PowderBlue, contentColor = SoftCharcoal),
                 ) {
@@ -667,6 +671,7 @@ fun GuardSetupScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(WarmIvory)
+            .imePadding()
             .testTag("guard_setup_screen"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -814,7 +819,7 @@ fun GuardSetupScreen(
                                 }
                             },
                             enabled = pin.length == 4 && confirmPin.length == 4,
-                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                         ) {
@@ -834,7 +839,7 @@ fun GuardSetupScreen(
                 Button(
                     onClick = { viewModel.completeSetup(onDone) },
                     enabled = pinReady && accessReady,
-                    modifier = Modifier.fillMaxWidth().height(52.dp).testTag("guard_setup_finish"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("guard_setup_finish"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                 ) {
@@ -1037,7 +1042,7 @@ private fun GuardHeroCard(
             !settings.setupComplete || !settings.hasPin -> {
                 Button(
                     onClick = onSetup,
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("guard_open_setup"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("guard_open_setup"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                 ) {
@@ -1047,7 +1052,7 @@ private fun GuardHeroCard(
             alarmActive -> {
                 Button(
                     onClick = onStopAlarm,
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("guard_stop_alarm"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("guard_stop_alarm"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = WarmCoral, contentColor = OnCharcoal),
                 ) {
@@ -1059,7 +1064,7 @@ private fun GuardHeroCard(
             armed -> {
                 Button(
                     onClick = onDisarm,
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("guard_disarm_btn"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("guard_disarm_btn"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                 ) {
@@ -1071,7 +1076,7 @@ private fun GuardHeroCard(
             else -> {
                 Button(
                     onClick = onArm,
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("guard_arm_btn"),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("guard_arm_btn"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                 ) {

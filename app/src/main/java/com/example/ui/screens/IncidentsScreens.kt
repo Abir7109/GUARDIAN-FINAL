@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Report
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -57,17 +61,23 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.example.data.EvidenceLensProcessor
 import com.example.data.local.IncidentEntity
 import com.example.domain.BilingualStrings
+import com.example.domain.EvidenceLensExtraction
+import com.example.domain.EvidenceLensImeiStatus
+import com.example.domain.EvidenceLensParser
 import com.example.security.KeystoreCryptoManager
 import com.example.ui.theme.ButterYellow
 import com.example.ui.theme.ButterYellowSoft
@@ -98,6 +108,8 @@ import com.example.ui.viewmodel.GuardianMainUiState
 import com.example.ui.viewmodel.GuardianViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -255,6 +267,8 @@ fun IncidentDetailScreen(
     val evidence by viewModel.observeEvidence(incidentId).collectAsStateWithLifecycle(initialValue = emptyList())
     val actionPlan by viewModel.actionPlan.collectAsStateWithLifecycle()
     val actionPlanLoading by viewModel.actionPlanLoading.collectAsStateWithLifecycle()
+    val incidentDossier by viewModel.incidentDossier.collectAsStateWithLifecycle()
+    val incidentDossierLoading by viewModel.incidentDossierLoading.collectAsStateWithLifecycle()
 
     var revealImei by remember { mutableStateOf(false) }
     var newNote by remember { mutableStateOf("") }
@@ -283,8 +297,67 @@ fun IncidentDetailScreen(
     val assessment = remember(current, events.size) { viewModel.computeAssessment(current, events.size) }
     val timeFmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val evidenceLensProcessor = remember(context) { EvidenceLensProcessor(context) }
+    var evidenceLensUri by remember { mutableStateOf<Uri?>(null) }
+    var evidenceLensDisplayName by remember { mutableStateOf("Evidence Lens Photo") }
+    var evidenceLensExtraction by remember { mutableStateOf<EvidenceLensExtraction?>(null) }
+    var evidenceLensError by remember { mutableStateOf<String?>(null) }
+    var evidenceLensLoading by remember { mutableStateOf(false) }
+    var evidenceLensRequestId by remember { mutableStateOf<String?>(null) }
+    var evidenceLensJob by remember { mutableStateOf<Job?>(null) }
+
+    val evidenceLensPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+        onResult = { uri ->
+            if (uri != null) {
+                evidenceLensJob?.cancel()
+                evidenceLensUri = uri
+                evidenceLensDisplayName = "Evidence Lens (${uri.lastPathSegment ?: "image"})"
+                evidenceLensExtraction = null
+                evidenceLensError = null
+                evidenceLensLoading = true
+                evidenceLensRequestId = current.id
+                evidenceLensJob = scope.launch {
+                    val result = evidenceLensProcessor.recognize(uri)
+                    if (evidenceLensRequestId != current.id) return@launch
+                    result.onSuccess { extraction ->
+                        evidenceLensExtraction = extraction
+                        if (!extraction.hasText) {
+                            evidenceLensError = if (bn) {
+                                "এই ছবিতে পড়ার মতো লেখা পাওয়া যায়নি। ছবিটি প্রমাণ হিসেবে যোগ করতে পারেন।"
+                            } else {
+                                "No readable text found. You can still attach this photo as evidence."
+                            }
+                        }
+                    }.onFailure { error ->
+                        evidenceLensError = error.message ?: if (bn) {
+                            "ছবিটি পড়া যায়নি। অন্য ছবি চেষ্টা করুন।"
+                        } else {
+                            "Could not read this image. Try a clearer photo."
+                        }
+                    }
+                    evidenceLensLoading = false
+                }
+            }
+        },
+    )
+
+    LaunchedEffect(current.id) {
+        evidenceLensJob?.cancel()
+        evidenceLensJob = null
+        evidenceLensRequestId = null
+        evidenceLensUri = null
+        evidenceLensExtraction = null
+        evidenceLensError = null
+        evidenceLensLoading = false
+    }
+
     LaunchedEffect(current.id, bn) {
+        viewModel.clearIncidentDossier()
         viewModel.loadActionPlan(current)
+        viewModel.loadIncidentDossier(current)
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -296,10 +369,48 @@ fun IncidentDetailScreen(
         unfocusedTextColor = TextPrimary,
     )
 
+    val resetEvidenceLens: () -> Unit = {
+        evidenceLensJob = null
+        evidenceLensRequestId = null
+        evidenceLensUri = null
+        evidenceLensExtraction = null
+        evidenceLensError = null
+        evidenceLensLoading = false
+    }
+
+    val attachEvidenceLensOnly: () -> Unit = {
+        val uri = evidenceLensUri
+        if (uri != null) {
+            viewModel.attachEvidence(current.id, uri.toString(), evidenceLensDisplayName)
+            resetEvidenceLens()
+        }
+    }
+
+    val applyEvidenceLens: () -> Unit = {
+        val extraction = evidenceLensExtraction
+        val uri = evidenceLensUri
+        if (extraction != null && uri != null) {
+            val storedImei = EvidenceLensParser.normalizeImei(decryptedImei)
+            val canApplyImei = extraction.imei != null &&
+                (storedImei.isBlank() || extraction.imei == storedImei)
+            viewModel.updateIncident(
+                current.id,
+                current.description,
+                current.locationLabel,
+                extraction.brand ?: current.deviceBrand,
+                extraction.model ?: current.deviceModel,
+                if (canApplyImei) extraction.imei else null,
+            )
+            viewModel.attachEvidence(current.id, uri.toString(), evidenceLensDisplayName)
+            resetEvidenceLens()
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmIvory),
+            .background(WarmIvory)
+            .imePadding(),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
@@ -359,7 +470,7 @@ fun IncidentDetailScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { showEditDialog = true },
-                        modifier = Modifier.weight(1f).height(46.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.28f)),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = SoftCreamSurface),
@@ -369,7 +480,7 @@ fun IncidentDetailScreen(
                     if (current.status in setOf("draft", "active", "additional_info_requested")) {
                         Button(
                             onClick = { viewModel.transitionIncident(current.id, "submitted_for_review") },
-                            modifier = Modifier.weight(1f).height(46.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 46.dp),
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                         ) {
@@ -504,6 +615,117 @@ fun IncidentDetailScreen(
             }
         }
 
+        // Incident Agent dossier with cited summary and explicit fallback
+        item {
+            OrganicEditorialCard(
+                containerColor = SageGreenSoft,
+                blobColor = SageGreen,
+                accentShapeColor = ButterYellow,
+                dottedBorder = true,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = SoftCharcoal)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(if (bn) "ইনসিডেন্ট এজেন্ট ডসিয়ার" else "Incident Agent Dossier", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(
+                            if (bn) "প্রস্তুতি, ঘাটতি ও যাচাইকৃত সূত্রসহ সারসংক্ষেপ"
+                            else "Readiness, gaps, and a cited response summary",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                        )
+                    }
+                    incidentDossier?.let {
+                        val confidenceLabel = when (it.confidence) {
+                            "high" -> if (bn) "উচ্চ আত্মবিশ্বাস" else "High confidence"
+                            "medium" -> if (bn) "মাঝারি আত্মবিশ্বাস" else "Medium confidence"
+                            else -> if (bn) "কম আত্মবিশ্বাস" else "Low confidence"
+                        }
+                        StatusPill(
+                            text = if (it.offline) "Offline" else confidenceLabel,
+                            color = SoftCharcoal,
+                            backgroundColor = ButterYellowSoft,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                if (incidentDossierLoading) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SoftCharcoal, strokeWidth = 2.dp)
+                        Text(if (bn) "ডসিয়ার তৈরি হচ্ছে..." else "Building your dossier...", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    }
+                } else {
+                    incidentDossier?.let { dossier ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusPill(
+                                text = "${dossier.readinessScore}% ready",
+                                color = SoftCharcoal,
+                                backgroundColor = PowderBlueSoft,
+                            )
+                            StatusPill(
+                                text = when (dossier.readinessLevel) {
+                                    "high" -> if (bn) "উচ্চ প্রস্তুতি" else "High readiness"
+                                    "medium" -> if (bn) "মাঝারি প্রস্তুতি" else "Medium readiness"
+                                    else -> if (bn) "কম প্রস্তুতি" else "Low readiness"
+                                },
+                                color = SoftCharcoal,
+                                backgroundColor = ButterYellowSoft,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(dossier.summary, style = MaterialTheme.typography.bodyLarge, color = TextPrimary)
+                        if (dossier.missingInformation.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(if (bn) "এখনও যা দরকার" else "Still needed", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                            dossier.missingInformation.take(4).forEach { item ->
+                                Text("• $item", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
+                        }
+                        if (dossier.citations.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(if (bn) "যাচাইকৃত সূত্র" else "Verified sources", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                            dossier.citations.take(3).forEach { citation ->
+                                Text(
+                                    "• ${citation.title} — ${citation.publisher} (${citation.lastVerified})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        if (!dossier.offline) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                if (bn) "গার্ড ডিভাইসের অবস্থা ও ফ্রেশতা যাচাই করা হয়েছে — কোনো লোকেশন ট্রেইল এআই-তে যায়নি"
+                                else "Guard device state and freshness checked — no location trail was sent to AI",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted,
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("${if (bn) "সূত্র" else "Provider"}: ${dossier.provider}", style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                        Text(dossier.disclaimer, style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                    } ?: Text(
+                        if (bn) "এই ঘটনার জন্য যাচাইকৃত সারসংক্ষেপ ও পরবর্তী পদক্ষেপ তৈরি করুন। ইন্টারনেট না থাকলে ডিভাইসেই তৈরি হবে।"
+                        else "Build a cited summary and next steps for this incident. It falls back to an on-device plan when offline.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { viewModel.loadIncidentDossier(current) },
+                        modifier = Modifier.heightIn(min = 46.dp).testTag("incident_dossier_btn"),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                    ) {
+                        Text(if (incidentDossier == null) {
+                            if (bn) "আমার রেসপন্স প্ল্যান তৈরি করুন" else "Build my response plan"
+                        } else {
+                            if (bn) "ডসিয়ার রিফ্রেশ" else "Refresh dossier"
+                        })
+                    }
+                }
+            }
+        }
+
         // Report Draft & PDF Export Card
         item {
             OrganicEditorialCard(
@@ -526,7 +748,7 @@ fun IncidentDetailScreen(
                             viewModel.generateReportDraft(current)
                             showReportModal = true
                         },
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("generate_report_btn"),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("generate_report_btn"),
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
                     ) {
@@ -534,7 +756,7 @@ fun IncidentDetailScreen(
                     }
                     OutlinedButton(
                         onClick = { viewModel.exportAndSharePdf(current) },
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("export_pdf_btn"),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("export_pdf_btn"),
                         shape = RoundedCornerShape(50),
                         border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.28f)),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = SoftCreamSurface),
@@ -576,6 +798,144 @@ fun IncidentDetailScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Evidence Lens: on-device OCR with user-confirmed prefill
+        item {
+            GuardianCard(containerColor = SoftCreamSurface, modifier = Modifier.testTag("evidence_lens_card")) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = SoftCharcoal)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(if (bn) "এভিডেন্স লেন্স" else "Evidence Lens", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(
+                            if (bn) {
+                                "অন-ডিভাইস OCR দিয়ে IMEI, ব্র্যান্ড, মডেল ও কাগজের তথ্য পড়ুন। স্ক্যানের জন্য ছবি কোথাও আপলোড হয় না।"
+                            } else {
+                                "On-device OCR for IMEI, brand, model, receipts, and documents. The image is not uploaded for scanning."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        evidenceLensPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("evidence_lens_scan_btn"),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.25f)),
+                ) {
+                    Icon(Icons.Outlined.AddAPhoto, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (evidenceLensUri == null) (if (bn) "ছবি স্ক্যান করুন" else "Scan a photo") else (if (bn) "আরেকটি ছবি" else "Scan another photo"), color = SoftCharcoal)
+                }
+
+                if (evidenceLensLoading) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = SoftCharcoal)
+                        Text(if (bn) "ছবিটি ডিভাইসেই পড়া হচ্ছে..." else "Reading the image on this device...", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
+
+                evidenceLensError?.let { message ->
+                    Spacer(Modifier.height(10.dp))
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = WarmCoral)
+                }
+
+                evidenceLensUri?.let { uri ->
+                    Spacer(Modifier.height(12.dp))
+                    AsyncImage(
+                        model = uri,
+                        contentDescription = evidenceLensDisplayName,
+                        modifier = Modifier.size(96.dp).clip(RoundedCornerShape(18.dp)),
+                    )
+                }
+
+                val extraction = evidenceLensExtraction
+                if (extraction != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(if (bn) "শনাক্ত করা তথ্য" else "Detected details", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                    Spacer(Modifier.height(6.dp))
+                    extraction.brand?.let { brand ->
+                        Text((if (bn) "ব্র্যান্ড: " else "Brand: ") + brand, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    }
+                    extraction.model?.let { model ->
+                        Text((if (bn) "মডেল: " else "Model: ") + model, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    }
+                    extraction.imei?.let { imei ->
+                        Text(
+                            (if (bn) "IMEI: " else "IMEI: ") + "${imei.take(6)} •••• ${imei.takeLast(4)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                        )
+                    }
+                    if (extraction.imei == null && extraction.imeiCandidate != null) {
+                        Text(
+                            if (bn) "১৫-সংখ্যার নম্বর পাওয়া গেছে, তবে IMEI চেকসাম মেলেনি।" else "A 15-digit number was found, but the IMEI checksum failed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarmCoral,
+                        )
+                    } else if (extraction.imeiCandidate == null) {
+                        Text(if (bn) "কোনো ১৫-সংখ্যার IMEI পাওয়া যায়নি।" else "No 15-digit IMEI found in this image.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    if (extraction.phoneNumbers.isNotEmpty()) {
+                        Text((if (bn) "ফোন: " else "Phone: ") + extraction.phoneNumbers.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    if (extraction.urls.isNotEmpty()) {
+                        Text((if (bn) "লিংক: " else "Link: ") + extraction.urls.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                    if (extraction.dates.isNotEmpty()) {
+                        Text((if (bn) "তারিখ: " else "Date: ") + extraction.dates.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    val imeiStatus = EvidenceLensParser.compareImei(extraction, decryptedImei)
+                    val (statusText, statusColor) = when (imeiStatus) {
+                        EvidenceLensImeiStatus.MATCH -> (if (bn) "IMEI এই ঘটনায় সংরক্ষিত IMEI-এর সঙ্গে মিলেছে।" else "IMEI matches the IMEI saved on this incident.") to SageGreen
+                        EvidenceLensImeiStatus.MISMATCH -> (if (bn) "IMEI সংরক্ষিত IMEI-এর সঙ্গে মেলেনি। নিশ্চিত না করলে পুরোনো IMEI রাখা হবে।" else "IMEI does not match the saved IMEI. The existing IMEI will be kept unless you change it.") to WarmCoral
+                        EvidenceLensImeiStatus.NOT_SAVED -> (if (bn) "এই ঘটনায় এখনো IMEI নেই। নিশ্চিত করলে এই বৈধ IMEI যোগ হবে।" else "No IMEI is saved yet. This valid IMEI will be added after you confirm.") to PowderBlue
+                        EvidenceLensImeiStatus.INVALID -> (if (bn) "নম্বরটি IMEI চেকসামে উত্তীর্ণ হয়নি, তাই এটি সংরক্ষণ করা হবে না।" else "The number failed the IMEI checksum, so it will not be saved.") to WarmCoral
+                        EvidenceLensImeiStatus.NOT_FOUND -> (if (bn) "ছবিতে কোনো IMEI পাওয়া যায়নি।" else "No IMEI was found in this image.") to TextSecondary
+                    }
+                    Text(statusText, style = MaterialTheme.typography.bodySmall, color = statusColor)
+
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { applyEvidenceLens() },
+                        enabled = extraction.brand != null || extraction.model != null || extraction.imei != null,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("evidence_lens_apply_btn"),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                    ) {
+                        Text(if (bn) "যাচাই করে যোগ করুন" else "Apply & attach")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
+                if (evidenceLensUri != null && !evidenceLensLoading) {
+                    OutlinedButton(
+                        onClick = { attachEvidenceLensOnly() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).testTag("evidence_lens_attach_btn"),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.25f)),
+                    ) {
+                        Text(if (bn) "শুধু ছবিটি প্রমাণ হিসেবে যোগ করুন" else "Attach photo without applying details", color = SoftCharcoal)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (bn) {
+                        "OCR ডিভাইসেই চলে। আপনি নিশ্চিত করার পরেই ছবিটি প্রমাণ হিসেবে সংরক্ষণ হয়; স্ক্যানের জন্য কোথাও পাঠানো হয় না।"
+                    } else {
+                        "OCR runs on this device. Nothing is saved until you confirm; the photo is kept only as incident evidence."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                )
             }
         }
 

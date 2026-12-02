@@ -10,7 +10,13 @@ import {
   User,
   X,
 } from "lucide-react";
-import { apiFetch, type AIChatResponse } from "@/lib/api";
+import {
+  apiFetch,
+  verifyClaims,
+  type AIChatResponse,
+  type ClaimVerificationResponse,
+} from "@/lib/api";
+import TrustVerification from "@/components/TrustVerification";
 
 type Message = {
   id: string;
@@ -21,6 +27,7 @@ type Message = {
   fallback?: boolean;
   grounded?: boolean;
   notice?: string;
+  verification?: ClaimVerificationResponse;
 };
 
 const SUGGESTIONS = [
@@ -71,6 +78,12 @@ export default function AiCopilot({ token }: { token: string }) {
         },
         token
       );
+      let verification: ClaimVerificationResponse | undefined;
+      try {
+        verification = await verifyClaims(res.answer, token);
+      } catch {
+        verification = undefined;
+      }
       setMessages((current) => [
         ...current,
         {
@@ -82,6 +95,7 @@ export default function AiCopilot({ token }: { token: string }) {
           fallback: res.used_fallback,
           grounded: res.grounded,
           notice: res.uncertainty_notice,
+          verification,
         },
       ]);
     } catch (err) {
@@ -177,6 +191,9 @@ export default function AiCopilot({ token }: { token: string }) {
                     )}
                     {message.notice && (
                       <p className="mt-2 text-[10px] text-[#FBBF24]">{message.notice}</p>
+                    )}
+                    {message.verification && (
+                      <TrustVerification verification={message.verification} className="mt-2" />
                     )}
                     {message.citations && message.citations.length > 0 && (
                       <div className="mt-2 space-y-1.5 border-t border-white/[0.07] pt-2">

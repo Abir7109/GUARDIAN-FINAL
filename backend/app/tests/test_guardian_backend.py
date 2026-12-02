@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -14,10 +15,13 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path("backend").resolve()))
 os.environ["DATABASE_URL"] = "sqlite:///./backend/test_guardian.db"
 
-from app.ai.provider import LLMResult  # noqa: E402
+from app.ai.provider import LLMResult, redact_sensitive_fields  # noqa: E402
+from app.api.v1.ai import _agent_output_is_safe  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.core.rate_limit import ai_rate_limiter, auth_rate_limiter  # noqa: E402
+from app.core.ttl_cache import sentinel_brief_cache  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models.entities import GuardDevice  # noqa: E402
 from app.rag.pipeline import HybridRAGPipeline  # noqa: E402
 from app.services.seed import seed_initial_data  # noqa: E402
 
@@ -46,6 +50,7 @@ def setup_test_db():
 def reset_rate_limits():
     auth_rate_limiter.reset()
     ai_rate_limiter.reset()
+    sentinel_brief_cache.clear()
 
 
 @pytest.fixture()
@@ -312,6 +317,274 @@ def test_full_13_step_workflow_and_security(client: TestClient):
     assert "admin.incident_reviewed" in actions
 
 
+def test_incident_agent_dossier_consent_and_guard_context(client: TestClient):
+    owner_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "agent-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Agent Owner",
+            "preferred_language": "en",
+        },
+    )
+    assert owner_reg.status_code == 201, owner_reg.text
+    owner_token = owner_reg.json()["access_token"]
+
+    other_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "agent-other@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Agent Other",
+        },
+    )
+    assert other_reg.status_code == 201, other_reg.text
+    other_token = other_reg.json()["access_token"]
+
+    inc_resp = client.post(
+        "/api/v1/incidents",
+        headers=_auth_header(owner_token),
+        json={
+            "client_incident_id": "agent-incident-001",
+            "category": "snatching",
+            "status": "active",
+            "title": "Phone snatched near Mirpur 10",
+            "description": (
+                "My Xiaomi Redmi Note 14 Pro+ was snatched near Mirpur 10 "
+                "Roundabout while I was waiting for a rickshaw."
+            ),
+            "device_brand": "Xiaomi",
+            "device_model": "Redmi Note 14 Pro+ 5G",
+            "imei": "356938035643809",
+            "location": {
+                "location_label": "Mirpur 10 Roundabout, Dhaka",
+                "latitude": 23.8069,
+                "longitude": 90.3687,
+                "accuracy_meters": 12.0,
+                "consent_granted": True,
+            },
+        },
+    )
+    assert inc_resp.status_code == 201, inc_resp.text
+    inc_id = inc_resp.json()["id"]
+
+    fingerprint = "agent-guard-fingerprint-0001"
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=_auth_header(owner_token),
+        json={
+            "device_fingerprint": fingerprint,
+            "label": "Agent Guard phone",
+            "armed": True,
+            "lockdown_active": True,
+            "sim_state": "changed",
+            "battery_percent": 37,
+            "location_sharing": True,
+        },
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    device_id = heartbeat.json()["device_id"]
+
+    dossier = client.post(
+        "/api/v1/ai/incident-agent",
+        headers=_auth_header(owner_token),
+        json={
+            "incident_id": inc_id,
+            "query": "What should I do first?",
+            "language": "auto",
+            "include_guard_context": True,
+        },
+    )
+    assert dossier.status_code == 200, dossier.text
+    body = dossier.json()
+    assert body["incident_id"] == inc_id
+    assert body["language"] == "en"
+    assert body["summary"]
+    assert body["timeline"]
+    assert body["readiness"]["score"] >= 70
+    assert body["next_actions"]
+    assert body["missing_info"]
+    assert body["draft"].startswith("[DRAFT ONLY")
+    assert body["citations"]
+    assert body["grounded"] is True
+    assert body["requires_confirmation"] is True
+    assert body["tool_trace"]
+    assert body["guard_context"]["device_id"] == device_id
+    assert "latitude" not in body["guard_context"]
+    assert "longitude" not in body["guard_context"]
+    assert "23.8069" not in dossier.text
+    assert "90.3687" not in dossier.text
+    assert "356938035643809" not in dossier.text
+
+    no_guard = client.post(
+        "/api/v1/ai/incident-agent",
+        headers=_auth_header(owner_token),
+        json={"incident_id": inc_id, "include_guard_context": False},
+    )
+    assert no_guard.status_code == 200, no_guard.text
+    assert no_guard.json()["guard_context"] is None
+
+    location_off = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=_auth_header(owner_token),
+        json={
+            "device_fingerprint": fingerprint,
+            "label": "Agent Guard phone",
+            "armed": True,
+            "lockdown_active": True,
+            "sim_state": "changed",
+            "battery_percent": 37,
+            "location_sharing": False,
+        },
+    )
+    assert location_off.status_code == 200, location_off.text
+    privacy_body = client.post(
+        "/api/v1/ai/incident-agent",
+        headers=_auth_header(owner_token),
+        json={"incident_id": inc_id, "include_guard_context": True},
+    )
+    assert privacy_body.status_code == 200, privacy_body.text
+    private_guard = privacy_body.json()["guard_context"]
+    assert private_guard["location_sharing"] is False
+    assert private_guard["location_age_seconds"] is None
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_token = admin_login.json()["access_token"]
+    admin_view = client.post(
+        "/api/v1/ai/incident-agent",
+        headers=_auth_header(admin_token),
+        json={"incident_id": inc_id},
+    )
+    assert admin_view.status_code == 200, admin_view.text
+    assert admin_view.json()["requires_confirmation"] is True
+
+    cross_user = client.post(
+        "/api/v1/ai/incident-agent",
+        headers=_auth_header(other_token),
+        json={"incident_id": inc_id},
+    )
+    assert cross_user.status_code == 403
+
+    consent_off = client.patch(
+        "/api/v1/users/me",
+        headers=_auth_header(owner_token),
+        json={"consent_ai_processing": False},
+    )
+    assert consent_off.status_code == 200
+    denied = client.post(
+        "/api/v1/ai/incident-agent",
+        headers=_auth_header(owner_token),
+        json={"incident_id": inc_id},
+    )
+    assert denied.status_code == 403
+
+    logs = client.get("/api/v1/admin/audit-logs", headers=_auth_header(admin_token))
+    assert logs.status_code == 200
+    assert "ai.incident_agent" in {entry["action"] for entry in logs.json()}
+
+
+def test_incident_agent_output_guard():
+    assert _agent_output_is_safe("Verify the draft and call 999 if there is immediate danger.")
+    assert _agent_output_is_safe(
+        "This is not an official police report; verify every field before filing."
+    )
+    assert not _agent_output_is_safe("The phone was seen at 23.8069, 90.3687.")
+    assert not _agent_output_is_safe("IMEI 356938035643809 is confirmed.")
+    assert not _agent_output_is_safe("Call the suspect at 01712345678.")
+    assert not _agent_output_is_safe("The GD has been filed successfully.")
+    assert not _agent_output_is_safe("I have blocked the SIM.")
+    assert not _agent_output_is_safe("This is an official police report.")
+
+
+def test_claim_verifier_flags_invented_phone_and_url(client: TestClient):
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "trust-check@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Trust Check",
+        },
+    )
+    assert reg.status_code == 201
+    token = reg.json()["access_token"]
+
+    text = (
+        "Visit https://gd.police.gov.bd/ and call 999. "
+        "For faster help call 01399999999 or visit https://gd-police-help.example."
+    )
+    resp = client.post(
+        "/api/v1/ai/verify-claims",
+        headers=_auth_header(token),
+        json={"text": text},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["verified_claims"]) == 1
+    assert len(data["unsupported_claims"]) == 1
+    unsupported = data["unsupported_claims"][0]
+    assert "01399999999" in unsupported["entities"]
+    assert "https://gd-police-help.example" in unsupported["entities"]
+    assert data["checked_entities"] == 4
+    assert data["coverage"] == 0.5
+    assert {citation["source_url"] for citation in data["citations_used"]} == {
+        "https://gd.police.gov.bd/",
+        "https://nhd.gov.bd/999",
+    }
+
+    lookalike = client.post(
+        "/api/v1/ai/verify-claims",
+        headers=_auth_header(token),
+        json={"text": "Open https://gd.police.gov.bd.evil.example/ now."},
+    )
+    assert lookalike.status_code == 200
+    lookalike_data = lookalike.json()
+    assert lookalike_data["unsupported_claims"]
+    assert lookalike_data["coverage"] == 0.0
+
+
+def test_claim_verifier_handles_text_without_contact_entities(client: TestClient):
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "trust-empty@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Trust Empty",
+        },
+    )
+    assert reg.status_code == 201
+    token = reg.json()["access_token"]
+
+    resp = client.post(
+        "/api/v1/ai/verify-claims",
+        headers=_auth_header(token),
+        json={"text": "Verify the draft before filing."},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["verified_claims"] == []
+    assert data["unsupported_claims"] == []
+    assert data["checked_entities"] == 0
+    assert data["coverage"] == 1.0
+
+
+def test_llm_redaction_masks_imei_phone_and_coordinates():
+    text = (
+        "IMEI 356938035643809, phone 01712345678 / +8801812345678, "
+        "location 23.806912, 90.368712."
+    )
+    redacted = redact_sensitive_fields(text)
+    assert "356938035643809" not in redacted
+    assert "01712345678" not in redacted
+    assert "+8801812345678" not in redacted
+    assert "23.806" in redacted
+    assert "23.806912" not in redacted
+    assert "90.368712" not in redacted
+
+
 def test_ml_inference_and_nlp_extract(client: TestClient):
     reg = client.post(
         "/api/v1/auth/login",
@@ -389,6 +662,14 @@ def test_guard_live_map_location_and_case_file_flow(client: TestClient):
     )
     assert inc_resp.status_code == 201, inc_resp.text
     inc_id = inc_resp.json()["id"]
+
+    transition = client.patch(
+        f"/api/v1/incidents/{inc_id}",
+        headers=_auth_header(user_token),
+        json={"status": "submitted_for_review"},
+    )
+    assert transition.status_code == 200, transition.text
+    assert transition.json()["status"] == "submitted_for_review"
 
     fingerprint = "guard-device-fingerprint-0001"
     heartbeat = client.post(
@@ -545,6 +826,87 @@ def test_guard_live_map_location_and_case_file_flow(client: TestClient):
     assert any(step["key"] == "gd" for step in plan_body["steps"])
     assert plan_body["disclaimer"]
     assert plan_body["language"] == "en"
+
+    brief = client.get(
+        "/api/v1/admin/ai/emergency-brief",
+        headers=_auth_header(admin_token),
+        params={"incident_id": inc_id, "window_minutes": 30},
+    )
+    assert brief.status_code == 200, brief.text
+    brief_body = brief.json()
+    assert brief_body["incident_id"] == inc_id
+    assert brief_body["severity"] in {"high", "critical"}
+    assert brief_body["confidence"] in {"medium", "high"}
+    assert brief_body["summary"]
+    assert brief_body["bullets"]
+    assert any(action["key"] == "call_owner" for action in brief_body["recommended_actions"])
+    assert all(
+        action["requires_confirmation"] for action in brief_body["recommended_actions"]
+    )
+    assert brief_body["data_freshness"]["events_age_seconds"] is not None
+    assert brief_body["sources"]
+    assert brief_body["grounded"] is True
+    assert brief_body["disclaimer"]
+    for raw_coordinate in ("23.7465", "90.3760", "23.7501", "90.3802", "23.7512", "90.3813"):
+        assert raw_coordinate not in brief.text
+
+    by_device = client.get(
+        "/api/v1/admin/ai/emergency-brief",
+        headers=_auth_header(admin_token),
+        params={"device_id": device_id},
+    )
+    assert by_device.status_code == 200, by_device.text
+    assert by_device.json()["incident_id"] == inc_id
+
+    missing = client.get(
+        "/api/v1/admin/ai/emergency-brief",
+        headers=_auth_header(admin_token),
+        params={"incident_id": "missing-incident"},
+    )
+    assert missing.status_code == 404
+
+    cached = client.get(
+        "/api/v1/admin/ai/emergency-brief",
+        headers=_auth_header(admin_token),
+        params={"incident_id": inc_id, "window_minutes": 30},
+    )
+    assert cached.status_code == 200, cached.text
+    assert cached.json()["summary_cached"] is True
+
+    db = SessionLocal()
+    try:
+        device_row = db.get(GuardDevice, device_id)
+        assert device_row is not None
+        stale_at = datetime.now(timezone.utc) - timedelta(hours=2)
+        device_row.last_seen_at = stale_at
+        device_row.last_location_at = stale_at
+        device_row.location_sharing = True
+        device_row.sim_state = "changed"
+        device_row.battery_percent = 4
+        db.commit()
+    finally:
+        db.close()
+
+    stale_brief = client.get(
+        "/api/v1/admin/ai/emergency-brief",
+        headers=_auth_header(admin_token),
+        params={"incident_id": inc_id, "window_minutes": 30},
+    )
+    assert stale_brief.status_code == 200, stale_brief.text
+    stale_body = stale_brief.json()
+    assert stale_body["summary_cached"] is False
+    assert stale_body["severity"] == "critical"
+    assert stale_body["data_freshness"]["device_seen_age_seconds"] >= 7000
+    assert stale_body["data_freshness"]["location_age_seconds"] >= 7000
+    assert any(
+        action["key"] == "secure_sim" for action in stale_body["recommended_actions"]
+    )
+    assert any(
+        action["key"] == "treat_location_as_stale"
+        for action in stale_body["recommended_actions"]
+    )
+    for raw_coordinate in ("23.7465", "90.3760", "23.7501", "90.3802", "23.7512", "90.3813"):
+        assert raw_coordinate not in stale_brief.text
 
 
 def test_guard_command_center_permissions_and_cancel(client: TestClient):

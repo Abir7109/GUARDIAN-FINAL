@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     llm_fallback_provider: str = "gemini"
     llm_allow_sensitive_fallback: bool = False
     llm_timeout_seconds: float = 20.0
+    sentinel_brief_cache_ttl_seconds: int = 45
 
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     knowledge_base_path: str = "knowledge_base/processed/verified_documents.json"
