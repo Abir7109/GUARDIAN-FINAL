@@ -28,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -63,12 +62,6 @@ fun GuardianCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = if (highlighted) 3.dp else 1.5.dp,
-                shape = shape,
-                ambientColor = SoftShadow,
-                spotColor = SoftShadow,
-            )
             .clip(shape)
             .then(
                 if (dottedBorder) {
@@ -111,12 +104,6 @@ fun OrganicEditorialCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .shadow(
-                elevation = 2.dp,
-                shape = shape,
-                ambientColor = SoftShadow,
-                spotColor = SoftShadow,
-            )
             .clip(shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         shape = shape,

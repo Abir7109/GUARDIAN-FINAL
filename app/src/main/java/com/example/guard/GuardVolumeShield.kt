@@ -33,6 +33,9 @@ object GuardVolumeShield {
         return store.isAlarmActive || store.isLockdownActive
     }
 
+    fun isPowerGuardActive(context: Context): Boolean =
+        GuardController.value.armed || isShieldActive(context)
+
     fun isVolumeKey(keyCode: Int): Boolean =
         keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             keyCode == KeyEvent.KEYCODE_VOLUME_UP ||

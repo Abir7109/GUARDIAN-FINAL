@@ -437,12 +437,12 @@ fun AuthScreen(
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SoftCharcoal,
                     contentColor = OnCharcoal,
-                    disabledContainerColor = SoftCharcoal.copy(alpha = 0.25f),
-                    disabledContentColor = OnCharcoal,
+                    disabledContainerColor = SoftCharcoal.copy(alpha = 0.12f),
+                    disabledContentColor = SoftCharcoal,
                 ),
             ) {
                 if (isBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = OnCharcoal, strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = SoftCharcoal, strokeWidth = 2.dp)
                 } else {
                     Text(
                         text = if (isRegisterMode) (if (bn) "নিবন্ধন করুন" else "Register") else (if (bn) "সাইন ইন" else "Sign In"),

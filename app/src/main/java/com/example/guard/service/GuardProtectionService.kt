@@ -28,6 +28,7 @@ import com.example.guard.GuardLocationUploader
 import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardSettings
 import com.example.guard.GuardSimMonitor
+import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardTriggerManager
 import com.example.guard.GuardTriggerSource
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +76,7 @@ class GuardProtectionService : Service() {
         }
         prefs = app.guardPreferencesRepository
         if (!startForegroundNotification(GuardSettings())) return
+        GuardTelemetryWorker.enqueue(applicationContext)
         scope.launch {
             try {
                 val snapshot = prefs.snapshot()
@@ -102,6 +104,7 @@ class GuardProtectionService : Service() {
         registerReceivers()
         scope.launch { routineLocationLoop() }
         scope.launch { locationAlertLoop() }
+        scope.launch { simTamperLoop() }
     }
 
     private suspend fun routineLocationLoop() {
@@ -130,6 +133,20 @@ class GuardProtectionService : Service() {
                 Log.w(TAG, "Location warning evaluation failed", e)
             }
             delay(LOCATION_ALERT_INTERVAL_MS)
+        }
+    }
+
+    private suspend fun simTamperLoop() {
+        delay(SIM_TAMPER_INITIAL_DELAY_MS)
+        while (true) {
+            try {
+                if (settings.armed && GuardSimMonitor.detectTamper(this, settings)) {
+                    trigger(GuardTriggerSource.SIM)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "SIM tamper check failed", e)
+            }
+            delay(SIM_TAMPER_INTERVAL_MS)
         }
     }
 
@@ -257,8 +274,7 @@ class GuardProtectionService : Service() {
         } else {
             0
         }
-        val locationAllowed = GuardLocationHelper.hasLocationPermission(this) &&
-            GuardLocationHelper.hasBackgroundLocationPermission(this)
+        val locationAllowed = GuardLocationHelper.hasLocationPermission(this)
         if (!locationAllowed) return listOf(base)
         val combined = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             base or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
@@ -271,5 +287,7 @@ class GuardProtectionService : Service() {
     companion object {
         private const val TAG = "GuardProtection"
         private const val LOCATION_ALERT_INTERVAL_MS = 15_000L
+        private const val SIM_TAMPER_INITIAL_DELAY_MS = 8_000L
+        private const val SIM_TAMPER_INTERVAL_MS = 10_000L
     }
 }

@@ -21,6 +21,7 @@ import {
   Shield,
   Smartphone,
   Sparkles,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -115,6 +116,8 @@ export default function AdminDashboardPage() {
   const [guardDevices, setGuardDevices] = useState<AdminGuardDevice[]>([]);
   const [guardEvents, setGuardEvents] = useState<AdminGuardEvent[]>([]);
   const [guardDeviceFilter, setGuardDeviceFilter] = useState<string>("all");
+  const [guardDeviceActionBusy, setGuardDeviceActionBusy] = useState<string>("");
+  const [guardDeviceNotice, setGuardDeviceNotice] = useState<string>("");
   const [role, setRole] = useState<string>("");
   const [liveMap, setLiveMap] = useState<LiveMapResponse | null>(null);
   const [commands, setCommands] = useState<GuardCommand[]>([]);
@@ -466,6 +469,46 @@ export default function AdminDashboardPage() {
       await loadAllData(token);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update user role");
+    }
+  }
+
+  async function deleteGuardDevice(device: AdminGuardDevice) {
+    if (!isAdmin || guardDeviceActionBusy) return;
+    const label = device.label || device.device_fingerprint.slice(0, 12);
+    if (
+      !window.confirm(
+        `Remove "${label}" and its Guard events/commands from the server? ` +
+          "The phone will re-register the next time it sends telemetry."
+      )
+    ) {
+      return;
+    }
+    setError("");
+    setGuardDeviceNotice("");
+    setGuardDeviceActionBusy(device.id);
+    try {
+      await apiFetch(
+        `/admin/guard/devices/${device.id}`,
+        { method: "DELETE" },
+        token
+      );
+      setGuardDevices((current) => current.filter((item) => item.id !== device.id));
+      setGuardEvents((current) => current.filter((item) => item.device_id !== device.id));
+      setCommands((current) => current.filter((item) => item.device_id !== device.id));
+      setLiveMap((current) =>
+        current
+          ? {
+              ...current,
+              devices: current.devices.filter((item) => item.id !== device.id),
+            }
+          : current
+      );
+      setCommandDeviceId((current) => (current === device.id ? "" : current));
+      setGuardDeviceNotice(`Removed Guard device "${label}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete Guard device");
+    } finally {
+      setGuardDeviceActionBusy("");
     }
   }
 
@@ -1578,6 +1621,11 @@ export default function AdminDashboardPage() {
 
         {tab === "guard" && (
           <div className="space-y-6">
+            {guardDeviceNotice && (
+              <div className="rounded-xl border border-[#34D399]/30 bg-[#34D399]/10 p-4 text-sm text-[#34D399]">
+                {guardDeviceNotice}
+              </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-4">
               {[
                 { label: "Registered Devices", val: guardDevices.length },
@@ -1704,6 +1752,16 @@ export default function AdminDashboardPage() {
                               className="rounded-lg border border-[#60A5FA]/40 bg-[#60A5FA]/10 px-3 py-1.5 text-xs font-medium text-[#60A5FA] hover:bg-[#60A5FA]/20"
                             >
                               Location ping
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              onClick={() => deleteGuardDevice(device)}
+                              disabled={guardDeviceActionBusy === device.id}
+                              className="flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              {guardDeviceActionBusy === device.id ? "Removing..." : "Remove"}
                             </button>
                           )}
                         </div>

@@ -1,11 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -58,7 +51,6 @@ import com.example.ui.theme.SageGreenSoft
 import com.example.ui.theme.SoftCharcoal
 import com.example.ui.theme.SoftCreamSurface
 import com.example.ui.theme.SoftOutline
-import com.example.ui.theme.SoftShadow
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarmCoral
@@ -195,6 +187,24 @@ fun GuardHomeSection(
         locationReady = locationReady,
         onToggle = toggleGuard,
     )
+    if (runtime.armed && !locationReady) {
+        GuardLocationWarningCard(
+            bn = false,
+            permissionMissing = !permissions.fineLocation,
+            onOpenSettings = {
+                try {
+                    context.startActivity(
+                        if (permissions.fineLocation) {
+                            GuardPermissions.locationSettingsIntent()
+                        } else {
+                            GuardPermissions.applicationDetailsSettingsIntent(context)
+                        },
+                    )
+                } catch (_: Exception) {
+                }
+            },
+        )
+    }
     TextButton(
         onClick = if (setupReady && accessReady) onOpenGuard else onOpenSetup,
         modifier = Modifier.padding(top = 2.dp),
@@ -208,24 +218,69 @@ fun GuardHomeSection(
 }
 
 @Composable
-private fun GuardPulseOverlay(alarmActive: Boolean) {
-    val transition = rememberInfiniteTransition(label = "guardPulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "guardPulseRadius",
-    )
-    Canvas(modifier = Modifier.size(296.dp)) {
-        val orbitRadius = size.minDimension / 2f - 3.dp.toPx()
-        drawCircle(
-            color = if (alarmActive) WarmCoral.copy(alpha = 0.28f) else SageGreen.copy(alpha = 0.28f),
-            radius = orbitRadius * pulse,
-            style = Stroke(width = 2.dp.toPx()),
-        )
+internal fun GuardLocationWarningCard(
+    bn: Boolean,
+    permissionMissing: Boolean,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = ButterYellowSoft,
+        border = BorderStroke(1.dp, ButterYellow),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = WarmCoral,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = when {
+                        permissionMissing && bn -> "লোকেশন অনুমতি বন্ধ"
+                        permissionMissing -> "Location permission is off"
+                        bn -> "ডিভাইস লোকেশন বন্ধ"
+                        else -> "Device location is off"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                )
+            }
+            Text(
+                text = when {
+                    permissionMissing && bn ->
+                        "গার্ড সক্রিয়, কিন্তু এই ডিভাইসের লোকেশন পড়তে পারছে না। জরুরি অবস্থায় লোকেশন শেয়ার করতে অনুমতি দিন।"
+                    permissionMissing ->
+                        "Guard is armed but cannot read this device's location. Allow location access so an emergency can share where the device is."
+                    bn ->
+                        "গার্ড সক্রিয়, কিন্তু ডিভাইসের লোকেশন বন্ধ। জরুরি অবস্থায় লোকেশন শেয়ার করতে এটি চালু করুন।"
+                    else ->
+                        "Guard is armed but device location is disabled. Turn it on so an emergency can share where the device is."
+                },
+                modifier = Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+            TextButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text(
+                    text = when {
+                        permissionMissing && bn -> "অনুমতি দিন"
+                        permissionMissing -> "Allow location"
+                        bn -> "লোকেশন চালু করুন"
+                        else -> "Turn on location"
+                    },
+                    color = SoftCharcoal,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }
 
@@ -239,7 +294,6 @@ private fun GuardHomeHero(
     locationReady: Boolean,
     onToggle: () -> Unit,
 ) {
-    val active = (armed && protectionRunning) || alarmActive
     val serviceOffline = armed && !protectionRunning
 
     val surfaceColor = when {
@@ -302,19 +356,10 @@ private fun GuardHomeHero(
                     radius = orbitRadius * 0.92f,
                 )
             }
-            if (active) {
-                GuardPulseOverlay(alarmActive = alarmActive)
-            }
             Surface(
                 onClick = onToggle,
                 modifier = Modifier
                     .size(218.dp)
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = CircleShape,
-                        ambientColor = SoftShadow,
-                        spotColor = SoftShadow,
-                    )
                     .testTag("home_guard_power"),
                 shape = CircleShape,
                 color = surfaceColor,

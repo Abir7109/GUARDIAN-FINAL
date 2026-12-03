@@ -51,6 +51,30 @@ def _device_for_user(db: Session, user: User, fingerprint: str) -> GuardDevice:
     return device
 
 
+def _device_for_user_or_register(db: Session, user: User, fingerprint: str) -> GuardDevice:
+    device = (
+        db.query(GuardDevice)
+        .filter(GuardDevice.device_fingerprint == fingerprint)
+        .first()
+    )
+    if device:
+        if device.user_id != user.id:
+            raise HTTPException(status_code=403, detail="Guard device belongs to another account")
+        return device
+
+    device = GuardDevice(
+        user_id=user.id,
+        device_fingerprint=fingerprint,
+        label="Android device",
+        armed=True,
+        protection_service_running=True,
+        last_seen_at=_utcnow(),
+    )
+    db.add(device)
+    db.flush()
+    return device
+
+
 @router.post("/devices/heartbeat")
 def guard_heartbeat(
     body: GuardHeartbeatRequest,
@@ -118,7 +142,7 @@ def upload_guard_location(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    device = _device_for_user(db, user, body.device_fingerprint)
+    device = _device_for_user_or_register(db, user, body.device_fingerprint)
     if body.source == "routine" and not device.armed:
         raise HTTPException(
             status_code=409,

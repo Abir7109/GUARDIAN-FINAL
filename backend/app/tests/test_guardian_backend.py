@@ -1037,6 +1037,131 @@ def test_guard_command_center_permissions_and_cancel(client: TestClient):
     assert admin_regenerate.json()["status"] == "queued"
 
 
+def test_guard_location_registers_device_and_admin_can_delete(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_token = admin_login.json()["access_token"]
+
+    register = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "guard-auto-register@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Guard Auto Register",
+        },
+    )
+    assert register.status_code == 201
+    user_token = register.json()["access_token"]
+
+    fingerprint = "guard-location-first-device-0001"
+    ping = client.post(
+        "/api/v1/guard/location",
+        headers=_auth_header(user_token),
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.7801,
+            "longitude": 90.4102,
+            "accuracy_meters": 7.5,
+            "source": "routine",
+        },
+    )
+    assert ping.status_code == 200, ping.text
+    assert ping.json()["status"] == "accepted"
+    device_id = ping.json()["device_id"]
+
+    devices = client.get("/api/v1/admin/guard/devices", headers=_auth_header(admin_token))
+    assert devices.status_code == 200
+    device = next(item for item in devices.json() if item["id"] == device_id)
+    assert device["armed"] is True
+    assert device["protection_service_running"] is True
+    assert device["location_sharing"] is True
+    assert device["last_latitude"] == pytest.approx(23.7801)
+    assert device["last_longitude"] == pytest.approx(90.4102)
+
+    live = client.get("/api/v1/admin/guard/live-map", headers=_auth_header(admin_token))
+    assert live.status_code == 200
+    live_device = next(item for item in live.json()["devices"] if item["id"] == device_id)
+    assert live_device["latitude"] == pytest.approx(23.7801)
+    assert live_device["longitude"] == pytest.approx(90.4102)
+
+    owner_delete = client.delete(
+        f"/api/v1/admin/guard/devices/{device_id}",
+        headers=_auth_header(user_token),
+    )
+    assert owner_delete.status_code == 403
+
+    reviewer_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "guard-device-reviewer@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Guard Device Reviewer",
+        },
+    )
+    assert reviewer_reg.status_code == 201
+    reviewer_id = reviewer_reg.json()["user_id"]
+    reviewer_token = reviewer_reg.json()["access_token"]
+    role_update = client.patch(
+        f"/api/v1/admin/users/{reviewer_id}/role",
+        headers=_auth_header(admin_token),
+        json={"role": "reviewer"},
+    )
+    assert role_update.status_code == 200
+
+    reviewer_delete = client.delete(
+        f"/api/v1/admin/guard/devices/{device_id}",
+        headers=_auth_header(reviewer_token),
+    )
+    assert reviewer_delete.status_code == 403
+
+    event_batch = client.post(
+        "/api/v1/guard/events",
+        headers=_auth_header(user_token),
+        json={
+            "device_fingerprint": fingerprint,
+            "events": [
+                {
+                    "client_event_id": "guard-auto-register-event-0001",
+                    "event_type": "guard_armed",
+                    "severity": "info",
+                    "source": "guard",
+                    "note": "Device auto-registered from location telemetry",
+                }
+            ],
+        },
+    )
+    assert event_batch.status_code == 202, event_batch.text
+
+    deleted = client.delete(
+        f"/api/v1/admin/guard/devices/{device_id}",
+        headers=_auth_header(admin_token),
+    )
+    assert deleted.status_code == 200, deleted.text
+    deleted_body = deleted.json()
+    assert deleted_body["status"] == "deleted"
+    assert deleted_body["device_id"] == device_id
+    assert deleted_body["events_deleted"] == 1
+
+    devices_after = client.get(
+        "/api/v1/admin/guard/devices", headers=_auth_header(admin_token)
+    )
+    assert devices_after.status_code == 200
+    assert all(item["id"] != device_id for item in devices_after.json())
+
+    live_after = client.get("/api/v1/admin/guard/live-map", headers=_auth_header(admin_token))
+    assert live_after.status_code == 200
+    assert all(item["id"] != device_id for item in live_after.json()["devices"])
+
+    delete_again = client.delete(
+        f"/api/v1/admin/guard/devices/{device_id}",
+        headers=_auth_header(admin_token),
+    )
+    assert delete_again.status_code == 404
+
+
 def test_production_config_validation():
     from cryptography.fernet import Fernet
 

@@ -1276,6 +1276,50 @@ def list_guard_devices(
     return result
 
 
+@router.delete("/guard/devices/{device_id}")
+def delete_guard_device(
+    device_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    device = db.get(GuardDevice, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Guard device not found")
+
+    event_count = (
+        db.query(GuardEvent)
+        .filter(GuardEvent.device_id == device.id)
+        .delete(synchronize_session=False)
+    )
+    command_count = (
+        db.query(GuardCommand)
+        .filter(GuardCommand.device_id == device.id)
+        .delete(synchronize_session=False)
+    )
+    details = {
+        "user_id": device.user_id,
+        "device_fingerprint": device.device_fingerprint,
+        "events_deleted": event_count,
+        "commands_deleted": command_count,
+    }
+    db.delete(device)
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.guard_device_deleted",
+        resource_type="guard_device",
+        resource_id=device_id,
+        details=details,
+    )
+    db.commit()
+    return {
+        "status": "deleted",
+        "device_id": device_id,
+        **details,
+    }
+
+
 @router.get("/guard/live-map")
 def get_guard_live_map(
     admin: User = Depends(require_roles("reviewer", "admin")),

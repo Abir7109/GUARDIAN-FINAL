@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.GuardAlarmActivity
+import com.example.MainActivity
 import com.example.R
 
 object GuardNotificationHelper {
@@ -75,16 +76,23 @@ object GuardNotificationHelper {
     }
 
     fun showLocationWarning(context: Context, permissionMissing: Boolean): Boolean {
-        val intent = if (permissionMissing) {
+        val openGuard = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val openGuardPending = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_LOCATION_ALERT,
+            openGuard,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val settingsIntent = if (permissionMissing) {
             GuardPermissions.applicationDetailsSettingsIntent(context)
         } else {
             GuardPermissions.locationSettingsIntent()
         }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-
-        val pendingIntent = PendingIntent.getActivity(
+        val settingsPending = PendingIntent.getActivity(
             context,
-            GuardConstants.NOTIFICATION_ID_LOCATION_ALERT,
-            intent,
+            GuardConstants.NOTIFICATION_ID_LOCATION_ALERT + 1,
+            settingsIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -111,8 +119,8 @@ object GuardNotificationHelper {
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
-            .setContentIntent(pendingIntent)
-            .addAction(0, actionLabel, pendingIntent)
+            .setContentIntent(openGuardPending)
+            .addAction(0, actionLabel, settingsPending)
             .build()
 
         return try {

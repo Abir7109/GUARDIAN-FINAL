@@ -1,9 +1,11 @@
 package com.example.guard
 
 import android.content.Context
+import android.provider.Settings
 import com.example.data.remote.GuardEventDto
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -11,13 +13,18 @@ import java.util.TimeZone
 import java.util.UUID
 
 class GuardTelemetryQueue(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun deviceFingerprint(): String {
         synchronized(LOCK) {
             val existing = prefs.getString(KEY_FINGERPRINT, null)
             if (!existing.isNullOrBlank()) return existing
-            val created = UUID.randomUUID().toString()
+            val androidId = runCatching {
+                Settings.Secure.getString(appContext.contentResolver, Settings.Secure.ANDROID_ID)
+            }.getOrNull()
+            val created = stableFingerprint(appContext.packageName, androidId)
+                ?: "install-${UUID.randomUUID()}"
             prefs.edit().putString(KEY_FINGERPRINT, created).apply()
             return created
         }
@@ -119,5 +126,22 @@ class GuardTelemetryQueue(context: Context) {
         private const val KEY_EVENTS = "queued_events"
         private const val MAX_EVENTS = 80
         private val LOCK = Any()
+
+        internal fun stableFingerprint(packageName: String, androidId: String?): String? {
+            val raw = androidId?.trim().orEmpty()
+            if (raw.isBlank()) return null
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("$packageName:$raw".toByteArray(Charsets.UTF_8))
+            val hex = buildString(digest.size * 2) {
+                for (byte in digest) {
+                    val value = byte.toInt() and 0xff
+                    append(HEX[value ushr 4])
+                    append(HEX[value and 0x0f])
+                }
+            }
+            return "did-$hex"
+        }
+
+        private const val HEX = "0123456789abcdef"
     }
 }

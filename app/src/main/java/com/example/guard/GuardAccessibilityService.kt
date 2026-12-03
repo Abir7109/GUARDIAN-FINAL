@@ -32,7 +32,7 @@ class GuardAccessibilityService : AccessibilityService() {
     private val powerWatchdog = object : Runnable {
         override fun run() {
             try {
-                if (!GuardVolumeShield.isShieldActive(this@GuardAccessibilityService)) {
+                if (!GuardVolumeShield.isPowerGuardActive(this@GuardAccessibilityService)) {
                     watchdogRunning = false
                     return
                 }
@@ -42,7 +42,7 @@ class GuardAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 Log.w(TAG, "Power menu watchdog failed", e)
             }
-            mainHandler.postDelayed(this, POWER_WATCHDOG_INTERVAL_MS)
+            mainHandler.postDelayed(this, watchdogIntervalMs())
         }
     }
 
@@ -59,7 +59,8 @@ class GuardAccessibilityService : AccessibilityService() {
         stateCollectorStarted = true
         scope.launch {
             GuardController.state.collect { state ->
-                if (state.lockdownActive ||
+                if (state.armed ||
+                    state.lockdownActive ||
                     state.sirenActive ||
                     state.alarmActive ||
                     runtimeStore.isLockdownActive ||
@@ -136,6 +137,18 @@ class GuardAccessibilityService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         return try {
+            if (event.keyCode == KeyEvent.KEYCODE_POWER &&
+                event.action == KeyEvent.ACTION_DOWN &&
+                event.repeatCount == 0 &&
+                GuardVolumeShield.isPowerGuardActive(this) &&
+                !GuardVolumeShield.isShieldActive(this)
+            ) {
+                mainHandler.postDelayed({
+                    if (isPowerMenuVisible()) {
+                        dismissPowerMenuNow()
+                    }
+                }, POWER_KEY_MENU_CHECK_DELAY_MS)
+            }
             if (!GuardVolumeShield.shouldConsume(this, event.keyCode)) return false
             if (event.action == KeyEvent.ACTION_DOWN) {
                 GuardVolumeShield.onConsumed(this, event.keyCode)
@@ -203,9 +216,13 @@ class GuardAccessibilityService : AccessibilityService() {
         }, 140L)
 
         mainHandler.postDelayed({
-            if (isPowerMenuVisible()) {
+            if (!isPowerMenuVisible()) return@postDelayed
+            if (GuardVolumeShield.isShieldActive(this@GuardAccessibilityService)) {
                 performGlobalAction(GLOBAL_ACTION_HOME)
                 GuardEmergencyLauncher.bringToFront(this@GuardAccessibilityService)
+            } else {
+                sendCloseSystemDialogs()
+                performGlobalAction(GLOBAL_ACTION_BACK)
             }
         }, 380L)
     }
@@ -345,6 +362,13 @@ class GuardAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun watchdogIntervalMs(): Long =
+        if (GuardVolumeShield.isShieldActive(this)) {
+            POWER_WATCHDOG_INTERVAL_MS
+        } else {
+            POWER_WATCHDOG_ARMED_INTERVAL_MS
+        }
+
     private fun startWatchdog() {
         if (watchdogRunning) return
         watchdogRunning = true
@@ -361,6 +385,8 @@ class GuardAccessibilityService : AccessibilityService() {
         private const val POWER_DISMISS_LOG_COOLDOWN_MS = 5_000L
         private const val REASSERT_COOLDOWN_MS = 3_000L
         private const val POWER_WATCHDOG_INTERVAL_MS = 200L
+        private const val POWER_WATCHDOG_ARMED_INTERVAL_MS = 700L
+        private const val POWER_KEY_MENU_CHECK_DELAY_MS = 120L
         private const val DISMISS_DEBOUNCE_MS = 400L
         private const val CONTENT_EVENT_THROTTLE_MS = 80L
         private const val ALARM_RESTORE_DELAY_MS = 300L

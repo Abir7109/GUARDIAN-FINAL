@@ -11,6 +11,7 @@ import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
 import com.example.guard.GuardCaseFileBuilder
 import com.example.guard.GuardConstants
+import com.example.guard.GuardController
 import com.example.guard.GuardOemCompat
 import com.example.guard.GuardPinManager
 import com.example.guard.GuardPowerMenuDetector
@@ -187,6 +188,24 @@ class GuardCoreTest {
         assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_HOME))
         assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_CAMERA))
         assertFalse(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_UNKNOWN))
+    }
+
+    @Test
+    fun powerGuardActivatesWheneverGuardIsArmed() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GuardRuntimeStore(context)
+        try {
+            store.clearAlarm()
+            GuardController.setArmed(false)
+            assertFalse(GuardVolumeShield.isPowerGuardActive(context))
+
+            GuardController.setArmed(true)
+            assertTrue(GuardVolumeShield.isPowerGuardActive(context))
+            assertFalse(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_HOME))
+        } finally {
+            GuardController.setArmed(false)
+            store.clearAlarm()
+        }
     }
 
     @Test

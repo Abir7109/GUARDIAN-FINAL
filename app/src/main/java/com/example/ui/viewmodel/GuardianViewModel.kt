@@ -18,6 +18,7 @@ import com.example.domain.ExplainableAssessment
 import com.example.domain.IncidentDossier
 import com.example.domain.LocalActionPlan
 import com.example.domain.PdfReportExporter
+import com.example.guard.GuardTelemetryWorker
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,7 +129,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             _isBusy.value = true
             val res = repo.loginRemoteOrError(email, password)
             _isBusy.value = false
-            res.onFailure { _statusBanner.value = it.message }
+            res.onSuccess { GuardTelemetryWorker.enqueue(getApplication()) }
+                .onFailure { _statusBanner.value = it.message }
         }
     }
 
@@ -137,8 +139,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             _isBusy.value = true
             val res = repo.registerRemoteOrOffline(name, email, password, phone, lang)
             _isBusy.value = false
-            res.onSuccess { _statusBanner.value = it }
-                .onFailure { _statusBanner.value = it.message }
+            res.onSuccess {
+                GuardTelemetryWorker.enqueue(getApplication())
+                _statusBanner.value = it
+            }.onFailure { _statusBanner.value = it.message }
         }
     }
 

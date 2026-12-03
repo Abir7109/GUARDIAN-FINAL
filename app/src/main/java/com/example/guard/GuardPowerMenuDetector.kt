@@ -29,6 +29,7 @@ object GuardPowerMenuDetector {
 
     private val unambiguousPowerPackages = setOf(
         "com.sec.android.app.poweroff",
+        "com.samsung.android.app.poweroff",
         "com.oplus.poweroff",
         "com.coloros.poweroff",
         "com.oneplus.poweroff",

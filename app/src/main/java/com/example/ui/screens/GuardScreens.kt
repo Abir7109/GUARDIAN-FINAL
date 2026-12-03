@@ -71,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.GuardEventEntity
 import com.example.guard.GuardOemCompat
+import com.example.guard.GuardPermissions
 import com.example.guard.GuardSettings
 import com.example.ui.theme.ButterYellow
 import com.example.ui.theme.ButterYellowSoft
@@ -110,6 +111,7 @@ fun GuardScreen(
     onOpenSetup: () -> Unit,
     viewModel: GuardViewModel = viewModel(),
 ) {
+    val context = LocalContext.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val runtime by viewModel.runtime.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
@@ -231,6 +233,27 @@ fun GuardScreen(
                     showPinDialog = true
                 },
             )
+        }
+
+        if (runtime.armed && (!permissions.fineLocation || !permissions.deviceLocationEnabled)) {
+            item {
+                GuardLocationWarningCard(
+                    bn = bn,
+                    permissionMissing = !permissions.fineLocation,
+                    onOpenSettings = {
+                        try {
+                            context.startActivity(
+                                if (permissions.fineLocation) {
+                                    GuardPermissions.locationSettingsIntent()
+                                } else {
+                                    GuardPermissions.applicationDetailsSettingsIntent(context)
+                                },
+                            )
+                        } catch (_: Exception) {
+                        }
+                    },
+                )
+            }
         }
 
         item {

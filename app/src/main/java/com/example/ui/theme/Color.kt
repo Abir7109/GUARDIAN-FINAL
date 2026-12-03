@@ -21,7 +21,7 @@ val PowderBlueSoft = Color(0xFFD5E1F4)
 // Typography & Ink
 val TextPrimary = SoftCharcoal             // High-contrast warm charcoal
 val TextSecondary = Color(0xFF5D5953)      // Understated warm stone
-val TextMuted = Color(0xFF8C867D)          // Muted taupe secondary metadata
+val TextMuted = Color(0xFF6E685F)          // Muted taupe secondary metadata (AA on cream)
 val OnCharcoal = Color(0xFFFFFCF7)         // Warm cream ink on SoftCharcoal
 
 // Outlines, Dotted Accents & Subtle Soft-Neumorphic Elevation

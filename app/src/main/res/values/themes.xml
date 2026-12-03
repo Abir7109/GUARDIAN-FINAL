@@ -2,5 +2,6 @@
 <resources>
     <style name="Theme.GuardianAI" parent="android:Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowBackground">#FFF8F3E7</item>
+        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>
