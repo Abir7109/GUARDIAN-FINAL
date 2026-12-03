@@ -83,7 +83,11 @@
         <service
             android:name=".guard.service.GuardLocationSharingService"
             android:exported="false"
-            android:foregroundServiceType="location" />
+            android:foregroundServiceType="location|specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="emergency location sharing during an active Guard alarm" />
+        </service>
 
         <service
             android:name=".guard.GuardNotificationListenerService"

@@ -14,10 +14,18 @@ object GuardDeviceAdmin {
         ComponentName(context, GuardDeviceAdminReceiver::class.java)
 
     fun isActive(context: Context): Boolean {
+        val admin = component(context)
         return try {
             val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
                 ?: return false
-            dpm.isAdminActive(component(context))
+            if (dpm.isAdminActive(admin)) return true
+            @Suppress("DEPRECATION")
+            val activeAdmins = dpm.activeAdmins
+            val listed = activeAdmins?.contains(admin) == true
+            if (listed) {
+                Log.w(TAG, "isAdminActive=false but admin is listed as active; using compatibility fallback")
+            }
+            listed
         } catch (e: Exception) {
             Log.w(TAG, "Unable to read device admin state", e)
             false

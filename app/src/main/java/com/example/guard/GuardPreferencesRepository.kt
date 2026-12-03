@@ -1,20 +1,27 @@
 package com.example.guard
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.guardDataStore: DataStore<Preferences> by preferencesDataStore(name = "guardian_guard_prefs")
+private val Context.guardDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "guardian_guard_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 class GuardPreferencesRepository(private val context: Context) {
     private object Keys {
@@ -51,6 +58,9 @@ class GuardPreferencesRepository(private val context: Context) {
             lastTriggerSender = p[Keys.LAST_TRIGGER_SENDER] ?: "",
             lastArmedAtMillis = p[Keys.LAST_ARMED_AT] ?: 0L,
         )
+    }.catch { error ->
+        Log.w("GuardPreferences", "Unable to read guard settings; using defaults", error)
+        emit(GuardSettings())
     }
 
     suspend fun snapshot(): GuardSettings = settingsFlow.first()

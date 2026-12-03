@@ -174,25 +174,35 @@ class GuardCoreTest {
     }
 
     @Test
-    fun volumeShieldOnlyTargetsVolumeKeys() {
+    fun hardwareShieldTargetsAllHardwareKeys() {
         assertTrue(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_VOLUME_DOWN))
         assertTrue(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_VOLUME_UP))
         assertTrue(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_VOLUME_MUTE))
         assertFalse(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_POWER))
         assertFalse(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_BACK))
+
+        assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_VOLUME_DOWN))
+        assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_POWER))
+        assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_BACK))
+        assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_HOME))
+        assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_CAMERA))
+        assertFalse(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_UNKNOWN))
     }
 
     @Test
-    fun volumeShieldActivatesWithPersistedLockdown() {
+    fun hardwareShieldActivatesWithPersistedLockdown() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = GuardRuntimeStore(context)
         try {
             store.clearAlarm()
             assertFalse(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_VOLUME_DOWN))
+            assertFalse(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_POWER))
             store.startAlarm(GuardTriggerSource.POWER, null)
             assertTrue(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_VOLUME_DOWN))
             assertTrue(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_VOLUME_UP))
-            assertFalse(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_POWER))
+            assertTrue(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_POWER))
+            assertTrue(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_BACK))
+            assertFalse(GuardVolumeShield.shouldConsume(context, KeyEvent.KEYCODE_UNKNOWN))
         } finally {
             store.clearAlarm()
         }

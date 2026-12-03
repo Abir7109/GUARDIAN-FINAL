@@ -33,7 +33,7 @@ object GuardCopy {
         "overlay" -> if (bn) "ওভারলে অনুমতি" else "Display over other apps"
         "battery" -> if (bn) "ব্যাটারি অপটিমাইজেশন বন্ধ" else "Battery optimisation exempt"
         "listener" -> if (bn) "নোটিফিকেশন রিপ্লাই অ্যাক্সেস" else "Notification reply access"
-        "accessibility" -> if (bn) "পাওয়ার মেনু সুরক্ষা" else "Power-menu resistance"
+        "accessibility" -> if (bn) "পাওয়ার মেনু ও বাটন শিল্ড" else "Power-menu & button shield"
         "admin" -> if (bn) "ডিভাইস অ্যাডমিন" else "Device admin"
         else -> type
     }
@@ -59,6 +59,7 @@ object GuardCopy {
         "guard_auto_reply" -> if (bn) "স্বয়ংক্রিয় রিপ্লাই" else "Auto reply sent"
         "guard_contacts_alerted" -> if (bn) "পরিচিতদের সতর্কতা" else "Contacts alerted"
         "guard_power_menu_dismissed" -> if (bn) "পাওয়ার মেনু বন্ধ" else "Power menu dismissed"
+        "guard_hardware_button_blocked" -> if (bn) "হার্ডওয়্যার বাটন ব্লক" else "Hardware button blocked"
         "guard_volume_key_blocked" -> if (bn) "ভলিউম কী ব্লক" else "Volume key blocked"
         else -> eventType.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }

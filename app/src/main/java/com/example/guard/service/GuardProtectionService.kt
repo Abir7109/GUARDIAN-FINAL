@@ -9,16 +9,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import com.example.GuardianApplication
 import com.example.MainActivity
 import com.example.R
 import com.example.guard.GuardConstants
 import com.example.guard.GuardController
+import com.example.guard.GuardCoroutines
 import com.example.guard.GuardEventLogger
+import com.example.guard.GuardForegroundStarter
+import com.example.guard.GuardLocationAlertController
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardLocationUploader
 import com.example.guard.GuardNotificationHelper
@@ -35,9 +39,13 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 class GuardProtectionService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + GuardCoroutines.logHandler(TAG),
+    )
+    private var foregroundStarted = false
     private var registered = false
-    private var settings = GuardSettings()
+    private var locationReceiverRegistered = false
+    @Volatile private var settings = GuardSettings()
     private var lastNotifiedArmed: Boolean? = null
     private lateinit var prefs: com.example.guard.GuardPreferencesRepository
 
@@ -50,65 +58,112 @@ class GuardProtectionService : Service() {
         }
     }
 
+    private val locationReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            GuardLocationAlertController.evaluate(context, settings.armed)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         GuardNotificationHelper.createChannels(this)
         val app = applicationContext as? GuardianApplication
         if (app == null) {
+            GuardController.setProtectionRunning(false)
             stopSelf()
             return
         }
         prefs = app.guardPreferencesRepository
-        startForegroundNotification(GuardSettings())
+        if (!startForegroundNotification(GuardSettings())) return
         scope.launch {
-            val snapshot = prefs.snapshot()
-            if (!snapshot.armed) {
-                stopSelf()
-                return@launch
-            }
-            settings = snapshot
-            startForegroundNotification(snapshot)
-            GuardSimMonitor.rememberBaseline(applicationContext)
-            prefs.settingsFlow.collect { updated ->
-                settings = updated
-                if (!updated.armed) {
+            try {
+                val snapshot = prefs.snapshot()
+                if (!snapshot.armed) {
                     stopSelf()
-                } else if (lastNotifiedArmed != updated.armed) {
-                    startForegroundNotification(updated)
+                    return@launch
                 }
+                settings = snapshot
+                startForegroundNotification(snapshot)
+                GuardSimMonitor.rememberBaseline(applicationContext)
+                GuardLocationAlertController.evaluate(this@GuardProtectionService, snapshot.armed)
+                prefs.settingsFlow.collect { updated ->
+                    settings = updated
+                    GuardLocationAlertController.evaluate(this@GuardProtectionService, updated.armed)
+                    if (!updated.armed) {
+                        stopSelf()
+                    } else if (lastNotifiedArmed != updated.armed) {
+                        startForegroundNotification(updated)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Protection settings monitor stopped", e)
             }
         }
         registerReceivers()
         scope.launch { routineLocationLoop() }
+        scope.launch { locationAlertLoop() }
     }
 
     private suspend fun routineLocationLoop() {
         delay(5_000L)
         while (true) {
-            if (settings.armed &&
-                GuardLocationHelper.hasLocationPermission(this) &&
-                GuardLocationHelper.isLocationEnabled(this)
-            ) {
-                GuardLocationUploader.uploadCurrent(this, "routine")
+            try {
+                if (settings.armed &&
+                    GuardLocationHelper.hasLocationPermission(this) &&
+                    GuardLocationHelper.isLocationEnabled(this)
+                ) {
+                    GuardLocationUploader.uploadCurrent(this, "routine")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Routine location update failed", e)
             }
             delay(GuardConstants.ROUTINE_LOCATION_INTERVAL_MS)
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    private suspend fun locationAlertLoop() {
+        delay(3_000L)
+        while (true) {
+            try {
+                GuardLocationAlertController.evaluate(this, settings.armed)
+            } catch (e: Exception) {
+                Log.w(TAG, "Location warning evaluation failed", e)
+            }
+            delay(LOCATION_ALERT_INTERVAL_MS)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return if (foregroundStarted) START_STICKY else START_NOT_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun registerReceivers() {
-        if (registered) return
-        registered = true
-        val simFilter = IntentFilter("android.intent.action.SIM_STATE_CHANGED")
-        registerReceiver(simReceiver, simFilter)
+        if (!registered) {
+            registered = true
+            val simFilter = IntentFilter("android.intent.action.SIM_STATE_CHANGED")
+            registerReceiver(simReceiver, simFilter)
+        }
+        if (!locationReceiverRegistered) {
+            locationReceiverRegistered = true
+            val locationFilter = IntentFilter().apply {
+                addAction(LocationManager.MODE_CHANGED_ACTION)
+                addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
+            }
+            registerReceiver(locationReceiver, locationFilter)
+        }
     }
 
     private fun trigger(source: GuardTriggerSource) {
         if (GuardController.value.alarmActive) return
-        scope.launch { GuardTriggerManager.triggerFromSensor(this@GuardProtectionService, source) }
+        scope.launch {
+            try {
+                GuardTriggerManager.triggerFromSensor(this@GuardProtectionService, source)
+            } catch (e: Exception) {
+                Log.e(TAG, "Guard trigger failed for ${source.label}", e)
+            }
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -137,11 +192,22 @@ class GuardProtectionService : Service() {
             }
             registered = false
         }
+        if (locationReceiverRegistered) {
+            try {
+                unregisterReceiver(locationReceiver)
+            } catch (_: Exception) {
+            }
+            locationReceiverRegistered = false
+        }
+        if (!settings.armed || !GuardController.value.armed) {
+            GuardLocationAlertController.cancel(this)
+        }
         scope.cancel()
+        GuardController.setProtectionRunning(false)
         super.onDestroy()
     }
 
-    private fun startForegroundNotification(settings: GuardSettings) {
+    private fun startForegroundNotification(settings: GuardSettings): Boolean {
         lastNotifiedArmed = settings.armed
         val open = PendingIntent.getActivity(
             this,
@@ -163,23 +229,47 @@ class GuardProtectionService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .build()
-        val type = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
-                var combined = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                if (GuardLocationHelper.hasLocationPermission(this)) {
-                    combined = combined or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                }
-                combined
-            }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                GuardLocationHelper.hasLocationPermission(this) ->
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            else -> 0
+        val started = GuardForegroundStarter.start(
+            this,
+            GuardConstants.NOTIFICATION_ID_PROTECTION,
+            notification,
+            foregroundServiceTypes(),
+        )
+        if (started) {
+            foregroundStarted = true
+            GuardController.setProtectionRunning(true)
+            return true
         }
-        try {
-            ServiceCompat.startForeground(this, GuardConstants.NOTIFICATION_ID_PROTECTION, notification, type)
-        } catch (_: Exception) {
-            stopSelf()
+        GuardEventLogger.logAsync(
+            this,
+            GuardEventLogger.Types.PERMISSION_MISSING,
+            "Protection service could not start foreground notification",
+        )
+        GuardController.setProtectionRunning(false)
+        stopSelf()
+        return false
+    }
+
+    private fun foregroundServiceTypes(): List<Int> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return listOf(0)
+        val base = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
         }
+        val locationAllowed = GuardLocationHelper.hasLocationPermission(this) &&
+            GuardLocationHelper.hasBackgroundLocationPermission(this)
+        if (!locationAllowed) return listOf(base)
+        val combined = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            base or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        }
+        return if (combined == base) listOf(base) else listOf(combined, base)
+    }
+
+    companion object {
+        private const val TAG = "GuardProtection"
+        private const val LOCATION_ALERT_INTERVAL_MS = 15_000L
     }
 }

@@ -16,10 +16,20 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
 class GuardNotificationListenerService : NotificationListenerService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + GuardCoroutines.logHandler(TAG),
+    )
     private val recentlyHandled = ConcurrentHashMap<String, Long>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        try {
+            handleNotificationPosted(sbn)
+        } catch (e: Exception) {
+            Log.w(TAG, "Ignoring notification that could not be parsed", e)
+        }
+    }
+
+    private fun handleNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
         if (sbn.packageName !in GuardConstants.NOTIFICATION_TRIGGER_PACKAGES) return
         if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
@@ -155,5 +165,9 @@ class GuardNotificationListenerService : NotificationListenerService() {
         if (recentlyHandled.size < 50) return
         val cutoff = now - 30_000L
         recentlyHandled.entries.removeAll { it.value < cutoff }
+    }
+
+    companion object {
+        private const val TAG = "GuardNotif"
     }
 }

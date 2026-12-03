@@ -99,6 +99,7 @@ fun GuardHomeSection(
                 pin = ""
                 showPinDialog = true
             }
+            runtime.armed && !runtime.protectionRunning -> viewModel.restartProtection()
             runtime.armed -> {
                 pinAction = HomePinAction.DISARM
                 pin = ""
@@ -112,6 +113,7 @@ fun GuardHomeSection(
                     GuardArmResult.NEEDS_PERMISSIONS,
                     GuardArmResult.NEEDS_SECURE_LOCK -> onOpenSetup()
                     GuardArmResult.NEEDS_LOCATION_SERVICES -> showLocationDialog = true
+                    GuardArmResult.SERVICE_FAILED -> onOpenGuard()
                     GuardArmResult.ARMED -> Unit
                 }
             }
@@ -186,6 +188,7 @@ fun GuardHomeSection(
 
     GuardHomeHero(
         armed = runtime.armed,
+        protectionRunning = runtime.protectionRunning,
         alarmActive = runtime.alarmActive,
         setupReady = setupReady,
         accessReady = accessReady,
@@ -229,28 +232,33 @@ private fun GuardPulseOverlay(alarmActive: Boolean) {
 @Composable
 private fun GuardHomeHero(
     armed: Boolean,
+    protectionRunning: Boolean,
     alarmActive: Boolean,
     setupReady: Boolean,
     accessReady: Boolean,
     locationReady: Boolean,
     onToggle: () -> Unit,
 ) {
-    val active = armed || alarmActive
+    val active = (armed && protectionRunning) || alarmActive
+    val serviceOffline = armed && !protectionRunning
 
     val surfaceColor = when {
         alarmActive -> WarmCoralSoft
+        serviceOffline -> ButterYellowSoft
         armed -> SageGreenSoft
         !setupReady || !accessReady || !locationReady -> ButterYellowSoft
         else -> SoftCreamSurface
     }
     val borderColor = when {
         alarmActive -> WarmCoral
+        serviceOffline -> ButterYellow
         armed -> SageGreen
         !setupReady || !accessReady || !locationReady -> ButterYellow
         else -> SoftOutline
     }
     val status = when {
         alarmActive -> "ALARM ACTIVE"
+        serviceOffline -> "SERVICE OFFLINE"
         armed -> "PROTECTED"
         !setupReady -> "SET UP GUARD"
         !accessReady -> "ACCESS NEEDED"
@@ -259,6 +267,7 @@ private fun GuardHomeHero(
     }
     val action = when {
         alarmActive -> "Tap to stop with PIN"
+        serviceOffline -> "Tap to restart protection"
         armed -> "Tap to turn off"
         !setupReady || !accessReady -> "Tap to finish setup"
         !locationReady -> "Tap to turn on location"
@@ -286,6 +295,7 @@ private fun GuardHomeHero(
                 drawCircle(
                     color = when {
                         alarmActive -> WarmCoralSoft.copy(alpha = 0.7f)
+                        serviceOffline -> ButterYellowSoft.copy(alpha = 0.65f)
                         armed -> SageGreenSoft.copy(alpha = 0.75f)
                         else -> ButterYellowSoft.copy(alpha = 0.55f)
                     },
@@ -347,6 +357,7 @@ private fun GuardHomeHero(
             GuardReadinessItem(label = "Setup", ready = setupReady)
             GuardReadinessItem(label = "Access", ready = accessReady)
             GuardReadinessItem(label = "Location", ready = locationReady)
+            GuardReadinessItem(label = "Service", ready = !armed || protectionRunning)
         }
     }
 }

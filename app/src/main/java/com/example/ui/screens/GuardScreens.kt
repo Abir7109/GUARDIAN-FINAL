@@ -323,9 +323,9 @@ fun GuardScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (bn) {
-                        "সাইরেন চললে পাওয়ার মেনু এলেই সাথে সাথে বন্ধ হয় ও ভলিউম কী ব্লক থাকে; শাটডাউন বোতামটি সরানো হয় না।"
+                        "সাইরেন চললে পাওয়ার মেনু এলেই সাথে সাথে বন্ধ হয় ও হার্ডওয়্যার বাটনগুলো ব্লক থাকে; থামাতে অ্যাপে PIN দিন।"
                     } else {
-                        "The power menu is dismissed the moment it appears and volume keys are consumed while the siren plays; the shutdown button stays available."
+                        "The power menu is dismissed the moment it appears and hardware buttons are blocked while the alarm is active; stop it with your in-app PIN."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
@@ -344,7 +344,7 @@ fun GuardScreen(
                     bn = bn,
                 )
                 GuardLockdownRow(
-                    label = if (bn) "পাওয়ার মেনু বন্ধ ও ভলিউম শিল্ড" else "Power-menu dismiss & volume shield",
+                    label = if (bn) "পাওয়ার মেনু বন্ধ ও হার্ডওয়্যার বাটন শিল্ড" else "Power-menu dismiss & hardware button shield",
                     ready = permissions.accessibility,
                     required = false,
                     bn = bn,

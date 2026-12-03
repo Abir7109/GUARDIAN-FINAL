@@ -122,7 +122,7 @@ object GuardTriggerManager {
         return true
     }
 
-    suspend fun testSiren(context: Context) {
+    suspend fun testSiren(context: Context): Boolean {
         val device = GuardSystemInfo.collect(context)
         val location = GuardLocationHelper.getLastKnownLocation(context)
         GuardEventLogger.log(
@@ -141,9 +141,16 @@ object GuardTriggerManager {
             GuardConstants.TEST_SIREN_DURATION_MS,
         )
         if (!started) {
+            GuardEventLogger.log(
+                context,
+                GuardEventLogger.Types.PERMISSION_MISSING,
+                "Siren test failed because the siren service could not start",
+                actorRole = "owner",
+            )
             GuardController.resetAlarm()
             GuardNotificationHelper.cancelAlarmNotification(context)
         }
+        return started
     }
 
     private fun normalize(text: String): String =

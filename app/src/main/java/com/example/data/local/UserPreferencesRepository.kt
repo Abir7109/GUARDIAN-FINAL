@@ -1,18 +1,25 @@
 package com.example.data.local
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "guardian_prefs")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "guardian_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 data class UserSessionPrefs(
     val onboardingDone: Boolean = false,
@@ -72,6 +79,9 @@ class UserPreferencesRepository(private val context: Context) {
             notifySync = p[Keys.NOTIFY_SYNC] ?: true,
             lastSyncMillis = p[Keys.LAST_SYNC_MILLIS] ?: 0L,
         )
+    }.catch { error ->
+        Log.w("UserPreferences", "Unable to read preferences; using defaults", error)
+        emit(UserSessionPrefs())
     }
 
     suspend fun completeOnboarding() {

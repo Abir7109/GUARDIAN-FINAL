@@ -177,31 +177,45 @@ object GuardOemCompat {
         )
     }
 
-    fun settingsButtonLabel(bn: Boolean): String = when {
-        autostartIntents().isNotEmpty() && bn -> "ব্র্যান্ড সেটিংস খুলুন"
-        autostartIntents().isNotEmpty() -> "Open brand settings"
-        bn -> "ব্যাটারি সেটিংস খুলুন"
-        else -> "Open battery settings"
+    fun settingsButtonLabel(bn: Boolean): String {
+        val samsung = Build.MANUFACTURER.matchesAny("samsung") || Build.BRAND.matchesAny("samsung")
+        return when {
+            samsung && bn -> "Samsung ব্যাটারি সেটিংস খুলুন"
+            samsung -> "Open Samsung battery settings"
+            autostartIntents().isNotEmpty() && bn -> "ব্র্যান্ড সেটিংস খুলুন"
+            autostartIntents().isNotEmpty() -> "Open brand settings"
+            bn -> "ব্যাটারি সেটিংস খুলুন"
+            else -> "Open battery settings"
+        }
     }
 
     fun guidance(bn: Boolean): String {
         val vendorSpecific = autostartIntents().isNotEmpty()
+        val samsung = Build.MANUFACTURER.matchesAny("samsung") || Build.BRAND.matchesAny("samsung")
         if (bn) {
-            return if (vendorSpecific) {
-                "${displayName()} ফোনে ব্যাকগ্রাউন্ডে নির্ভরযোগ্যভাবে চালাতে Autostart/Startup-এ Guardian-কে অনুমতি দিন, " +
-                    "Battery usage-কে Unrestricted করুন এবং ব্যাটারি অপ্টিমাইজেশন বন্ধ করুন।"
-            } else {
-                "${displayName()} ফোনে স্ট্যান্ডার্ড Android ব্যাটারি নিয়ন্ত্রণ ব্যবহার হয়। " +
-                    "Settings → Apps → Guardian AI → Battery থেকে Battery usage-কে Unrestricted করুন " +
-                    "এবং ব্যাটারি অপ্টিমাইজেশন বন্ধ করুন।"
+            return when {
+                samsung ->
+                    "Samsung-এ Settings → Battery → Background usage limits খুলে Guardian AI-কে " +
+                        "Never sleeping apps-এ যোগ করুন, তারপর App info → Battery → Unrestricted করুন।"
+                vendorSpecific ->
+                    "${displayName()} ফোনে ব্যাকগ্রাউন্ডে নির্ভরযোগ্যভাবে চালাতে Autostart/Startup-এ Guardian-কে অনুমতি দিন, " +
+                        "Battery usage-কে Unrestricted করুন এবং ব্যাটারি অপ্টিমাইজেশন বন্ধ করুন।"
+                else ->
+                    "${displayName()} ফোনে স্ট্যান্ডার্ড Android ব্যাটারি নিয়ন্ত্রণ ব্যবহার হয়। " +
+                        "Settings → Apps → Guardian AI → Battery থেকে Battery usage-কে Unrestricted করুন " +
+                        "এবং ব্যাটারি অপ্টিমাইজেশন বন্ধ করুন।"
             }
         }
-        return if (vendorSpecific) {
-            "On ${displayName()}, allow Guardian in Autostart/Startup, set Battery usage to Unrestricted, " +
-                "and disable battery optimisation so alerts survive the screen being off."
-        } else {
-            "${displayName()} uses standard Android battery controls. Open Settings → Apps → Guardian AI → Battery, " +
-                "set Battery usage to Unrestricted, and disable battery optimisation so alerts survive the screen being off."
+        return when {
+            samsung ->
+                "On Samsung, open Settings → Battery → Background usage limits and add Guardian AI to " +
+                    "Never sleeping apps, then set App info → Battery → Unrestricted."
+            vendorSpecific ->
+                "On ${displayName()}, allow Guardian in Autostart/Startup, set Battery usage to Unrestricted, " +
+                    "and disable battery optimisation so alerts survive the screen being off."
+            else ->
+                "${displayName()} uses standard Android battery controls. Open Settings → Apps → Guardian AI → Battery, " +
+                    "set Battery usage to Unrestricted, and disable battery optimisation so alerts survive the screen being off."
         }
     }
 

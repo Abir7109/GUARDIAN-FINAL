@@ -24,6 +24,7 @@ object GuardEventLogger {
         const val PIN_FAILED = "guard_pin_failed"
         const val PIN_LOCKOUT = "guard_pin_lockout"
         const val LOCATION_SENT = "guard_location_sent"
+        const val LOCATION_DISABLED = "guard_location_disabled"
         const val AUTO_REPLY = "guard_auto_reply"
         const val CONTACTS_ALERTED = "guard_contacts_alerted"
         const val LOCKDOWN_ENGAGED = "guard_lockdown_engaged"
@@ -35,6 +36,7 @@ object GuardEventLogger {
         const val DEVICE_ADMIN = "guard_device_admin"
         const val TEST_SIREN = "guard_test_siren"
         const val POWER_MENU_DISMISSED = "guard_power_menu_dismissed"
+        const val HARDWARE_BUTTON_BLOCKED = "guard_hardware_button_blocked"
         const val VOLUME_BLOCKED = "guard_volume_key_blocked"
     }
 

@@ -31,6 +31,7 @@ enum class GuardArmResult {
     NEEDS_PERMISSIONS,
     NEEDS_LOCATION_SERVICES,
     NEEDS_SECURE_LOCK,
+    SERVICE_FAILED,
 }
 
 class GuardViewModel(application: Application) : AndroidViewModel(application) {
@@ -98,7 +99,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                     _message.value = "Set a 4-digit Guard PIN before finishing setup"
                 }
                 !perms.coreReady -> {
-                    _message.value = "Grant SMS, phone number, location and notification access before finishing setup"
+                    _message.value = "Grant all access before finishing setup. If Android denies SMS, allow restricted settings in App info."
                 }
                 !perms.deviceLocationEnabled -> {
                     _message.value = "Turn on device location before finishing setup"
@@ -133,7 +134,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             if (!perms.coreReady) {
-                _message.value = "Grant SMS, phone number, location and notification access first"
+                _message.value = "Grant all access first. If Android denies SMS, allow restricted settings in App info."
                 GuardEventLogger.log(
                     app,
                     GuardEventLogger.Types.PERMISSION_MISSING,
@@ -168,7 +169,20 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
             GuardNotificationHelper.createChannels(app)
             repository.setArmed(true)
             GuardController.setArmed(true)
-            GuardServiceController.startProtection(app)
+            val started = GuardServiceController.startProtection(app)
+            if (!started) {
+                repository.setArmed(false)
+                GuardController.setArmed(false)
+                GuardEventLogger.log(
+                    app,
+                    GuardEventLogger.Types.PERMISSION_MISSING,
+                    "Arming failed because the protection service could not start",
+                    actorRole = "owner",
+                )
+                _message.value = "Could not start protection. Check notification and battery settings."
+                onResult(GuardArmResult.SERVICE_FAILED)
+                return@launch
+            }
             GuardEventLogger.log(app, GuardEventLogger.Types.ARMED, "Guard armed", actorRole = "owner")
             GuardTelemetryWorker.enqueue(app)
             _message.value = "Guardian Guard armed"
@@ -304,8 +318,28 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testSiren() {
         viewModelScope.launch {
-            GuardTriggerManager.testSiren(app)
-            _message.value = "Testing siren for 10 seconds"
+            val started = GuardTriggerManager.testSiren(app)
+            _message.value = if (started) {
+                "Testing siren for 10 seconds"
+            } else {
+                "Could not start siren. Check notification and battery settings."
+            }
+        }
+    }
+
+    fun restartProtection() {
+        viewModelScope.launch {
+            val current = repository.snapshot()
+            if (!current.armed) {
+                _message.value = "Turn on Guard first"
+                return@launch
+            }
+            val started = GuardServiceController.startProtection(app)
+            _message.value = if (started) {
+                "Restarting protection service"
+            } else {
+                "Could not start protection. Check notification and battery settings."
+            }
         }
     }
 

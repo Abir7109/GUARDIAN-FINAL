@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -27,9 +28,15 @@ class GuardSmsReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 GuardTriggerManager.onSmsReceived(context, body.first, body.second)
+            } catch (e: Exception) {
+                Log.e(TAG, "SMS guard trigger failed", e)
             } finally {
                 pending.finish()
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "GuardSmsReceiver"
     }
 }

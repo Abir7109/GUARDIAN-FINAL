@@ -11,15 +11,16 @@ import com.example.guard.service.GuardSirenService
 object GuardServiceController {
     private const val TAG = "GuardServices"
 
-    fun startProtection(context: Context) {
+    fun startProtection(context: Context): Boolean =
         startService(context, Intent(context, GuardProtectionService::class.java), "protection")
-    }
 
     fun stopProtection(context: Context) {
         try {
             context.stopService(Intent(context, GuardProtectionService::class.java))
         } catch (e: Exception) {
             Log.w(TAG, "Unable to stop protection", e)
+        } finally {
+            GuardLocationAlertController.cancel(context)
         }
     }
 
@@ -47,6 +48,15 @@ object GuardServiceController {
     }
 
     fun startLocationSharing(context: Context, sender: String, skipInitialSms: Boolean = false) {
+        if (!GuardLocationHelper.hasLocationPermission(context)) {
+            Log.w(TAG, "Skipping location sharing because location permission is missing")
+            GuardEventLogger.logAsync(
+                context,
+                GuardEventLogger.Types.PERMISSION_MISSING,
+                "Location sharing skipped because location permission is missing",
+            )
+            return
+        }
         val intent = Intent(context, GuardLocationSharingService::class.java)
             .putExtra(GuardConstants.EXTRA_SENDER, sender)
             .putExtra(GuardConstants.EXTRA_SKIP_INITIAL_SMS, skipInitialSms)

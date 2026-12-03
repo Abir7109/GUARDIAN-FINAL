@@ -8,10 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.database.ContentObserver
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -20,8 +22,9 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.GuardianApplication
 import com.example.MainActivity
@@ -29,12 +32,15 @@ import com.example.R
 import com.example.guard.GuardConstants
 import com.example.guard.GuardController
 import com.example.guard.GuardEventLogger
+import com.example.guard.GuardForegroundStarter
 import com.example.guard.GuardNotificationHelper
+import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardSmsSender
 import com.example.guard.GuardTriggerSource
 import com.example.guard.GuardVolumeShield
 
 class GuardSirenService : Service() {
+    private var foregroundStarted = false
     private var player: MediaPlayer? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -42,6 +48,8 @@ class GuardSirenService : Service() {
     private var focusRequest: AudioFocusRequest? = null
     private val handler = Handler(Looper.getMainLooper())
     private var streamVolumeReceiverRegistered = false
+    private var volumeObserverRegistered = false
+    private var volumeSnapshot: List<GuardVolumeShield.VolumeLevel> = emptyList()
 
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -49,23 +57,39 @@ class GuardSirenService : Service() {
         }
     }
 
+    private val volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            if (uri == null ||
+                uri == Settings.System.getUriFor(ALARM_VOLUME_SETTING) ||
+                uri == Settings.System.getUriFor(MUSIC_VOLUME_SETTING)
+            ) {
+                raiseAlarmVolume()
+            }
+        }
+    }
+
     private val volumeGuard = object : Runnable {
         override fun run() {
             raiseAlarmVolume()
-            handler.postDelayed(this, 1_500L)
+            handler.postDelayed(this, VOLUME_GUARD_INTERVAL_MS)
         }
     }
 
     private val autoStopRunnable = Runnable {
         stopEverything()
-        GuardController.resetAlarm()
+        GuardRuntimeStore(this).clearAlarm()
         GuardNotificationHelper.cancelAlarmNotification(this)
     }
 
     override fun onCreate() {
         super.onCreate()
         GuardNotificationHelper.createChannels(this)
-        startForegroundNotification()
+        if (!startForegroundNotification()) {
+            stopSelf()
+            return
+        }
+        foregroundStarted = true
+        captureVolumeLevels()
         acquireWakeLock()
         requestAlarmFocus()
         startPlayback()
@@ -75,6 +99,7 @@ class GuardSirenService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!foregroundStarted) return START_NOT_STICKY
         if (intent?.action == GuardConstants.ACTION_STOP_SIREN) {
             stopEverything()
             return START_NOT_STICKY
@@ -166,8 +191,19 @@ class GuardSirenService : Service() {
         }
     }
 
+    private fun captureVolumeLevels() {
+        if (volumeSnapshot.isNotEmpty()) return
+        volumeSnapshot = GuardVolumeShield.captureVolumeLevels(this)
+    }
+
+    private fun restoreVolumeLevels() {
+        if (volumeSnapshot.isEmpty()) return
+        GuardVolumeShield.restoreVolumeLevels(this, volumeSnapshot)
+        volumeSnapshot = emptyList()
+    }
+
     private fun raiseAlarmVolume() {
-        GuardVolumeShield.raiseAlarmVolume(this)
+        GuardVolumeShield.enforceMaximumOutputVolume(this)
     }
 
     private fun startVibration() {
@@ -201,6 +237,30 @@ class GuardSirenService : Service() {
             streamVolumeReceiverRegistered = true
         } catch (_: Exception) {
         }
+        try {
+            val uri = Settings.System.getUriFor(ALARM_VOLUME_SETTING)
+            contentResolver.registerContentObserver(uri, false, volumeObserver)
+            volumeObserverRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopVolumeGuard() {
+        handler.removeCallbacks(volumeGuard)
+        if (streamVolumeReceiverRegistered) {
+            try {
+                unregisterReceiver(volumeReceiver)
+            } catch (_: Exception) {
+            }
+            streamVolumeReceiverRegistered = false
+        }
+        if (volumeObserverRegistered) {
+            try {
+                contentResolver.unregisterContentObserver(volumeObserver)
+            } catch (_: Exception) {
+            }
+            volumeObserverRegistered = false
+        }
     }
 
     private fun acquireWakeLock() {
@@ -213,7 +273,7 @@ class GuardSirenService : Service() {
         }
     }
 
-    private fun startForegroundNotification() {
+    private fun startForegroundNotification(): Boolean {
         val open = PendingIntent.getActivity(
             this,
             8201,
@@ -229,19 +289,31 @@ class GuardSirenService : Service() {
             .setSilent(true)
             .setContentIntent(open)
             .build()
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        val types = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
-            0
+            listOf(0)
         }
-        try {
-            ServiceCompat.startForeground(this, GuardConstants.NOTIFICATION_ID_SIREN, notification, type)
-        } catch (_: Exception) {
-            stopSelf()
+        val started = GuardForegroundStarter.start(
+            this,
+            GuardConstants.NOTIFICATION_ID_SIREN,
+            notification,
+            types,
+        )
+        if (!started) {
+            GuardEventLogger.logAsync(
+                this,
+                GuardEventLogger.Types.PERMISSION_MISSING,
+                "Siren foreground notification failed",
+            )
+            Log.w(TAG, "Unable to start siren foreground notification")
         }
+        return started
     }
 
     private fun stopEverything() {
+        stopVolumeGuard()
+        handler.removeCallbacks(autoStopRunnable)
         try {
             player?.stop()
             player?.release()
@@ -253,6 +325,7 @@ class GuardSirenService : Service() {
         } catch (_: Exception) {
         }
         vibrator = null
+        restoreVolumeLevels()
         GuardController.setSirenActive(false)
         GuardEventLogger.logAsync(this, GuardEventLogger.Types.SIREN_STOPPED, "Siren stopped")
         sendBroadcast(Intent(GuardConstants.ACTION_ALARM_STOPPED).setPackage(packageName))
@@ -271,12 +344,8 @@ class GuardSirenService : Service() {
             vibrator?.cancel()
         } catch (_: Exception) {
         }
-        if (streamVolumeReceiverRegistered) {
-            try {
-                unregisterReceiver(volumeReceiver)
-            } catch (_: Exception) {
-            }
-        }
+        stopVolumeGuard()
+        restoreVolumeLevels()
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         } catch (_: Exception) {
@@ -284,5 +353,12 @@ class GuardSirenService : Service() {
         abandonAlarmFocus()
         GuardController.setSirenActive(false)
         super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "GuardSiren"
+        private const val ALARM_VOLUME_SETTING = "volume_alarm"
+        private const val MUSIC_VOLUME_SETTING = "volume_music"
+        private const val VOLUME_GUARD_INTERVAL_MS = 50L
     }
 }

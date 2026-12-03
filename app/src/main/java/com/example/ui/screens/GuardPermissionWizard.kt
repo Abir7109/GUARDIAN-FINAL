@@ -78,6 +78,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarmCoral
 import com.example.ui.theme.WarmCoralSoft
+import kotlinx.coroutines.delay
 
 private enum class GuardPermissionTier { REQUIRED, RECOMMENDED, OPTIONAL }
 
@@ -89,6 +90,7 @@ private data class GuardPermissionStep(
     val disclosure: String? = null,
     val granted: Boolean,
     val usesRuntimeDialog: Boolean = false,
+    val isSmsPermission: Boolean = false,
     val action: () -> Unit,
 )
 
@@ -116,6 +118,13 @@ internal fun GuardPermissionWizard(
         context.startGuardSettings(GuardPermissions.applicationDetailsSettingsIntent(context))
     }
 
+    LaunchedEffect(Unit) {
+        while (true) {
+            onRefresh()
+            delay(1_500L)
+        }
+    }
+
     val steps = buildList {
         add(
             GuardPermissionStep(
@@ -125,6 +134,7 @@ internal fun GuardPermissionWizard(
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.smsReceive,
                 usesRuntimeDialog = true,
+                isSmsPermission = true,
                 action = { requestRuntime(arrayOf(Manifest.permission.RECEIVE_SMS)) },
             ),
         )
@@ -136,6 +146,7 @@ internal fun GuardPermissionWizard(
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.smsSend,
                 usesRuntimeDialog = true,
+                isSmsPermission = true,
                 action = { requestRuntime(arrayOf(Manifest.permission.SEND_SMS)) },
             ),
         )
@@ -177,14 +188,23 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 icon = Icons.Outlined.Notifications,
                 title = if (bn) "নোটিফিকেশন" else "Notifications",
-                why = if (bn) "অ্যালার্ম ও সতর্কতা দেখায়।" else "Shows the alarm and protection alerts.",
+                why = when {
+                    permissions.notificationsPermissionGranted && !permissions.notificationsEnabled ->
+                        if (bn) {
+                            "অনুমতি দেওয়া হয়েছে, কিন্তু Guardian-এর নোটিফিকেশন বন্ধ আছে। অ্যালার্ম দেখাতে Allow notifications চালু করুন।"
+                        } else {
+                            "Permission is granted, but Guardian notifications are turned off. Turn on Allow notifications so alarms can appear."
+                        }
+                    bn -> "অ্যালার্ম ও সতর্কতা দেখায়।"
+                    else -> "Shows the alarm and protection alerts."
+                },
                 tier = GuardPermissionTier.REQUIRED,
-                granted = permissions.notifications,
+                granted = permissions.notificationsEnabled,
                 usesRuntimeDialog = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
                 action = {
                     if (
                         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        !GuardPermissions.hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                        !GuardPermissions.hasNotificationPermission(context)
                     ) {
                         requestRuntime(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                     } else {
@@ -310,11 +330,11 @@ internal fun GuardPermissionWizard(
         add(
             GuardPermissionStep(
                 icon = Icons.Outlined.AccessibilityNew,
-                title = if (bn) "পাওয়ার মেনু ও ভলিউম সুরক্ষা" else "Power-menu & volume guard",
+                title = if (bn) "পাওয়ার মেনু ও হার্ডওয়্যার বাটন সুরক্ষা" else "Power-menu & hardware button shield",
                 why = if (bn) {
-                    "পাওয়ার মেনু এলেই সাথে সাথে বন্ধ করে এবং সাইরেন চলাকালে ভলিউম কী ব্লক করে। শাটডাউন বোতামটি সরানো হয় না। Android 13+-এ টগল ধূসর থাকলে App info থেকে restricted settings অনুমতি দিন।"
+                    "পাওয়ার মেনু এলেই সাথে সাথে বন্ধ করে এবং অ্যালার্ম চলাকালে ভলিউম, মিডিয়া, ক্যামেরা, নেভিগেশনসহ অন্যান্য হার্ডওয়্যার বাটন ব্লক করে। থামাতে অ্যাপে PIN দিন। Android 13+-এ টগল ধূসর থাকলে App info থেকে restricted settings অনুমতি দিন।"
                 } else {
-                    "Dismisses the power menu the moment it appears and blocks volume keys while the siren plays. The shutdown button stays available. If the toggle is greyed out on Android 13+, allow restricted settings from App info."
+                    "Dismisses the power menu immediately and blocks volume, media, camera, navigation and other hardware keys while the alarm is active. Stop it with the in-app PIN. If the toggle is greyed out on Android 13+, allow restricted settings from App info."
                 },
                 tier = GuardPermissionTier.OPTIONAL,
                 granted = permissions.accessibility,
@@ -514,7 +534,55 @@ internal fun GuardPermissionWizard(
                         Text(if (bn) "অনুমতি দিন" else "Give Permission", style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                if (!current.granted && deniedOnce && current.usesRuntimeDialog) {
+                if (
+                    !current.granted &&
+                    deniedOnce &&
+                    current.isSmsPermission &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
+                ) {
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = ButterYellowSoft,
+                        border = BorderStroke(1.dp, SoftOutline),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = if (bn) "Android SMS ব্লক করেছে?" else "Android blocked SMS?",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = if (bn) {
+                                    "Android 15+ Play Store-এর বাইরে ইনস্টল করা অ্যাপের SMS ব্লক করে। " +
+                                        "App info খুলে More (⋮) → Allow restricted settings চাপুন, " +
+                                        "তারপর Permissions → SMS → Allow both করুন।"
+                                } else {
+                                    "Android 15+ blocks SMS for apps installed outside the Play Store. " +
+                                        "Open App info, tap More (⋮) → Allow restricted settings, " +
+                                        "then Permissions → SMS → Allow both."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                            )
+                            TextButton(onClick = openAppSettings) {
+                                Text(
+                                    text = if (bn) "App info খুলুন" else "Open App info",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (
+                    !current.granted &&
+                    deniedOnce &&
+                    current.usesRuntimeDialog &&
+                    !current.isSmsPermission
+                ) {
                     Spacer(Modifier.height(4.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

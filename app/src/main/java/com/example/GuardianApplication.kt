@@ -1,10 +1,12 @@
 package com.example
 
 import android.app.Application
+import android.util.Log
 import com.example.data.local.GuardianDatabase
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.repository.GuardianRepository
 import com.example.guard.GuardController
+import com.example.guard.GuardCoroutines
 import com.example.guard.GuardPreferencesRepository
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardTelemetryWorker
@@ -15,7 +17,9 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 class GuardianApplication : Application() {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + GuardCoroutines.logHandler(TAG),
+    )
 
     lateinit var database: GuardianDatabase
         private set
@@ -32,7 +36,8 @@ class GuardianApplication : Application() {
         preferencesRepository = UserPreferencesRepository(this)
         repository = GuardianRepository(this, database, preferencesRepository)
         guardPreferencesRepository = GuardPreferencesRepository(this)
-        GuardRuntimeStore(this).hydrateRuntimeState()
+        runCatching { GuardRuntimeStore(this).hydrateRuntimeState() }
+            .onFailure { Log.w(TAG, "Unable to hydrate guard runtime state", it) }
         appScope.launch {
             GuardTelemetryWorker.schedulePeriodic(this@GuardianApplication)
             GuardTelemetryWorker.enqueue(this@GuardianApplication)
@@ -48,5 +53,9 @@ class GuardianApplication : Application() {
                 GuardController.setArmed(settings.armed)
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "GuardianApplication"
     }
 }

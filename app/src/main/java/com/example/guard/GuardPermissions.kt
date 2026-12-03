@@ -21,6 +21,8 @@ data class GuardPermissionState(
     val fineLocation: Boolean = false,
     val deviceLocationEnabled: Boolean = false,
     val backgroundLocation: Boolean = false,
+    val notificationsPermissionGranted: Boolean = false,
+    val notificationsEnabled: Boolean = false,
     val notifications: Boolean = false,
     val fullScreenIntent: Boolean = false,
     val overlay: Boolean = false,
@@ -50,7 +52,9 @@ object GuardPermissions {
             } else {
                 true
             },
-            notifications = NotificationManagerCompat.from(context).areNotificationsEnabled(),
+            notificationsPermissionGranted = hasNotificationPermission(context),
+            notificationsEnabled = areNotificationsEnabled(context),
+            notifications = areNotificationsEnabled(context),
             fullScreenIntent = canUseFullScreenIntent(context),
             overlay = Settings.canDrawOverlays(context),
             batteryOptimizationIgnored = isBatteryOptimizationIgnored(context),
@@ -64,6 +68,14 @@ object GuardPermissions {
     fun hasPermission(context: Context, permission: String): Boolean {
         return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    fun areNotificationsEnabled(context: Context): Boolean =
+        NotificationManagerCompat.from(context).areNotificationsEnabled()
 
     fun isNotificationListenerEnabled(context: Context): Boolean {
         val enabled = Settings.Secure.getString(
@@ -87,14 +99,7 @@ object GuardPermissions {
             (enabled.contains(context.packageName) && enabled.contains("GuardAccessibilityService"))
     }
 
-    fun isDeviceAdminActive(context: Context): Boolean {
-        return try {
-            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager ?: return false
-            dpm.isAdminActive(ComponentName(context, GuardDeviceAdminReceiver::class.java))
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun isDeviceAdminActive(context: Context): Boolean = GuardDeviceAdmin.isActive(context)
 
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
         return try {

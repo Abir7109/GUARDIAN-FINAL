@@ -10,13 +10,14 @@ import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import com.example.GuardianApplication
 import com.example.MainActivity
 import com.example.R
 import com.example.guard.GuardConstants
 import com.example.data.local.UserPreferencesRepository
+import com.example.guard.GuardCoroutines
 import com.example.guard.GuardEventLogger
+import com.example.guard.GuardForegroundStarter
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardLocationUploader
 import com.example.guard.GuardNotificationHelper
@@ -32,7 +33,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class GuardLocationSharingService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + GuardCoroutines.logHandler(TAG),
+    )
+    private var foregroundStarted = false
     private var loopJob: Job? = null
     private var sender: String = ""
     private var skipInitialSms: Boolean = false
@@ -40,10 +44,15 @@ class GuardLocationSharingService : Service() {
     override fun onCreate() {
         super.onCreate()
         GuardNotificationHelper.createChannels(this)
-        startForegroundNotification("Preparing location sharing")
+        if (!startForegroundNotification("Preparing location sharing")) {
+            stopSelf()
+            return
+        }
+        foregroundStarted = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!foregroundStarted) return START_NOT_STICKY
         sender = intent?.getStringExtra(GuardConstants.EXTRA_SENDER) ?: sender
         if (!GuardSmsSender.isValidPhone(sender)) sender = ""
         skipInitialSms =
@@ -57,6 +66,16 @@ class GuardLocationSharingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private suspend fun shareLoop() {
+        try {
+            runShareLoop()
+        } catch (e: Exception) {
+            Log.e(TAG, "Location sharing stopped after an unexpected failure", e)
+        } finally {
+            stopSelf()
+        }
+    }
+
+    private suspend fun runShareLoop() {
         val hasSession = UserPreferencesRepository(this).prefsFlow.first().accessToken.isNotBlank()
         if (sender.isBlank() && !hasSession) {
             Log.w(TAG, "No SMS sender and no signed-in session; skipping location sharing")
@@ -118,18 +137,32 @@ class GuardLocationSharingService : Service() {
         stopSelf()
     }
 
-    private fun startForegroundNotification(text: String) {
+    private fun startForegroundNotification(text: String): Boolean {
         val notification = buildNotification(text)
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        } else {
-            0
+        val types = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                add(0)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            }
         }
-        try {
-            ServiceCompat.startForeground(this, GuardConstants.NOTIFICATION_ID_LOCATION, notification, type)
-        } catch (_: Exception) {
-            stopSelf()
+        val started = GuardForegroundStarter.start(
+            this,
+            GuardConstants.NOTIFICATION_ID_LOCATION,
+            notification,
+            types,
+        )
+        if (!started) {
+            GuardEventLogger.logAsync(
+                this,
+                GuardEventLogger.Types.PERMISSION_MISSING,
+                "Location sharing foreground notification failed",
+            )
         }
+        return started
     }
 
     private fun updateNotification(text: String) {

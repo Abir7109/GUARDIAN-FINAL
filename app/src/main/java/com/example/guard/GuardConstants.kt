@@ -9,12 +9,14 @@ object GuardConstants {
     const val CHANNEL_PROTECTION = "guard_protection_status"
     const val CHANNEL_SIREN = "guard_siren"
     const val CHANNEL_LOCATION = "guard_location"
+    const val CHANNEL_LOCATION_ALERT = "guard_location_alert"
     const val CHANNEL_ALARM = "guard_alarm"
 
     const val NOTIFICATION_ID_PROTECTION = 7101
     const val NOTIFICATION_ID_SIREN = 7102
     const val NOTIFICATION_ID_LOCATION = 7103
     const val NOTIFICATION_ID_ALARM = 7104
+    const val NOTIFICATION_ID_LOCATION_ALERT = 7105
 
     const val TRIGGER_COOLDOWN_MS = 60_000L
     const val ROUTINE_LOCATION_INTERVAL_MS = 180_000L

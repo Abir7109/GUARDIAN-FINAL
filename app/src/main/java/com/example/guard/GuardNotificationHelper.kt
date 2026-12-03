@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.location.Location
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.GuardAlarmActivity
@@ -49,6 +50,16 @@ object GuardNotificationHelper {
             setShowBadge(false)
         }
 
+        val locationAlert = NotificationChannel(
+            GuardConstants.CHANNEL_LOCATION_ALERT,
+            "Guard location warning",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Warns when device location is disabled while Guard is armed"
+            enableVibration(true)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        }
+
         val alarm = NotificationChannel(
             GuardConstants.CHANNEL_ALARM,
             "Guard alarm",
@@ -60,7 +71,66 @@ object GuardNotificationHelper {
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
 
-        nm.createNotificationChannels(listOf(protection, siren, location, alarm))
+        nm.createNotificationChannels(listOf(protection, siren, location, locationAlert, alarm))
+    }
+
+    fun showLocationWarning(context: Context, permissionMissing: Boolean): Boolean {
+        val intent = if (permissionMissing) {
+            GuardPermissions.applicationDetailsSettingsIntent(context)
+        } else {
+            GuardPermissions.locationSettingsIntent()
+        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_LOCATION_ALERT,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val title = if (permissionMissing) {
+            "Location permission is off"
+        } else {
+            "Device location is off"
+        }
+        val detail = if (permissionMissing) {
+            "Guard is armed but cannot access this device's location. Allow location access so an emergency can share where the device is."
+        } else {
+            "Guard is armed but device location is disabled. Turn location back on so an emergency can share where the device is."
+        }
+        val actionLabel = if (permissionMissing) "Allow location" else "Turn on location"
+
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_LOCATION_ALERT)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle(title)
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pendingIntent)
+            .addAction(0, actionLabel, pendingIntent)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(context)
+                .notify(GuardConstants.NOTIFICATION_ID_LOCATION_ALERT, notification)
+            true
+        } catch (e: Exception) {
+            Log.w("GuardNotification", "Unable to post location warning", e)
+            false
+        }
+    }
+
+    fun cancelLocationWarning(context: Context) {
+        try {
+            NotificationManagerCompat.from(context).cancel(GuardConstants.NOTIFICATION_ID_LOCATION_ALERT)
+        } catch (e: Exception) {
+            Log.w("GuardNotification", "Unable to cancel location warning", e)
+        }
     }
 
     fun showAlarmNotification(
@@ -108,7 +178,8 @@ object GuardNotificationHelper {
 
         try {
             NotificationManagerCompat.from(context).notify(GuardConstants.NOTIFICATION_ID_ALARM, notification)
-        } catch (_: SecurityException) {
+        } catch (e: SecurityException) {
+            Log.w("GuardNotification", "Unable to post alarm notification", e)
         }
     }
 

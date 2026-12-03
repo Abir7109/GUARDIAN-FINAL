@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -16,7 +17,9 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 class GuardAccessibilityService : AccessibilityService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + GuardCoroutines.logHandler(TAG),
+    )
     private val mainHandler = Handler(Looper.getMainLooper())
     private val runtimeStore by lazy { GuardRuntimeStore(this) }
     private var lastReassertAt = 0L
@@ -28,12 +31,16 @@ class GuardAccessibilityService : AccessibilityService() {
 
     private val powerWatchdog = object : Runnable {
         override fun run() {
-            if (!GuardVolumeShield.isShieldActive(this@GuardAccessibilityService)) {
-                watchdogRunning = false
-                return
-            }
-            if (isPowerMenuVisible()) {
-                dismissPowerMenuNow()
+            try {
+                if (!GuardVolumeShield.isShieldActive(this@GuardAccessibilityService)) {
+                    watchdogRunning = false
+                    return
+                }
+                if (isPowerMenuVisible()) {
+                    dismissPowerMenuNow()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Power menu watchdog failed", e)
             }
             mainHandler.postDelayed(this, POWER_WATCHDOG_INTERVAL_MS)
         }
@@ -42,11 +49,22 @@ class GuardAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         configureService()
+        if (runtimeStore.isLockdownActive) {
+            mainHandler.postDelayed(
+                { GuardEmergencyLauncher.bringToFront(this@GuardAccessibilityService) },
+                ALARM_RESTORE_DELAY_MS,
+            )
+        }
         if (stateCollectorStarted) return
         stateCollectorStarted = true
         scope.launch {
             GuardController.state.collect { state ->
-                if (state.lockdownActive || state.sirenActive || runtimeStore.isLockdownActive) {
+                if (state.lockdownActive ||
+                    state.sirenActive ||
+                    state.alarmActive ||
+                    runtimeStore.isLockdownActive ||
+                    runtimeStore.isAlarmActive
+                ) {
                     startWatchdog()
                 } else {
                     stopWatchdog()
@@ -57,6 +75,14 @@ class GuardAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
+        try {
+            handleAccessibilityEvent(event)
+        } catch (e: Exception) {
+            Log.w(TAG, "Accessibility event ignored after an unexpected failure", e)
+        }
+    }
+
+    private fun handleAccessibilityEvent(event: AccessibilityEvent) {
         val packageName = event.packageName?.toString() ?: return
         val className = event.className?.toString().orEmpty()
         val now = System.currentTimeMillis()
@@ -109,11 +135,16 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
-        if (!GuardVolumeShield.shouldConsume(this, event.keyCode)) return false
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            GuardVolumeShield.onConsumed(this, event.keyCode)
+        return try {
+            if (!GuardVolumeShield.shouldConsume(this, event.keyCode)) return false
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                GuardVolumeShield.onConsumed(this, event.keyCode)
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Key event handling failed", e)
+            false
         }
-        return true
     }
 
     override fun onInterrupt() = Unit
@@ -326,11 +357,13 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "GuardAccessibility"
         private const val POWER_DISMISS_LOG_COOLDOWN_MS = 5_000L
         private const val REASSERT_COOLDOWN_MS = 3_000L
         private const val POWER_WATCHDOG_INTERVAL_MS = 200L
         private const val DISMISS_DEBOUNCE_MS = 400L
         private const val CONTENT_EVENT_THROTTLE_MS = 80L
+        private const val ALARM_RESTORE_DELAY_MS = 300L
         private const val MAX_TEXT_DEPTH = 8
     }
 }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.update
 object GuardController {
     data class RuntimeState(
         val armed: Boolean = false,
+        val protectionRunning: Boolean = false,
         val sirenActive: Boolean = false,
         val alarmActive: Boolean = false,
         val lockdownActive: Boolean = false,
@@ -21,6 +22,10 @@ object GuardController {
 
     fun setArmed(armed: Boolean) {
         _state.update { it.copy(armed = armed) }
+    }
+
+    fun setProtectionRunning(running: Boolean) {
+        _state.update { it.copy(protectionRunning = running) }
     }
 
     fun setSirenActive(active: Boolean) {

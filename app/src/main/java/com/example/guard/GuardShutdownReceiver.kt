@@ -3,6 +3,7 @@ package com.example.guard
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.example.GuardianApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,9 +24,15 @@ class GuardShutdownReceiver : BroadcastReceiver() {
                         location = GuardLocationHelper.getLastKnownLocation(context),
                     )
                 }
+            } catch (e: Exception) {
+                Log.e(TAG, "Guard shutdown logging failed", e)
             } finally {
                 pending.finish()
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "GuardShutdownReceiver"
     }
 }
