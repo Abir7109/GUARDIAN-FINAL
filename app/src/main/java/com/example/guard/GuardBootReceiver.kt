@@ -23,7 +23,16 @@ class GuardBootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val app = context.applicationContext as? GuardianApplication ?: return@launch
-                GuardRuntimeStore(context).clearTransientAfterBoot()
+                val runtime = GuardRuntimeStore(context)
+                val now = System.currentTimeMillis()
+                val alarmAge = now - runtime.lockdownStartedAtMillis
+                val restoreAlarm = (runtime.isAlarmActive || runtime.isLockdownActive) &&
+                    runtime.lockdownStartedAtMillis > 0L &&
+                    alarmAge in 0..ALARM_RESTORE_WINDOW_MS
+                if (!restoreAlarm) {
+                    runtime.clearTransientAfterBoot()
+                }
+
                 val settings = app.guardPreferencesRepository.snapshot()
                 if (settings.armed && settings.autoStart) {
                     GuardController.setArmed(true)
@@ -32,6 +41,22 @@ class GuardBootReceiver : BroadcastReceiver() {
                         context,
                         GuardEventLogger.Types.BOOT_RESTART,
                         "Protection restarted after boot",
+                    )
+                }
+                if (restoreAlarm) {
+                    val source = GuardTriggerSource.values()
+                        .firstOrNull { it.name == runtime.activeSource }
+                        ?: GuardTriggerSource.MANUAL
+                    val sender = runtime.activeSender.ifBlank { null }
+                    GuardController.setAlarmActive(true)
+                    GuardController.setLockdownActive(true)
+                    GuardNotificationHelper.showAlarmNotification(context, source, sender, null)
+                    GuardServiceController.startSiren(context, source)
+                    GuardEmergencyLauncher.bringToFront(context)
+                    GuardEventLogger.log(
+                        context,
+                        GuardEventLogger.Types.BOOT_RESTART,
+                        "Alarm restored after boot",
                     )
                 }
             } catch (e: Exception) {
@@ -44,5 +69,6 @@ class GuardBootReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "GuardBootReceiver"
+        private const val ALARM_RESTORE_WINDOW_MS = 60 * 60 * 1000L
     }
 }

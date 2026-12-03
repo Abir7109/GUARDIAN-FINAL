@@ -32,6 +32,7 @@ import com.example.R
 import com.example.guard.GuardConstants
 import com.example.guard.GuardController
 import com.example.guard.GuardEventLogger
+import com.example.guard.GuardEmergencyLauncher
 import com.example.guard.GuardForegroundStarter
 import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardRuntimeStore
@@ -49,7 +50,23 @@ class GuardSirenService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var streamVolumeReceiverRegistered = false
     private var volumeObserverRegistered = false
+    private var screenOffReceiverRegistered = false
+    private var screenWakeLock: PowerManager.WakeLock? = null
+    private var lastScreenReassertLogAt = 0L
     private var volumeSnapshot: List<GuardVolumeShield.VolumeLevel> = emptyList()
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != Intent.ACTION_SCREEN_OFF) return
+            if (!GuardController.value.sirenActive &&
+                !GuardController.value.alarmActive &&
+                !GuardController.value.lockdownActive
+            ) {
+                return
+            }
+            handler.postDelayed({ reassertAlarmAfterScreenOff() }, SCREEN_REASSERT_DELAY_MS)
+        }
+    }
 
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -95,6 +112,7 @@ class GuardSirenService : Service() {
         startPlayback()
         startVibration()
         registerVolumeGuard()
+        registerScreenOffGuard()
         GuardEventLogger.logAsync(this, GuardEventLogger.Types.SIREN_STARTED, "Siren and vibration started")
     }
 
@@ -245,6 +263,66 @@ class GuardSirenService : Service() {
         }
     }
 
+    private fun registerScreenOffGuard() {
+        if (screenOffReceiverRegistered) return
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenOffReceiverRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopScreenOffGuard() {
+        if (screenOffReceiverRegistered) {
+            try {
+                unregisterReceiver(screenOffReceiver)
+            } catch (_: Exception) {
+            }
+            screenOffReceiverRegistered = false
+        }
+        try {
+            if (screenWakeLock?.isHeld == true) screenWakeLock?.release()
+        } catch (_: Exception) {
+        }
+        screenWakeLock = null
+    }
+
+    private fun reassertAlarmAfterScreenOff() {
+        if (!GuardController.value.sirenActive &&
+            !GuardController.value.alarmActive &&
+            !GuardController.value.lockdownActive
+        ) {
+            return
+        }
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            @Suppress("DEPRECATION")
+            val flags = PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                PowerManager.ON_AFTER_RELEASE
+            if (screenWakeLock?.isHeld == true) screenWakeLock?.release()
+            screenWakeLock = pm?.newWakeLock(flags, "Guardian:SirenScreen")?.apply {
+                acquire(SCREEN_WAKE_TIMEOUT_MS)
+            }
+        } catch (_: Exception) {
+        }
+        GuardEmergencyLauncher.bringToFront(this)
+        val now = System.currentTimeMillis()
+        if (now - lastScreenReassertLogAt >= SCREEN_REASSERT_LOG_COOLDOWN_MS) {
+            lastScreenReassertLogAt = now
+            GuardEventLogger.logAsync(
+                this,
+                GuardEventLogger.Types.HARDWARE_BUTTON_BLOCKED,
+                "Power-button screen-off reasserted during alarm",
+            )
+        }
+    }
+
     private fun stopVolumeGuard() {
         handler.removeCallbacks(volumeGuard)
         if (streamVolumeReceiverRegistered) {
@@ -313,7 +391,8 @@ class GuardSirenService : Service() {
 
     private fun stopEverything() {
         stopVolumeGuard()
-        handler.removeCallbacks(autoStopRunnable)
+        stopScreenOffGuard()
+        handler.removeCallbacksAndMessages(null)
         try {
             player?.stop()
             player?.release()
@@ -345,6 +424,7 @@ class GuardSirenService : Service() {
         } catch (_: Exception) {
         }
         stopVolumeGuard()
+        stopScreenOffGuard()
         restoreVolumeLevels()
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
@@ -360,5 +440,8 @@ class GuardSirenService : Service() {
         private const val ALARM_VOLUME_SETTING = "volume_alarm"
         private const val MUSIC_VOLUME_SETTING = "volume_music"
         private const val VOLUME_GUARD_INTERVAL_MS = 50L
+        private const val SCREEN_REASSERT_DELAY_MS = 350L
+        private const val SCREEN_WAKE_TIMEOUT_MS = 10_000L
+        private const val SCREEN_REASSERT_LOG_COOLDOWN_MS = 10_000L
     }
 }
