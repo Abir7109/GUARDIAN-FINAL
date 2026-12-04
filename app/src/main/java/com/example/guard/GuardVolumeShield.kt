@@ -48,7 +48,7 @@ object GuardVolumeShield {
 
     fun onConsumed(context: Context, keyCode: Int) {
         if (isVolumeKey(keyCode)) {
-            raiseAlarmVolume(context)
+            enforceMaximumOutputVolume(context)
         }
         val keyName = keyName(keyCode)
         val now = System.currentTimeMillis()
@@ -127,11 +127,7 @@ object GuardVolumeShield {
     }
 
     fun raiseAlarmVolume(context: Context) {
-        try {
-            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            enforceStreamMax(am, AudioManager.STREAM_ALARM)
-        } catch (_: Exception) {
-        }
+        enforceMaximumOutputVolume(context)
     }
 
     fun enforceMaximumOutputVolume(context: Context) {
@@ -149,8 +145,9 @@ object GuardVolumeShield {
         if (am.getStreamVolume(stream) < max) {
             am.setStreamVolume(stream, max, 0)
             if (am.getStreamVolume(stream) < max) {
-                repeat(max) {
+                for (attempt in 0..max) {
                     am.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
+                    if (am.getStreamVolume(stream) >= max) break
                 }
             }
         }
@@ -158,6 +155,9 @@ object GuardVolumeShield {
         if (am.isStreamMute(stream)) {
             @Suppress("DEPRECATION")
             am.setStreamMute(stream, false)
+        }
+        if (am.getStreamVolume(stream) < max) {
+            am.setStreamVolume(stream, max, 0)
         }
     }
 }

@@ -10,20 +10,30 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.database.ContentObserver
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
+import android.media.MediaMetadata
 import android.media.MediaPlayer
+import android.media.VolumeProvider
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.GuardianApplication
@@ -55,6 +65,19 @@ class GuardSirenService : Service() {
     private var screenWakeLock: PowerManager.WakeLock? = null
     private var lastScreenReassertLogAt = 0L
     private var volumeSnapshot: List<GuardVolumeShield.VolumeLevel> = emptyList()
+    private var mediaSession: MediaSession? = null
+    private var silentMediaTrack: AudioTrack? = null
+    private var audioDeviceCallbackRegistered = false
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            routePlayerToSpeaker()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            routePlayerToSpeaker()
+        }
+    }
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -111,6 +134,8 @@ class GuardSirenService : Service() {
         acquireWakeLock()
         requestAlarmFocus()
         startPlayback()
+        startVolumeKeyInterception()
+        registerAudioDeviceGuard()
         startVibration()
         registerVolumeGuard()
         registerScreenOffGuard()
@@ -157,14 +182,187 @@ class GuardSirenService : Service() {
                     isLooping = true
                     prepare()
                 }
-                start()
             }
+            routePlayerToSpeaker()
+            player?.start()
         } catch (_: Exception) {
             player?.release()
             player = null
         }
         raiseAlarmVolume()
         handler.post(volumeGuard)
+    }
+
+    private fun routePlayerToSpeaker() {
+        try {
+            val am = audioManager
+                ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                ?: return
+            audioManager = am
+            val speaker = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                ?: return
+            player?.setPreferredDevice(speaker)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startVolumeKeyInterception() {
+        if (mediaSession != null) return
+        var session: MediaSession? = null
+        try {
+            session = MediaSession(this, MEDIA_SESSION_TAG)
+            session.setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, "Guardian siren active")
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, "Emergency mode")
+                    .build(),
+            )
+            session.setCallback(object : MediaSession.Callback() {})
+            session.setPlaybackToRemote(
+                object : VolumeProvider(
+                    VolumeProvider.VOLUME_CONTROL_ABSOLUTE,
+                    INTERCEPTED_MEDIA_VOLUME,
+                    INTERCEPTED_MEDIA_VOLUME,
+                ) {
+                    override fun onSetVolumeTo(volume: Int) {
+                        setCurrentVolume(INTERCEPTED_MEDIA_VOLUME)
+                        handler.post {
+                            GuardVolumeShield.onConsumed(
+                                applicationContext,
+                                KeyEvent.KEYCODE_VOLUME_MUTE,
+                            )
+                        }
+                    }
+
+                    override fun onAdjustVolume(direction: Int) {
+                        val keyCode = when {
+                            direction < 0 -> KeyEvent.KEYCODE_VOLUME_DOWN
+                            direction > 0 -> KeyEvent.KEYCODE_VOLUME_UP
+                            else -> KeyEvent.KEYCODE_VOLUME_MUTE
+                        }
+                        setCurrentVolume(INTERCEPTED_MEDIA_VOLUME)
+                        handler.post {
+                            GuardVolumeShield.onConsumed(applicationContext, keyCode)
+                        }
+                    }
+                },
+            )
+            session.setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(PlaybackState.ACTION_PLAY_PAUSE)
+                    .setState(
+                        PlaybackState.STATE_PLAYING,
+                        PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                        1f,
+                        SystemClock.elapsedRealtime(),
+                    )
+                    .build(),
+            )
+            session.isActive = true
+            mediaSession = session
+            startSilentMediaPlayback()
+        } catch (_: Exception) {
+            try {
+                session?.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun startSilentMediaPlayback() {
+        if (silentMediaTrack != null) return
+        var track: AudioTrack? = null
+        try {
+            val sampleRate = SILENT_TRACK_SAMPLE_RATE
+            val channelMask = AudioFormat.CHANNEL_OUT_MONO
+            val minBufferBytes = AudioTrack.getMinBufferSize(
+                sampleRate,
+                channelMask,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            val bufferBytes = if (minBufferBytes > 0) {
+                minBufferBytes.coerceAtLeast(SILENT_TRACK_MIN_BUFFER_BYTES)
+            } else {
+                SILENT_TRACK_MIN_BUFFER_BYTES * 2
+            }
+            track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(channelMask)
+                        .build(),
+                )
+                .setBufferSizeInBytes(bufferBytes)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            val silence = ShortArray(bufferBytes / 2)
+            val written = track.write(silence, 0, silence.size)
+            if (written <= 0) {
+                track.release()
+                return
+            }
+            track.setLoopPoints(0, written, -1)
+            track.play()
+            silentMediaTrack = track
+        } catch (_: Exception) {
+            try {
+                track?.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun registerAudioDeviceGuard() {
+        if (audioDeviceCallbackRegistered) return
+        try {
+            val am = audioManager
+                ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                ?: return
+            audioManager = am
+            am.registerAudioDeviceCallback(audioDeviceCallback, handler)
+            audioDeviceCallbackRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unregisterAudioDeviceGuard() {
+        if (!audioDeviceCallbackRegistered) return
+        try {
+            audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
+        } catch (_: Exception) {
+        }
+        audioDeviceCallbackRegistered = false
+    }
+
+    private fun stopVolumeKeyInterception() {
+        val session = mediaSession
+        mediaSession = null
+        try {
+            session?.isActive = false
+        } catch (_: Exception) {
+        }
+        try {
+            session?.release()
+        } catch (_: Exception) {
+        }
+        val track = silentMediaTrack
+        silentMediaTrack = null
+        try {
+            track?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            track?.release()
+        } catch (_: Exception) {
+        }
     }
 
     private fun requestAlarmFocus() {
@@ -257,8 +455,16 @@ class GuardSirenService : Service() {
         } catch (_: Exception) {
         }
         try {
-            val uri = Settings.System.getUriFor(ALARM_VOLUME_SETTING)
-            contentResolver.registerContentObserver(uri, false, volumeObserver)
+            contentResolver.registerContentObserver(
+                Settings.System.getUriFor(ALARM_VOLUME_SETTING),
+                false,
+                volumeObserver,
+            )
+            contentResolver.registerContentObserver(
+                Settings.System.getUriFor(MUSIC_VOLUME_SETTING),
+                false,
+                volumeObserver,
+            )
             volumeObserverRegistered = true
         } catch (_: Exception) {
         }
@@ -395,6 +601,8 @@ class GuardSirenService : Service() {
     private fun stopEverything() {
         stopVolumeGuard()
         stopScreenOffGuard()
+        stopVolumeKeyInterception()
+        unregisterAudioDeviceGuard()
         handler.removeCallbacksAndMessages(null)
         try {
             player?.stop()
@@ -428,6 +636,8 @@ class GuardSirenService : Service() {
         }
         stopVolumeGuard()
         stopScreenOffGuard()
+        stopVolumeKeyInterception()
+        unregisterAudioDeviceGuard()
         restoreVolumeLevels()
         try {
             if (wakeLock?.isHeld == true) wakeLock?.release()
@@ -442,9 +652,13 @@ class GuardSirenService : Service() {
         private const val TAG = "GuardSiren"
         private const val ALARM_VOLUME_SETTING = "volume_alarm"
         private const val MUSIC_VOLUME_SETTING = "volume_music"
-        private const val VOLUME_GUARD_INTERVAL_MS = 50L
+        private const val VOLUME_GUARD_INTERVAL_MS = 10L
         private const val SCREEN_REASSERT_DELAY_MS = 0L
         private const val SCREEN_WAKE_TIMEOUT_MS = 10_000L
         private const val SCREEN_REASSERT_LOG_COOLDOWN_MS = 10_000L
+        private const val MEDIA_SESSION_TAG = "GuardianSirenVolume"
+        private const val INTERCEPTED_MEDIA_VOLUME = 100
+        private const val SILENT_TRACK_SAMPLE_RATE = 8_000
+        private const val SILENT_TRACK_MIN_BUFFER_BYTES = 8_192
     }
 }

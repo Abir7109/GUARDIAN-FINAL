@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import android.location.Location
+import android.media.AudioManager
 import android.view.KeyEvent
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -234,6 +235,28 @@ class GuardCoreTest {
         assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_HOME))
         assertTrue(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_CAMERA))
         assertFalse(GuardVolumeShield.isHardwareKey(KeyEvent.KEYCODE_UNKNOWN))
+    }
+
+    @Test
+    fun maximumOutputVolumeRestoresAlarmAndMusicStreams() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val alarmMax = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        val musicMax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val originalAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM)
+        val originalMusic = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        try {
+            am.setStreamVolume(AudioManager.STREAM_ALARM, 0, 0)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+
+            GuardVolumeShield.enforceMaximumOutputVolume(context)
+
+            assertEquals(alarmMax, am.getStreamVolume(AudioManager.STREAM_ALARM))
+            assertEquals(musicMax, am.getStreamVolume(AudioManager.STREAM_MUSIC))
+        } finally {
+            am.setStreamVolume(AudioManager.STREAM_ALARM, originalAlarm, 0)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, originalMusic, 0)
+        }
     }
 
     @Test

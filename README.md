@@ -108,7 +108,9 @@ Guard is the on-device early-warning layer. When armed, it watches for signals t
 
 When a trigger fires, Guardian AI can raise a full-screen alarm, require a PIN to dismiss it, lock out repeated attempts, and keep the alarm alive across task removal and reboot where the platform permits it. While the alarm is active, Guard also re-wakes the alarm screen after a power-button screen-off, dismisses detectable power menus, shows a fake shutdown screen during detected power-off attempts, and restores a recent alarm after reboot. The alarm screen includes a bilingual **First Response** card with the five actions that matter most while the siren is running.
 
-> Guard is a deterrent and a response aid. It is not a guarantee against a determined attacker, and Android OEM battery policies can affect background reliability. Android does not let a normal app absolutely block the hardware power key; the fake shutdown screen is a decoy, not a hardware block. A device that actually powers off can still be restarted, at which point Guard restores a recent alarm. Full global-action suppression requires device-owner or kiosk provisioning.
+The siren is routed to the built-in speaker, and volume keys are consumed through the accessibility service. As a fallback, Guard keeps the alarm and music streams at maximum every 10 ms and registers a remote `MediaSession` volume provider; on ROMs that route volume keys through the active media session, those adjustments are discarded. The original volumes are restored when the alarm stops.
+
+> Guard is a deterrent and a response aid. It is not a guarantee against a determined attacker, and Android OEM battery policies can affect background reliability. Android does not let a normal app absolutely block the hardware power key; the fake shutdown screen is a decoy, not a hardware block. Android also permits only one accessibility service at a time to filter hardware keys, and some OEMs handle volume keys below the app layer, so volume-key blocking can vary by ROM. A device that actually powers off can still be restarted, at which point Guard restores a recent alarm. Full global-action and volume-policy suppression requires device-owner or kiosk provisioning.
 
 ### 2. Emergency reporting without panic
 
@@ -792,6 +794,7 @@ The UCI HAR dataset contains **no phone-theft labels**. The models classify acti
 ### Known limitations
 
 - Guard reliability depends on Android OEM battery policy and the permissions the owner grants.
+- Hardware volume suppression depends on the accessibility service retaining key-filter access; another accessibility service with key filtering or an OEM routing the keys below the app layer can override it. The 10 ms volume cap and `MediaSession` fallback reduce this, but device-owner provisioning is the only absolute block.
 - SMS and notification triggers require the relevant permissions and a working default messaging setup.
 - GPS accuracy varies; the dashboard shows the latest point, not a guaranteed live trail.
 - The LLM can still be wrong. Citations, fallback labels, and the Trust Layer reduce the risk; they do not eliminate it.
