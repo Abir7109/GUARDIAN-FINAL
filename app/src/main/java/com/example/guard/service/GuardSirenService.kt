@@ -443,7 +443,7 @@ class GuardSirenService : Service() {
         private const val ALARM_VOLUME_SETTING = "volume_alarm"
         private const val MUSIC_VOLUME_SETTING = "volume_music"
         private const val VOLUME_GUARD_INTERVAL_MS = 50L
-        private const val SCREEN_REASSERT_DELAY_MS = 350L
+        private const val SCREEN_REASSERT_DELAY_MS = 0L
         private const val SCREEN_WAKE_TIMEOUT_MS = 10_000L
         private const val SCREEN_REASSERT_LOG_COOLDOWN_MS = 10_000L
     }

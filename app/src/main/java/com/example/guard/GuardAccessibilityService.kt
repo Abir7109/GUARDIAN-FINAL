@@ -214,9 +214,7 @@ class GuardAccessibilityService : AccessibilityService() {
         if (!armed) return
 
         dismissPowerMenuNow()
-        mainHandler.postDelayed({
-            GuardFakeShutdown.show(this@GuardAccessibilityService)
-        }, FAKE_SHUTDOWN_DELAY_MS)
+        GuardFakeShutdown.show(this@GuardAccessibilityService)
         logPowerMenuDismissed(packageName, className, alarmActive)
     }
 
@@ -415,9 +413,8 @@ class GuardAccessibilityService : AccessibilityService() {
         private const val REASSERT_COOLDOWN_MS = 3_000L
         private const val POWER_WATCHDOG_INTERVAL_MS = 200L
         private const val POWER_WATCHDOG_ARMED_INTERVAL_MS = 700L
-        private const val POWER_KEY_MENU_CHECK_DELAY_MS = 120L
-        private const val FAKE_SHUTDOWN_DELAY_MS = 160L
-        private const val DISMISS_DEBOUNCE_MS = 400L
+        private const val POWER_KEY_MENU_CHECK_DELAY_MS = 0L
+        private const val DISMISS_DEBOUNCE_MS = 250L
         private const val CONTENT_EVENT_THROTTLE_MS = 80L
         private const val ALARM_RESTORE_DELAY_MS = 300L
         private const val MAX_TEXT_DEPTH = 8
