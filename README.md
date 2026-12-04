@@ -106,9 +106,9 @@ Guard is the on-device early-warning layer. When armed, it watches for signals t
 - Proximity, charger, and USB events while the screen is locked.
 - An explicit emergency trigger from the app or a trusted contact.
 
-When a trigger fires, Guardian AI can raise a full-screen alarm, require a PIN to dismiss it, lock out repeated attempts, and keep the alarm alive across task removal and reboot where the platform permits it. While the alarm is active, Guard also re-wakes the alarm screen after a power-button screen-off, dismisses detectable power menus, and restores a recent alarm after reboot. The alarm screen includes a bilingual **First Response** card with the five actions that matter most while the siren is running.
+When a trigger fires, Guardian AI can raise a full-screen alarm, require a PIN to dismiss it, lock out repeated attempts, and keep the alarm alive across task removal and reboot where the platform permits it. While the alarm is active, Guard also re-wakes the alarm screen after a power-button screen-off, dismisses detectable power menus, shows a fake shutdown screen during detected power-off attempts, and restores a recent alarm after reboot. The alarm screen includes a bilingual **First Response** card with the five actions that matter most while the siren is running.
 
-> Guard is a deterrent and a response aid. It is not a guarantee against a determined attacker, and Android OEM battery policies can affect background reliability. Android does not let a normal app absolutely block the hardware power key; full global-action suppression requires device-owner or kiosk provisioning.
+> Guard is a deterrent and a response aid. It is not a guarantee against a determined attacker, and Android OEM battery policies can affect background reliability. Android does not let a normal app absolutely block the hardware power key; the fake shutdown screen is a decoy, not a hardware block. A device that actually powers off can still be restarted, at which point Guard restores a recent alarm. Full global-action suppression requires device-owner or kiosk provisioning.
 
 ### 2. Emergency reporting without panic
 

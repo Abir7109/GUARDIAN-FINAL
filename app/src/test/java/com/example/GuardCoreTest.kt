@@ -175,6 +175,52 @@ class GuardCoreTest {
     }
 
     @Test
+    fun broadPowerDetectionCoversGenericSystemWindowsWithoutFalsePositives() {
+        assertTrue(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "com.android.systemui",
+                "android.widget.FrameLayout",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "com.sec.android.app.poweroff",
+                "android.app.Dialog",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "com.android.systemui",
+                "com.android.systemui.globalactions.GlobalActionsDialog",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "com.android.systemui",
+                "com.android.systemui.volume.VolumeDialogImpl",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "com.android.systemui",
+                "com.android.systemui.shade.NotificationShadeWindowView",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "com.android.systemui",
+                "com.android.systemui.statusbar.phone.StatusBar",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "com.aistudio.guardianai.bdrxmk",
+                "com.example.GuardAlarmActivity",
+            ),
+        )
+    }
+
+    @Test
     fun hardwareShieldTargetsAllHardwareKeys() {
         assertTrue(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_VOLUME_DOWN))
         assertTrue(GuardVolumeShield.isVolumeKey(KeyEvent.KEYCODE_VOLUME_UP))

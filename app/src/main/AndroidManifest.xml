@@ -66,6 +66,15 @@
             android:theme="@style/Theme.GuardianAI"
             android:turnScreenOn="true" />
 
+        <activity
+            android:name=".guard.GuardFakeShutdownActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.GuardianAI.FakeShutdown"
+            android:turnScreenOn="true" />
+
         <service
             android:name=".guard.service.GuardProtectionService"
             android:exported="false"

@@ -21,6 +21,7 @@ import com.example.data.local.UserSessionPrefs
 import com.example.guard.GuardController
 import com.example.guard.GuardEmergencyLauncher
 import com.example.guard.GuardEventLogger
+import com.example.guard.GuardFakeShutdown
 import com.example.guard.GuardNotificationReplyStore
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardServiceController
@@ -43,6 +44,10 @@ class GuardAlarmActivity : ComponentActivity() {
             if (!previewMode) {
                 if (!runtime().isLockdownActive) {
                     if (!isFinishing) finish()
+                    return
+                }
+                if (GuardFakeShutdown.isShowing) {
+                    handler.postDelayed(this, REASSERT_INTERVAL_MS)
                     return
                 }
                 if (!hasWindowFocus()) {

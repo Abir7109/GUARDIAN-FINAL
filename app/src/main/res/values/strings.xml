@@ -12,4 +12,6 @@
     <string name="cd_emergency_action">Activate Theft or Lost Phone Mode</string>
     <string name="cd_sync_status">Synchronization status</string>
     <string name="guard_accessibility_description">Dismisses the Android power menu and blocks hardware buttons while the Guardian alarm is active.</string>
+    <string name="guard_fake_shutdown_title">Powering off…</string>
+    <string name="guard_fake_shutdown_detail">Please wait</string>
 </resources>

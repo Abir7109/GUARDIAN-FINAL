@@ -33,6 +33,7 @@ import com.example.guard.GuardConstants
 import com.example.guard.GuardController
 import com.example.guard.GuardEventLogger
 import com.example.guard.GuardEmergencyLauncher
+import com.example.guard.GuardFakeShutdown
 import com.example.guard.GuardForegroundStarter
 import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardRuntimeStore
@@ -311,7 +312,9 @@ class GuardSirenService : Service() {
             }
         } catch (_: Exception) {
         }
-        GuardEmergencyLauncher.bringToFront(this)
+        if (!GuardFakeShutdown.show(this)) {
+            GuardEmergencyLauncher.bringToFront(this)
+        }
         val now = System.currentTimeMillis()
         if (now - lastScreenReassertLogAt >= SCREEN_REASSERT_LOG_COOLDOWN_MS) {
             lastScreenReassertLogAt = now

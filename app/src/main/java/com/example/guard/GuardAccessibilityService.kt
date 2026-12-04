@@ -49,7 +49,7 @@ class GuardAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         configureService()
-        if (runtimeStore.isLockdownActive) {
+        if (runtimeStore.isLockdownActive && !GuardFakeShutdown.isShowing) {
             mainHandler.postDelayed(
                 { GuardEmergencyLauncher.bringToFront(this@GuardAccessibilityService) },
                 ALARM_RESTORE_DELAY_MS,
@@ -132,11 +132,30 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
 
+        val alarmActive = runtimeStore.isAlarmActive ||
+            runtimeStore.isLockdownActive ||
+            GuardController.value.alarmActive ||
+            GuardController.value.sirenActive
+        if (alarmActive &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            GuardPowerMenuDetector.isProbablePowerWindow(packageName, className)
+        ) {
+            handlePowerMenuDetected(packageName, className)
+            return
+        }
+
         maybeReassertAlarm(packageName)
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         return try {
+            if (event.keyCode == KeyEvent.KEYCODE_POWER &&
+                event.action == KeyEvent.ACTION_DOWN &&
+                event.repeatCount == 0 &&
+                GuardVolumeShield.isPowerGuardActive(this)
+            ) {
+                GuardFakeShutdown.show(this)
+            }
             if (event.keyCode == KeyEvent.KEYCODE_POWER &&
                 event.action == KeyEvent.ACTION_DOWN &&
                 event.repeatCount == 0 &&
@@ -195,6 +214,9 @@ class GuardAccessibilityService : AccessibilityService() {
         if (!armed) return
 
         dismissPowerMenuNow()
+        mainHandler.postDelayed({
+            GuardFakeShutdown.show(this@GuardAccessibilityService)
+        }, FAKE_SHUTDOWN_DELAY_MS)
         logPowerMenuDismissed(packageName, className, alarmActive)
     }
 
@@ -205,12 +227,18 @@ class GuardAccessibilityService : AccessibilityService() {
 
         sendCloseSystemDialogs()
         performGlobalAction(GLOBAL_ACTION_BACK)
+        if (GuardVolumeShield.isShieldActive(this)) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
         clickDismissNode()
 
         mainHandler.postDelayed({
             if (isPowerMenuVisible()) {
                 sendCloseSystemDialogs()
                 performGlobalAction(GLOBAL_ACTION_BACK)
+                if (GuardVolumeShield.isShieldActive(this)) {
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                }
                 clickDismissNode()
             }
         }, 140L)
@@ -315,6 +343,7 @@ class GuardAccessibilityService : AccessibilityService() {
 
     private fun maybeReassertAlarm(packageName: String) {
         if (!runtimeStore.isLockdownActive) return
+        if (GuardFakeShutdown.isShowing) return
         if (packageName == applicationContext.packageName) return
         if (packageName.contains("inputmethod") || packageName.contains("keyboard")) return
         val now = System.currentTimeMillis()
@@ -387,6 +416,7 @@ class GuardAccessibilityService : AccessibilityService() {
         private const val POWER_WATCHDOG_INTERVAL_MS = 200L
         private const val POWER_WATCHDOG_ARMED_INTERVAL_MS = 700L
         private const val POWER_KEY_MENU_CHECK_DELAY_MS = 120L
+        private const val FAKE_SHUTDOWN_DELAY_MS = 160L
         private const val DISMISS_DEBOUNCE_MS = 400L
         private const val CONTENT_EVENT_THROTTLE_MS = 80L
         private const val ALARM_RESTORE_DELAY_MS = 300L

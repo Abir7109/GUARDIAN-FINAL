@@ -148,7 +148,10 @@ object GuardPowerMenuDetector {
 
     private val nonPowerClassMarkers = listOf(
         "statusbar",
+        "navigationbar",
+        "navigation_bar",
         "notification",
+        "shade",
         "volume",
         "quick",
         "keyguard",
@@ -217,6 +220,16 @@ object GuardPowerMenuDetector {
     fun isPotentialPowerMenuPackage(packageName: String): Boolean {
         val pkg = packageName.lowercase()
         return pkg in systemUiPackages || pkg in ambiguousPowerPackages || pkg in unambiguousPowerPackages
+    }
+
+    fun isProbablePowerWindow(packageName: String, className: String): Boolean {
+        val pkg = packageName.lowercase()
+        if (pkg in unambiguousPowerPackages) return true
+        if (pkg !in systemUiPackages && pkg !in ambiguousPowerPackages) return false
+        val classLower = className.lowercase()
+        if (nonPowerClassMarkers.any { classLower.contains(it) }) return false
+        if (classMarkers.any { classLower.contains(it) }) return true
+        return pkg in systemUiPackages
     }
 
     fun looksLikePowerMenu(
