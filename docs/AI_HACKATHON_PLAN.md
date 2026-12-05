@@ -1009,6 +1009,16 @@ The final approach is:
 - Verified `:app:testDebugUnitTest` and `:app:assembleRelease` (BUILD SUCCESSFUL), reinstalled `app-release.apk` on the Redmi Note 14 Pro+, and confirmed via UI dump that Home shows "GUARDIAN AI / Your AI duty officer is ready / Open AI response plan" for the active incident.
 - Note: MIUI blocks `adb shell input tap` (`INJECT_EVENTS`), so the tap-through of the new dossier flow still needs a physical hand test.
 
+### 2026-12-05 - Guard trigger reliability and remote tester diagnostics
+
+- Rebuilt the Android trigger path: `GuardKeywordMatcher` (Unicode/abbreviation/multi-keyword matching, 12 tests), rewritten notification listener (MessagingStyle, deep extras, group summaries, rebind), accessibility notification fallback, and required chat-trigger access in setup/arming.
+- Added release-visible diagnostics: `GuardRemoteLogger` -> `GuardLogUploader` -> `GuardDeviceLogWorker` (immediate in-process upload with a 10s throttle plus a 15-minute periodic WorkManager safety net), tester name/session, crash capture, and a Guard settings diagnostics card. Logs upload without any tester action.
+- Pointed the local dashboard's `BACKEND_URL` at the deployed API so the laptop's **Tester Logs** tab shows remote testers directly.
+- Added backend `DeviceLog` + migration 004 + `/api/v1/diagnostics/logs` ingest/tail/delete with `X-Guard-Log-Key`, idempotent batches, JSONL mirror, retention, and UTC timestamps. Migration 004 is idempotent because 001 creates current model tables.
+- Added the dashboard **Tester Logs** tab (2.5s live tail, filters, pause, copy, admin clear) and command-palette/sidebar wiring.
+- Verified backend 14/14 tests, Android unit tests (38 total), debug/release assembly, dashboard typecheck/build, and a fresh Alembic upgrade/downgrade/upgrade. Release APK rebuilt at `app/build/outputs/apk/release/app-release.apk` after the immediate-flush/periodic-worker changes.
+- Follow-up: the deployed Render API still returns 404 for `/api/v1/diagnostics/logs` (health 200), so deploy the backend/dashboard before logs can arrive; then do physical OEM validation of notification/accessibility triggers and hand the APK to the four testers.
+
 ## 20. Final Message to Judges
 
 The final message to judges:

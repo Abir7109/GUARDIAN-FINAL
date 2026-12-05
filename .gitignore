@@ -31,6 +31,8 @@ backend/.env
 *.local
 
 # Python & Backend
+backend/logs/
+backend/test_device_logs/
 __pycache__/
 **/__pycache__/
 *.py[cod]

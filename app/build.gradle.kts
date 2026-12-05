@@ -25,6 +25,8 @@ val debugBackendUrl =
 val releaseBackendUrl =
   localOrEnv("guardian.backend.url.release", "GUARDIAN_BACKEND_URL_RELEASE")
     ?: "https://guardian-api-edy8.onrender.com"
+val guardLogIngestKey =
+  localOrEnv("guardian.log.key", "GUARDIAN_LOG_KEY") ?: "guardian-tester-logs"
 
 android {
   namespace = "com.example"
@@ -59,6 +61,7 @@ android {
       isMinifyEnabled = true
       isShrinkResources = true
       buildConfigField("String", "BACKEND_BASE_URL", "\"$releaseBackendUrl\"")
+      buildConfigField("String", "GUARD_LOG_KEY", "\"$guardLogIngestKey\"")
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -68,6 +71,7 @@ android {
       // Use AGP's auto-generated debug keystore (~/.android/debug.keystore).
       // The repository intentionally does not ship a debug.keystore.
       buildConfigField("String", "BACKEND_BASE_URL", "\"$debugBackendUrl\"")
+      buildConfigField("String", "GUARD_LOG_KEY", "\"$guardLogIngestKey\"")
     }
   }
   compileOptions {

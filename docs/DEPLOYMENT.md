@@ -12,6 +12,9 @@ Create `/backend/.env` from `/backend/.env.example` (Docker Compose reads this f
 - `GEMINI_API_KEY` *(optional)*: Secondary fallback LLM provider (`gemini-2.5-flash`).
   - If neither API key is configured, the backend automatically uses the deterministic grounded synthesis fallback (`deterministic_fallback`) so the app remains 100% functional.
 - `ALLOWED_ORIGINS`: Comma-separated allowed origins (defaults to `http://localhost:3000,http://127.0.0.1:3000`).
+- `GUARD_LOG_INGEST_KEY`: Shared key for Android tester log uploads (`X-Guard-Log-Key`). Defaults to `guardian-tester-logs`; the APK must be built with the same value (`guardian.log.key` / `GUARDIAN_LOG_KEY`).
+- `DEVICE_LOG_DIR` *(optional)*: Directory for daily JSONL copies of tester logs (default `backend/logs/device-logs`; Render uses `/tmp/guardian-device-logs`).
+- `DEVICE_LOG_RETENTION_DAYS` *(optional)*: Days to keep JSONL copies (default `14`).
 
 > **Security Note:** Never commit `/backend/.env` or embed server LLM keys into Android `BuildConfig` or APK resources.
 
@@ -21,7 +24,7 @@ Create `/backend/.env` from `/backend/.env.example` (Docker Compose reads this f
 ```bash
 alembic -c backend/alembic.ini upgrade head
 ```
-The initial migration `001_initial_schema.py` creates all relational tables (`users`, `devices`, `incidents`, `incident_events`, `incident_evidence`, `checklist_items`, `trusted_contacts`, `contact_share_logs`, `emergency_resources`, `knowledge_documents`, `knowledge_chunks`, `sync_outbox_events`, `audit_logs`, `ai_interaction_logs`, `consent_records`, `ml_inference_logs`, `guard_devices`, `guard_events`, `guard_commands`). Migration `002_guard_live_location.py` adds Guard live-location fields and `report_drafts.source`. Migration `003_tenant_scoped_idempotency.py` replaces the legacy global unique indexes on `client_incident_id` / `client_event_id` with tenant-scoped composite indexes (per user, per incident, or per Guard device).
+The initial migration `001_initial_schema.py` creates all relational tables (`users`, `devices`, `incidents`, `incident_events`, `incident_evidence`, `checklist_items`, `trusted_contacts`, `contact_share_logs`, `emergency_resources`, `knowledge_documents`, `knowledge_chunks`, `sync_outbox_events`, `audit_logs`, `ai_interaction_logs`, `consent_records`, `ml_inference_logs`, `guard_devices`, `guard_events`, `guard_commands`). Migration `002_guard_live_location.py` adds Guard live-location fields and `report_drafts.source`. Migration `003_tenant_scoped_idempotency.py` replaces the legacy global unique indexes on `client_incident_id` / `client_event_id` with tenant-scoped composite indexes (per user, per incident, or per Guard device). Migration `004_device_diagnostics.py` adds the `device_logs` table and its indexes; it is idempotent because `001` creates all current model tables via `Base.metadata.create_all()`.
 
 On FastAPI startup, `seed_initial_data()` idempotently loads `/knowledge_base/processed/verified_documents.json`, verified Bangladesh emergency resources, and (when a bootstrap password is configured) an administrator account. Development/test environments fall back to the documented demo account (`admin@guardianai.app`); production creates no admin unless `BOOTSTRAP_ADMIN_PASSWORD` is set, and refuses to start with insecure secrets.
 
@@ -73,6 +76,7 @@ Release builds are minified, resource-shrunk, signed, and point at HTTPS by defa
   guardian.keystore.keyPassword=...
   ```
 - Backend URL: `guardian.backend.url.release` in `local.properties` (or `GUARDIAN_BACKEND_URL_RELEASE`) overrides the default `https://guardian-api-edy8.onrender.com`. Debug builds use `guardian.backend.url.debug` / `GUARDIAN_BACKEND_URL_DEBUG` (default `http://10.0.2.2:8000`).
+- Tester diagnostics key: `guardian.log.key` in `local.properties` (or `GUARDIAN_LOG_KEY`) overrides the default `guardian-tester-logs`; it must match the backend `GUARD_LOG_INGEST_KEY`.
 - Session tokens: access and refresh tokens are encrypted with an Android Keystore AES-256-GCM key before being written to DataStore; legacy plaintext values are migrated on app start. Encryption fails closed (no plaintext fallback) if the Keystore is unavailable. An OkHttp `Authenticator` refreshes the access token on `401` using `POST /api/v1/auth/refresh` and persists the rotated tokens.
 - Verify: `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
 - Release network security permits HTTPS only; debug builds additionally permit cleartext to `10.0.2.2`, `localhost`, `127.0.0.1`, and `192.168.0.102`.

@@ -61,6 +61,16 @@ object GuardNotificationHelper {
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
 
+        val triggerAlert = NotificationChannel(
+            GuardConstants.CHANNEL_TRIGGER_ALERT,
+            "Guard trigger access warning",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Warns when Guard cannot read chat notifications"
+            enableVibration(true)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        }
+
         val alarm = NotificationChannel(
             GuardConstants.CHANNEL_ALARM,
             "Guard alarm",
@@ -72,7 +82,9 @@ object GuardNotificationHelper {
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
 
-        nm.createNotificationChannels(listOf(protection, siren, location, locationAlert, alarm))
+        nm.createNotificationChannels(
+            listOf(protection, siren, location, locationAlert, triggerAlert, alarm),
+        )
     }
 
     fun showLocationWarning(context: Context, permissionMissing: Boolean): Boolean {
@@ -138,6 +150,58 @@ object GuardNotificationHelper {
             NotificationManagerCompat.from(context).cancel(GuardConstants.NOTIFICATION_ID_LOCATION_ALERT)
         } catch (e: Exception) {
             Log.w("GuardNotification", "Unable to cancel location warning", e)
+        }
+    }
+
+    fun showTriggerWarning(context: Context): Boolean {
+        val openGuard = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val openGuardPending = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_TRIGGER_ALERT,
+            openGuard,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val settingsIntent = GuardPermissions.notificationListenerSettingsIntent(context)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val settingsPending = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_TRIGGER_ALERT + 1,
+            settingsIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val detail = "Guard is armed but cannot read WhatsApp or Telegram messages, " +
+            "so the keyword will not trigger the alarm. Enable Message notifications or the accessibility fallback."
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_TRIGGER_ALERT)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle("Chat keyword access is off")
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openGuardPending)
+            .addAction(0, "Fix access", settingsPending)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context)
+                .notify(GuardConstants.NOTIFICATION_ID_TRIGGER_ALERT, notification)
+            true
+        } catch (e: Exception) {
+            Log.w("GuardNotification", "Unable to post trigger access warning", e)
+            false
+        }
+    }
+
+    fun cancelTriggerWarning(context: Context) {
+        try {
+            NotificationManagerCompat.from(context)
+                .cancel(GuardConstants.NOTIFICATION_ID_TRIGGER_ALERT)
+        } catch (e: Exception) {
+            Log.w("GuardNotification", "Unable to cancel trigger access warning", e)
         }
     }
 

@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     knowledge_base_path: str = "knowledge_base/processed/verified_documents.json"
     ml_models_dir: str = "ml/models"
 
+    # Tester diagnostics ingest. The Android client sends the same key in the
+    # X-Guard-Log-Key header. Override this before sharing builds with testers.
+    guard_log_ingest_key: str = "guardian-tester-logs"
+    device_log_dir: str = "backend/logs/device-logs"
+    device_log_retention_days: int = 14
+
     @field_validator("database_url")
     @classmethod
     def _normalize_database_url(cls, value: str) -> str:

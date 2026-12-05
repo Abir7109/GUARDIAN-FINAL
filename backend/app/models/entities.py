@@ -458,6 +458,31 @@ class GuardCommand(Base):
     last_error: Mapped[Optional[str]] = mapped_column(String(255))
 
 
+class DeviceLog(Base):
+    __tablename__ = "device_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    device_id: Mapped[str] = mapped_column(String(96), index=True, nullable=False)
+    device_label: Mapped[Optional[str]] = mapped_column(String(120))
+    tester_name: Mapped[Optional[str]] = mapped_column(String(80), index=True)
+    session_id: Mapped[Optional[str]] = mapped_column(String(64), index=True)
+    app_version: Mapped[Optional[str]] = mapped_column(String(32))
+    android_version: Mapped[Optional[str]] = mapped_column(String(64))
+    client_log_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    level: Mapped[str] = mapped_column(String(16), default="info", index=True)
+    tag: Mapped[str] = mapped_column(String(80), default="app", index=True)
+    message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+    __table_args__ = (
+        Index("ux_device_logs_device_client", "device_id", "client_log_id", unique=True),
+        Index("ix_device_logs_received_level", "received_at", "level"),
+        Index("ix_device_logs_tester_received", "tester_name", "received_at"),
+    )
+
+
 Index("ix_incidents_user_status", Incident.user_id, Incident.status)
 Index("ix_guard_events_device_occurred", GuardEvent.device_id, GuardEvent.occurred_at)
 Index("ix_guard_commands_device_status", GuardCommand.device_id, GuardCommand.status)

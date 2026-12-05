@@ -81,7 +81,7 @@ fun GuardHomeSection(
     }
 
     val setupReady = settings.setupComplete && settings.hasPin
-    val accessReady = permissions.coreReady
+    val accessReady = permissions.coreReady && permissions.messagingTriggerReady
     val locationReady = permissions.deviceLocationEnabled
 
     val toggleGuard: () -> Unit = {
@@ -187,6 +187,25 @@ fun GuardHomeSection(
         locationReady = locationReady,
         onToggle = toggleGuard,
     )
+    if (setupReady && !permissions.messagingTriggerReady) {
+        GuardMessagingWarningCard(
+            bn = false,
+            onOpenSettings = {
+                try {
+                    context.startActivity(
+                        GuardPermissions.notificationListenerSettingsIntent(context),
+                    )
+                } catch (_: Exception) {
+                    try {
+                        context.startActivity(
+                            GuardPermissions.notificationListenerListSettingsIntent(),
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+            },
+        )
+    }
     if (runtime.armed && !locationReady) {
         GuardLocationWarningCard(
             bn = false,
@@ -214,6 +233,59 @@ fun GuardHomeSection(
             style = MaterialTheme.typography.labelLarge,
             color = SoftCharcoal,
         )
+    }
+}
+
+@Composable
+internal fun GuardMessagingWarningCard(
+    bn: Boolean,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = WarmCoralSoft,
+        border = BorderStroke(1.dp, WarmCoral),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = WarmCoral,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = if (bn) "চ্যাট কীওয়ার্ড বন্ধ" else "Chat keyword access is off",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                )
+            }
+            Text(
+                text = if (bn) {
+                    "Guard WhatsApp বা Telegram-এর মেসেজ দেখতে পারছে না, তাই \"where are you\" লিখলেও অ্যালার্ম চালু হবে না। " +
+                        "Message notifications অথবা accessibility fallback চালু করুন।"
+                } else {
+                    "Guard cannot see WhatsApp or Telegram messages, so sending \"where are you\" will not start the alarm. " +
+                        "Turn on Message notifications or the accessibility fallback."
+                },
+                modifier = Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+            TextButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text(
+                    text = if (bn) "অ্যাক্সেস ঠিক করুন" else "Fix access",
+                    color = SoftCharcoal,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
     }
 }
 

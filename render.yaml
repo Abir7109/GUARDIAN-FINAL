@@ -36,6 +36,12 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: GUARD_LOG_INGEST_KEY
+        value: guardian-tester-logs
+      - key: DEVICE_LOG_DIR
+        value: /tmp/guardian-device-logs
+      - key: DEVICE_LOG_RETENTION_DAYS
+        value: "7"
 
   - type: web
     name: guardian-dashboard

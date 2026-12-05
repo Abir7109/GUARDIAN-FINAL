@@ -15,6 +15,7 @@ data class GuardSettings(
     val locationReplyEnabled: Boolean = true,
     val lastTriggerSender: String = "",
     val lastArmedAtMillis: Long = 0L,
+    val testerName: String = "",
 ) {
     val hasPin: Boolean
         get() = pinHash.isNotBlank() && pinSalt.isNotBlank()

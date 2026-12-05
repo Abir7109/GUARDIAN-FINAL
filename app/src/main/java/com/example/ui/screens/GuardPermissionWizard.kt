@@ -310,15 +310,19 @@ internal fun GuardPermissionWizard(
         )
         add(
             GuardPermissionStep(
-                icon = Icons.Outlined.Notifications,
-                title = if (bn) "মেসেজ নোটিফিকেশন" else "Message notifications",
+                icon = Icons.Outlined.NotificationsActive,
+                title = if (bn) "চ্যাট কীওয়ার্ড অ্যাক্সেস" else "Chat keyword access",
                 why = if (bn) {
-                    "WhatsApp, Telegram ও অন্য মেসেজিং অ্যাপে কীওয়ার্ড শনাক্ত করে। Android 13+-এ টগল ধূসর থাকলে App info → ⋮ → Allow restricted settings খুলুন।"
+                    "WhatsApp, Telegram ও অন্য মেসেজিং অ্যাপের নোটিফিকেশন পড়ে কীওয়ার্ড শনাক্ত করে। " +
+                        "সমর্থিত হলে Message notifications দিন; না পারলে নিচের accessibility fallback চালু করুন। " +
+                        "Android 13+-এ টগল ধূসর থাকলে App info → ⋮ → Allow restricted settings খুলুন।"
                 } else {
-                    "Detects keywords in WhatsApp, Telegram and other messaging apps. If the toggle is greyed out on Android 13+, open App info → ⋮ → Allow restricted settings."
+                    "Reads chat notifications from WhatsApp, Telegram and other messaging apps so the keyword can trigger Guard. " +
+                        "Enable Message notifications where possible; if Android blocks it, turn on the accessibility fallback below. " +
+                        "If the toggle is greyed out on Android 13+, open App info → ⋮ → Allow restricted settings."
                 },
-                tier = GuardPermissionTier.OPTIONAL,
-                granted = permissions.notificationListener,
+                tier = GuardPermissionTier.REQUIRED,
+                granted = permissions.messagingTriggerReady,
                 action = {
                     context.startGuardSettings(
                         GuardPermissions.notificationListenerSettingsIntent(context),
@@ -330,11 +334,15 @@ internal fun GuardPermissionWizard(
         add(
             GuardPermissionStep(
                 icon = Icons.Outlined.AccessibilityNew,
-                title = if (bn) "পাওয়ার মেনু ও হার্ডওয়্যার বাটন সুরক্ষা" else "Power-menu & hardware button shield",
+                title = if (bn) "পাওয়ার মেনু, বাটন ও চ্যাট ফলব্যাক" else "Power menu, buttons & chat fallback",
                 why = if (bn) {
-                    "পাওয়ার মেনু এলেই সাথে সাথে বন্ধ করে এবং অ্যালার্ম চলাকালে ভলিউম, মিডিয়া, ক্যামেরা, নেভিগেশনসহ অন্যান্য হার্ডওয়্যার বাটন ব্লক করে। থামাতে অ্যাপে PIN দিন। Android 13+-এ টগল ধূসর থাকলে App info থেকে restricted settings অনুমতি দিন।"
+                    "পাওয়ার মেনু এলেই সাথে সাথে বন্ধ করে এবং অ্যালার্ম চলাকালে হার্ডওয়্যার বাটন ব্লক করে। " +
+                        "Message notifications না পেলে এই সার্ভিস চ্যাট কীওয়ার্ডও পড়তে পারে। " +
+                        "থামাতে অ্যাপে PIN দিন। Android 13+-এ টগল ধূসর থাকলে App info থেকে restricted settings অনুমতি দিন।"
                 } else {
-                    "Dismisses the power menu immediately and blocks volume, media, camera, navigation and other hardware keys while the alarm is active. Stop it with the in-app PIN. If the toggle is greyed out on Android 13+, allow restricted settings from App info."
+                    "Dismisses the power menu immediately and blocks hardware keys while the alarm is active. " +
+                        "It also serves as the chat-notification fallback when Message notifications cannot be enabled. " +
+                        "Stop it with the in-app PIN. If the toggle is greyed out on Android 13+, allow restricted settings from App info."
                 },
                 tier = GuardPermissionTier.OPTIONAL,
                 granted = permissions.accessibility,

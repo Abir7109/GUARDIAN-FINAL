@@ -7,7 +7,10 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.repository.GuardianRepository
 import com.example.guard.GuardController
 import com.example.guard.GuardCoroutines
+import com.example.guard.GuardDeviceLogWorker
+import com.example.guard.GuardPermissions
 import com.example.guard.GuardPreferencesRepository
+import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardTelemetryWorker
 import kotlinx.coroutines.CoroutineScope
@@ -36,11 +39,37 @@ class GuardianApplication : Application() {
         preferencesRepository = UserPreferencesRepository(this)
         repository = GuardianRepository(this, database, preferencesRepository)
         guardPreferencesRepository = GuardPreferencesRepository(this)
+        GuardRemoteLogger.install(this)
+        runCatching {
+            val permissions = GuardPermissions.snapshot(this)
+            GuardRemoteLogger.logInfo(
+                this,
+                "app",
+                "Guardian application started",
+                mapOf(
+                    "lockdown_active" to GuardRuntimeStore(this).isLockdownActive.toString(),
+                    "notification_listener" to permissions.notificationListener.toString(),
+                    "accessibility" to permissions.accessibility.toString(),
+                    "battery_optimized" to (!permissions.batteryOptimizationIgnored).toString(),
+                ),
+            )
+        }.onFailure {
+            GuardRemoteLogger.logWarn(this, "app", "Startup diagnostics failed: ${it.javaClass.simpleName}")
+        }
         runCatching { GuardRuntimeStore(this).hydrateRuntimeState() }
-            .onFailure { Log.w(TAG, "Unable to hydrate guard runtime state", it) }
+            .onFailure {
+                Log.w(TAG, "Unable to hydrate guard runtime state", it)
+                GuardRemoteLogger.logError(
+                    this,
+                    "app",
+                    "Unable to hydrate guard runtime state: ${it.javaClass.simpleName}",
+                )
+            }
         appScope.launch {
             GuardTelemetryWorker.schedulePeriodic(this@GuardianApplication)
             GuardTelemetryWorker.enqueue(this@GuardianApplication)
+            GuardDeviceLogWorker.schedulePeriodic(this@GuardianApplication)
+            GuardDeviceLogWorker.enqueue(this@GuardianApplication)
         }
         appScope.launch {
             repository.ensureSeeded()
@@ -51,6 +80,7 @@ class GuardianApplication : Application() {
         appScope.launch {
             guardPreferencesRepository.settingsFlow.collect { settings ->
                 GuardController.setArmed(settings.armed)
+                GuardRemoteLogger.setTesterName(this@GuardianApplication, settings.testerName)
             }
         }
     }

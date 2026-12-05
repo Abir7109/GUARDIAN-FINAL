@@ -83,3 +83,10 @@ Requires `role` in `{"reviewer", "admin"}` (`admin` required for user role updat
 - `GET /api/v1/admin/case-files` — Latest report draft per incident (highest version) with `source`, `case_file_status`, `device_name`, `imei_masked`, `is_official_gd`, `draft_preview`, `missing_information`, owner, and timestamps. Filters: `source`, `status` (incident status), `limit`.
 - `GET /api/v1/admin/incidents/{incident_id}/case-file` — Structured case-file payload, full draft text/source/version, `device_name`, `imei_masked`, decrypted latest consented coordinates, timeline, missing information, owner, and draft disclaimer. Owner-facing incident APIs never expose precise coordinates.
 - `POST /api/v1/admin/case-files/{incident_id}/regenerate` — Admin-only (202). Queues a forced backend AI enhancement in a background task; audited as `admin.case_file_regenerate_requested`.
+
+## 9. Tester Diagnostics (`/api/v1/diagnostics`)
+Remote-tester log streaming for the Android diagnostics card and the dashboard **Tester Logs** tab.
+- `POST /api/v1/diagnostics/logs` — Anonymous batch ingest from the Android client. Requires the shared `X-Guard-Log-Key` header matching `GUARD_LOG_INGEST_KEY` (no JWT). Body: `device_id`, optional `device_label`, `tester_name`, `session_id`, `app_version`, `android_version`, and `logs[]` with `client_log_id`, `level` (`debug`/`info`/`warn`/`error`), `tag`, `message`, optional `metadata` (max 25 keys, 800 chars per value), and `occurred_at`. Idempotent per `device_id` + `client_log_id`; returns `accepted`, `duplicates`, and the JSONL `stored_file`.
+- `GET /api/v1/diagnostics/logs` — Reviewer/admin live tail. Filters: `after` (exclusive UTC cursor on `received_at`), `limit` (1–1000, default 200), `device_id`, `tester`, `level`, `tag`. Returns newest-first `logs[]` plus `server_time`; timestamps are UTC ISO-8601 (`Z`/`+00:00`).
+- `DELETE /api/v1/diagnostics/logs` — Admin-only purge, optionally scoped by `device_id` / `tester`; returns `{ "deleted": n }`.
+- Ingested rows are also appended to `DEVICE_LOG_DIR/device-logs-YYYY-MM-DD.jsonl`; files older than `DEVICE_LOG_RETENTION_DAYS` are pruned.

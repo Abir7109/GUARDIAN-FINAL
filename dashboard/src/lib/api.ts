@@ -590,3 +590,26 @@ export interface AuditLogEntry {
   details: Record<string, unknown>;
   created_at: string;
 }
+
+export type DeviceLogLevel = "debug" | "info" | "warn" | "error";
+
+export interface DeviceLogEntry {
+  id: string;
+  device_id: string;
+  device_label?: string | null;
+  tester_name?: string | null;
+  session_id?: string | null;
+  app_version?: string | null;
+  android_version?: string | null;
+  level: DeviceLogLevel;
+  tag: string;
+  message: string;
+  metadata: Record<string, unknown>;
+  occurred_at: string;
+  received_at: string;
+}
+
+export interface DeviceLogTailResponse {
+  logs: DeviceLogEntry[];
+  server_time: string;
+}

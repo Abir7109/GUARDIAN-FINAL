@@ -35,6 +35,13 @@ data class GuardPermissionState(
     val coreReady: Boolean
         get() = smsReceive && smsSend && readPhoneState && fineLocation && notifications
 
+    /**
+     * At least one of the two channels that can observe chat notifications.
+     * The notification listener is preferred; accessibility is the fallback.
+     */
+    val messagingTriggerReady: Boolean
+        get() = notificationListener || accessibility
+
     val lockdownReady: Boolean
         get() = secureLock && deviceAdmin
 }

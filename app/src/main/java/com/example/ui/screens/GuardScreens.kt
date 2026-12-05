@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocationOn
@@ -117,18 +118,24 @@ fun GuardScreen(
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val events by viewModel.events.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val diagnosticsStatus by viewModel.diagnosticsStatus.collectAsStateWithLifecycle()
     var pinTarget by remember { mutableStateOf(GuardPinTarget.DISARM) }
     var showPinDialog by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     var keyword by remember { mutableStateOf("") }
+    var testerName by remember { mutableStateOf("") }
     val timeFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
-    val accessReady = permissions.coreReady && permissions.deviceLocationEnabled && permissions.secureLock
+    val accessReady = permissions.coreReady &&
+        permissions.messagingTriggerReady &&
+        permissions.deviceLocationEnabled &&
+        permissions.secureLock
     val missingAccess = listOf(
         permissions.smsReceive,
         permissions.smsSend,
         permissions.readPhoneState,
         permissions.fineLocation,
         permissions.notifications,
+        permissions.messagingTriggerReady,
         permissions.deviceLocationEnabled,
         permissions.secureLock,
     ).count { !it }
@@ -136,6 +143,9 @@ fun GuardScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshPermissions() }
     LaunchedEffect(settings.triggerKeyword) {
         if (keyword.isBlank()) keyword = settings.triggerKeyword
+    }
+    LaunchedEffect(settings.testerName) {
+        if (testerName.isBlank()) testerName = settings.testerName
     }
     LaunchedEffect(message) {
         if (message != null) {
@@ -250,6 +260,28 @@ fun GuardScreen(
                                 },
                             )
                         } catch (_: Exception) {
+                        }
+                    },
+                )
+            }
+        }
+
+        if (!permissions.messagingTriggerReady) {
+            item {
+                GuardMessagingWarningCard(
+                    bn = bn,
+                    onOpenSettings = {
+                        try {
+                            context.startActivity(
+                                GuardPermissions.notificationListenerSettingsIntent(context),
+                            )
+                        } catch (_: Exception) {
+                            try {
+                                context.startActivity(
+                                    GuardPermissions.notificationListenerListSettingsIntent(),
+                                )
+                            } catch (_: Exception) {
+                            }
                         }
                     },
                 )
@@ -480,6 +512,88 @@ fun GuardScreen(
                 ) {
                     Text(if (bn) "কীওয়ার্ড সংরক্ষণ" else "Save keyword", style = MaterialTheme.typography.labelLarge)
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (bn) {
+                        "একাধিক কীওয়ার্ড কমা দিয়ে লিখুন (যেমন: where are you, help me)। WhatsApp/Telegram বন্ধ থাকলে ট্রিগার হবে না।"
+                    } else {
+                        "Separate multiple keywords with commas (for example: where are you, help me). Chat apps only trigger while their notifications are allowed."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                )
+            }
+        }
+
+        item {
+            GuardianCard(containerColor = SoftCreamSurface) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.BugReport, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (bn) "লাইভ ডায়াগনস্টিকস" else "Live diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    StatusPill(
+                        text = if (settings.testerName.isBlank()) {
+                            if (bn) "নাম দিন" else "Set name"
+                        } else {
+                            if (bn) "চালু" else "Live"
+                        },
+                        color = if (settings.testerName.isBlank()) WarmCoral else SageGreen,
+                        backgroundColor = if (settings.testerName.isBlank()) WarmCoralSoft else SageGreenSoft,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (bn) {
+                        "এই ফোনের লগ স্বয়ংক্রিয়ভাবে Guardian টিমের কাছে পাঠানো হয়, যাতে তারা দূর থেকে সমস্যা দেখে ঠিক করতে পারে। এই ডিভাইস চিনতে টেস্টারের নাম দিন।"
+                    } else {
+                        "This phone's logs are sent automatically to the Guardian team so they can see and fix problems remotely. Add a tester name so this device is easy to identify."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = testerName,
+                    onValueChange = { testerName = it.take(60) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                    label = { Text(if (bn) "টেস্টারের নাম" else "Tester name") },
+                    colors = guardFieldColors(),
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        viewModel.setTesterName(testerName)
+                        viewModel.refreshDiagnosticsStatus()
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                ) {
+                    Text(if (bn) "টেস্টারের নাম সংরক্ষণ" else "Save tester name", style = MaterialTheme.typography.labelLarge)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "${if (bn) "সর্বশেষ আপলোড" else "Last upload"}: $diagnosticsStatus",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                )
+                TextButton(
+                    onClick = { viewModel.sendDiagnosticsNow() },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(
+                        text = if (bn) "এখনই লগ পাঠান" else "Send logs now",
+                        color = SoftCharcoal,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
 
@@ -679,7 +793,10 @@ fun GuardSetupScreen(
     var pinSaved by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var editingPin by remember { mutableStateOf(false) }
-    val accessReady = permissions.coreReady && permissions.deviceLocationEnabled && permissions.secureLock
+    val accessReady = permissions.coreReady &&
+        permissions.messagingTriggerReady &&
+        permissions.deviceLocationEnabled &&
+        permissions.secureLock
     val pinReady = settings.hasPin || pinSaved
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshPermissions() }

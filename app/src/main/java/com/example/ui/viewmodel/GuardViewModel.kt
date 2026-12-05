@@ -11,8 +11,10 @@ import com.example.guard.GuardEventLogger
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardLockdownController
+import com.example.guard.GuardLogUploader
 import com.example.guard.GuardPermissionState
 import com.example.guard.GuardPermissions
+import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardServiceController
 import com.example.guard.GuardSettings
@@ -63,8 +65,56 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
     private val _pinLockedUntil = MutableStateFlow(runtimeStore.pinLockedUntilMillis)
     val pinLockedUntil: StateFlow<Long> = _pinLockedUntil.asStateFlow()
 
+    private val _diagnosticsStatus = MutableStateFlow(GuardRemoteLogger.lastUploadSummary(app))
+    val diagnosticsStatus: StateFlow<String> = _diagnosticsStatus.asStateFlow()
+
     fun refreshPermissions() {
         _permissions.value = GuardPermissions.snapshot(getApplication())
+        refreshDiagnosticsStatus()
+    }
+
+    fun refreshDiagnosticsStatus() {
+        _diagnosticsStatus.value = GuardRemoteLogger.lastUploadSummary(app)
+    }
+
+    fun setTesterName(name: String) {
+        viewModelScope.launch {
+            repository.setTesterName(name)
+            GuardRemoteLogger.setTesterName(app, name)
+            _message.value = if (name.isBlank()) {
+                "Tester name cleared"
+            } else {
+                "Tester name saved: ${name.trim()}"
+            }
+            GuardRemoteLogger.logInfo(
+                app,
+                "diagnostics",
+                "Tester name updated",
+                mapOf("tester" to name.trim()),
+            )
+        }
+    }
+
+    fun sendDiagnosticsNow() {
+        viewModelScope.launch {
+            GuardRemoteLogger.logInfo(app, "diagnostics", "Manual log upload requested")
+            val uploaded = try {
+                GuardLogUploader.flush(app)
+            } catch (error: Exception) {
+                GuardRemoteLogger.logError(
+                    app,
+                    "diagnostics",
+                    "Manual log upload failed: ${error.javaClass.simpleName}",
+                )
+                false
+            }
+            refreshDiagnosticsStatus()
+            _message.value = if (uploaded) {
+                "Logs sent to the Guardian team"
+            } else {
+                "No logs were uploaded. Check the connection and try again."
+            }
+        }
     }
 
     fun dismissMessage() {
@@ -100,6 +150,9 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 !perms.coreReady -> {
                     _message.value = "Grant all access before finishing setup. If Android denies SMS, allow restricted settings in App info."
+                }
+                !perms.messagingTriggerReady -> {
+                    _message.value = "Enable Message notifications (or the accessibility fallback) so chat keywords can trigger Guard."
                 }
                 !perms.deviceLocationEnabled -> {
                     _message.value = "Turn on device location before finishing setup"
@@ -140,6 +193,22 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                     GuardEventLogger.Types.PERMISSION_MISSING,
                     "Arming blocked because core permissions are missing",
                     actorRole = "owner",
+                )
+                onResult(GuardArmResult.NEEDS_PERMISSIONS)
+                return@launch
+            }
+            if (!perms.messagingTriggerReady) {
+                _message.value = "Enable Message notifications (or accessibility) before turning on Guard"
+                GuardEventLogger.log(
+                    app,
+                    GuardEventLogger.Types.PERMISSION_MISSING,
+                    "Arming blocked because chat trigger access is missing",
+                    actorRole = "owner",
+                )
+                GuardRemoteLogger.logWarn(
+                    app,
+                    "trigger",
+                    "Arming blocked: neither notification listener nor accessibility is enabled",
                 )
                 onResult(GuardArmResult.NEEDS_PERMISSIONS)
                 return@launch

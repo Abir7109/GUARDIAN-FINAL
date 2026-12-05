@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,6 +15,8 @@ from fastapi.testclient import TestClient
 # Ensure backend package resolves cleanly
 sys.path.insert(0, str(Path("backend").resolve()))
 os.environ["DATABASE_URL"] = "sqlite:///./backend/test_guardian.db"
+os.environ["GUARD_LOG_INGEST_KEY"] = "test-guard-log-key"
+os.environ["DEVICE_LOG_DIR"] = "backend/test_device_logs"
 
 from app.ai.provider import LLMResult, redact_sensitive_fields  # noqa: E402
 from app.api.v1.ai import _agent_output_is_safe  # noqa: E402
@@ -31,6 +34,9 @@ def setup_test_db():
     db_path = Path("backend/test_guardian.db")
     if db_path.exists():
         db_path.unlink()
+    log_dir = Path("backend/test_device_logs")
+    if log_dir.exists():
+        shutil.rmtree(log_dir)
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
@@ -44,6 +50,7 @@ def setup_test_db():
     engine.dispose()
     if db_path.exists():
         db_path.unlink()
+    shutil.rmtree(log_dir, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -1217,3 +1224,117 @@ def test_llm_provider_fallback_behavior():
         assert res.provider == "gemini"
         assert res.used_fallback is True
         assert res.text == "Recovered via Gemini"
+
+
+def test_device_diagnostics_ingest_and_live_tail(client: TestClient):
+    batch = {
+        "device_id": "did-test-device-001",
+        "device_label": "Test Pixel",
+        "tester_name": "Tester One",
+        "session_id": "sess-test-001",
+        "app_version": "1.1.0",
+        "android_version": "Android 15 (API 35)",
+        "logs": [
+            {
+                "client_log_id": "log-0001",
+                "level": "info",
+                "tag": "trigger",
+                "message": "Chat keyword matched; starting alarm",
+                "metadata": {"package": "com.whatsapp", "matched": "true"},
+                "occurred_at": datetime.now(timezone.utc).isoformat(),
+            },
+            {
+                "client_log_id": "log-0002",
+                "level": "warn",
+                "tag": "trigger",
+                "message": "Keyword matched but Guard is disarmed",
+                "metadata": {"package": "com.whatsapp", "armed": "false"},
+                "occurred_at": datetime.now(timezone.utc).isoformat(),
+            },
+        ],
+    }
+
+    denied = client.post("/api/v1/diagnostics/logs", json=batch)
+    assert denied.status_code == 401
+
+    accepted = client.post(
+        "/api/v1/diagnostics/logs",
+        json=batch,
+        headers={"X-Guard-Log-Key": "test-guard-log-key"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    body = accepted.json()
+    assert body["accepted"] == 2
+    assert body["duplicates"] == 0
+    assert body["stored_file"]
+
+    duplicate = client.post(
+        "/api/v1/diagnostics/logs",
+        json=batch,
+        headers={"X-Guard-Log-Key": "test-guard-log-key"},
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["accepted"] == 0
+    assert duplicate.json()["duplicates"] == 2
+
+    user_login = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "diagnostics-user@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Diagnostics User",
+        },
+    )
+    assert user_login.status_code == 201
+    forbidden = client.get(
+        "/api/v1/diagnostics/logs",
+        headers=_auth_header(user_login.json()["access_token"]),
+    )
+    assert forbidden.status_code == 403
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    tail = client.get(
+        "/api/v1/diagnostics/logs?tester=Tester%20One",
+        headers=admin_headers,
+    )
+    assert tail.status_code == 200, tail.text
+    logs = tail.json()["logs"]
+    assert len(logs) == 2
+    assert all(log["tester_name"] == "Tester One" for log in logs)
+    assert {log["level"] for log in logs} == {"info", "warn"}
+    assert any(log["metadata"].get("package") == "com.whatsapp" for log in logs)
+    assert all(
+        log["received_at"].endswith(("Z", "+00:00"))
+        and log["occurred_at"].endswith(("Z", "+00:00"))
+        for log in logs
+    )
+
+    server_time = tail.json()["server_time"]
+    no_new = client.get(
+        "/api/v1/diagnostics/logs",
+        params={"after": server_time, "tester": "Tester One"},
+        headers=admin_headers,
+    )
+    assert no_new.status_code == 200, no_new.text
+    assert no_new.json()["logs"] == []
+
+    replay = client.get(
+        "/api/v1/diagnostics/logs",
+        params={"after": "2000-01-01T00:00:00+00:00", "tester": "Tester One"},
+        headers=admin_headers,
+    )
+    assert replay.status_code == 200, replay.text
+    assert len(replay.json()["logs"]) == 2
+
+    cleared = client.delete(
+        "/api/v1/diagnostics/logs?tester=Tester%20One",
+        headers=admin_headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["deleted"] == 2

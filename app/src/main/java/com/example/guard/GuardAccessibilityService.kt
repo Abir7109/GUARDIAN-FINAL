@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 class GuardAccessibilityService : AccessibilityService() {
     private val scope = CoroutineScope(
@@ -28,6 +29,7 @@ class GuardAccessibilityService : AccessibilityService() {
     private var lastContentEventAt = 0L
     private var watchdogRunning = false
     private var stateCollectorStarted = false
+    private val notificationEvents = ConcurrentHashMap<String, Long>()
 
     private val powerWatchdog = object : Runnable {
         override fun run() {
@@ -86,6 +88,10 @@ class GuardAccessibilityService : AccessibilityService() {
     private fun handleAccessibilityEvent(event: AccessibilityEvent) {
         val packageName = event.packageName?.toString() ?: return
         val className = event.className?.toString().orEmpty()
+        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+            handleNotificationEvent(event, packageName)
+            return
+        }
         val now = System.currentTimeMillis()
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             if (now - lastContentEventAt < CONTENT_EVENT_THROTTLE_MS) return
@@ -192,7 +198,8 @@ class GuardAccessibilityService : AccessibilityService() {
             val info = serviceInfo ?: return
             info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
-                AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED or
+                AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
             info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             info.flags = info.flags or
                 AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS or
@@ -202,6 +209,70 @@ class GuardAccessibilityService : AccessibilityService() {
             info.notificationTimeout = 50L
             serviceInfo = info
         } catch (_: Exception) {
+        }
+    }
+
+    private fun handleNotificationEvent(event: AccessibilityEvent, packageName: String) {
+        if (GuardPermissions.isNotificationListenerEnabled(this)) return
+        if (packageName !in GuardConstants.NOTIFICATION_TRIGGER_PACKAGES) return
+        val text = buildString {
+            event.text?.forEach { value ->
+                val part = value?.toString()?.trim().orEmpty()
+                if (part.isNotEmpty()) {
+                    if (isNotEmpty()) append(' ')
+                    append(part)
+                }
+            }
+            event.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { description ->
+                if (isNotEmpty()) append(' ')
+                append(description)
+            }
+        }.replace(Regex("\\s+"), " ").trim()
+        if (text.isBlank()) {
+            GuardRemoteLogger.logDebug(
+                this,
+                "accessibility",
+                "Notification event had no readable text for $packageName",
+                mapOf("package" to packageName),
+            )
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (notificationEvents.size > 40) {
+            notificationEvents.entries.removeAll { now - it.value > 60_000L }
+        }
+        val key = "$packageName:${text.hashCode()}"
+        if (notificationEvents.putIfAbsent(key, now) != null) return
+
+        GuardRemoteLogger.logDebug(
+            this,
+            "accessibility",
+            "Notification captured through accessibility fallback",
+            mapOf(
+                "package" to packageName,
+                "preview" to GuardRemoteLogger.preview(text),
+                "notification_listener" to "false",
+            ),
+        )
+        scope.launch {
+            try {
+                GuardTriggerManager.onNotificationKeyword(
+                    context = this@GuardAccessibilityService,
+                    text = text,
+                    sender = "",
+                    notificationContext = GuardNotificationContext(
+                        packageName = packageName,
+                        sender = "",
+                        replyAction = null,
+                    ),
+                )
+            } catch (error: Exception) {
+                GuardRemoteLogger.logError(
+                    this@GuardAccessibilityService,
+                    "accessibility",
+                    "Notification fallback trigger failed: ${error.javaClass.simpleName}",
+                )
+            }
         }
     }
 

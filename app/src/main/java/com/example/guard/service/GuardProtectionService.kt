@@ -26,6 +26,8 @@ import com.example.guard.GuardLocationAlertController
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardLocationUploader
 import com.example.guard.GuardNotificationHelper
+import com.example.guard.GuardPermissions
+import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardSettings
 import com.example.guard.GuardSimMonitor
 import com.example.guard.GuardTelemetryWorker
@@ -48,6 +50,7 @@ class GuardProtectionService : Service() {
     private var locationReceiverRegistered = false
     @Volatile private var settings = GuardSettings()
     private var lastNotifiedArmed: Boolean? = null
+    @Volatile private var lastTriggerReady: Boolean? = null
     private lateinit var prefs: com.example.guard.GuardPreferencesRepository
 
     private val simReceiver = object : BroadcastReceiver() {
@@ -105,6 +108,62 @@ class GuardProtectionService : Service() {
         scope.launch { routineLocationLoop() }
         scope.launch { locationAlertLoop() }
         scope.launch { simTamperLoop() }
+        scope.launch { triggerAccessLoop() }
+        GuardRemoteLogger.logInfo(
+            this,
+            "service",
+            "Protection service created",
+            mapOf("foreground" to foregroundStarted.toString()),
+        )
+    }
+
+    private suspend fun triggerAccessLoop() {
+        delay(4_000L)
+        while (true) {
+            try {
+                val permissions = GuardPermissions.snapshot(this)
+                if (settings.armed) {
+                    if (!permissions.messagingTriggerReady) {
+                        if (lastTriggerReady != false) {
+                            GuardRemoteLogger.logWarn(
+                                this,
+                                "trigger",
+                                "Guard is armed but cannot read chat notifications",
+                                mapOf(
+                                    "notification_listener" to permissions.notificationListener.toString(),
+                                    "accessibility" to permissions.accessibility.toString(),
+                                ),
+                            )
+                            GuardNotificationHelper.showTriggerWarning(this)
+                        }
+                    } else {
+                        if (lastTriggerReady != true) {
+                            GuardRemoteLogger.logInfo(
+                                this,
+                                "trigger",
+                                "Chat trigger access healthy",
+                                mapOf(
+                                    "notification_listener" to permissions.notificationListener.toString(),
+                                    "accessibility" to permissions.accessibility.toString(),
+                                ),
+                            )
+                            GuardNotificationHelper.cancelTriggerWarning(this)
+                        }
+                    }
+                    lastTriggerReady = permissions.messagingTriggerReady
+                } else {
+                    GuardNotificationHelper.cancelTriggerWarning(this)
+                    lastTriggerReady = null
+                }
+            } catch (e: Exception) {
+                GuardRemoteLogger.logWarn(
+                    this,
+                    "service",
+                    "Trigger access health check failed: ${e.javaClass.simpleName}",
+                )
+            }
+            delay(TRIGGER_ACCESS_INTERVAL_MS)
+        }
     }
 
     private suspend fun routineLocationLoop() {
@@ -218,7 +277,14 @@ class GuardProtectionService : Service() {
         }
         if (!settings.armed || !GuardController.value.armed) {
             GuardLocationAlertController.cancel(this)
+            GuardNotificationHelper.cancelTriggerWarning(this)
         }
+        GuardRemoteLogger.logWarn(
+            this,
+            "service",
+            "Protection service destroyed",
+            mapOf("armed" to settings.armed.toString()),
+        )
         scope.cancel()
         GuardController.setProtectionRunning(false)
         super.onDestroy()
@@ -289,5 +355,6 @@ class GuardProtectionService : Service() {
         private const val LOCATION_ALERT_INTERVAL_MS = 15_000L
         private const val SIM_TAMPER_INITIAL_DELAY_MS = 8_000L
         private const val SIM_TAMPER_INTERVAL_MS = 10_000L
+        private const val TRIGGER_ACCESS_INTERVAL_MS = 30_000L
     }
 }

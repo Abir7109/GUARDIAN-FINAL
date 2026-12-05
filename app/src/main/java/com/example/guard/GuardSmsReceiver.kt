@@ -30,6 +30,11 @@ class GuardSmsReceiver : BroadcastReceiver() {
                 GuardTriggerManager.onSmsReceived(context, body.first, body.second)
             } catch (e: Exception) {
                 Log.e(TAG, "SMS guard trigger failed", e)
+                GuardRemoteLogger.logError(
+                    context,
+                    "sms",
+                    "SMS guard trigger failed: ${e.javaClass.simpleName}: ${e.message}",
+                )
             } finally {
                 pending.finish()
             }

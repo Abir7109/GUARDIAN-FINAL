@@ -177,6 +177,33 @@ data class GuardCommandAckReq(
 )
 
 @JsonClass(generateAdapter = true)
+data class GuardDeviceLogDto(
+    @Json(name = "client_log_id") val clientLogId: String,
+    val level: String,
+    val tag: String,
+    val message: String,
+    val metadata: Map<String, String> = emptyMap(),
+    @Json(name = "occurred_at") val occurredAt: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardDeviceLogBatchReq(
+    @Json(name = "device_id") val deviceId: String,
+    @Json(name = "device_label") val deviceLabel: String,
+    @Json(name = "tester_name") val testerName: String?,
+    @Json(name = "session_id") val sessionId: String,
+    @Json(name = "app_version") val appVersion: String?,
+    @Json(name = "android_version") val androidVersion: String?,
+    val logs: List<GuardDeviceLogDto>,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardDeviceLogIngestRes(
+    val accepted: Int = 0,
+    @Json(name = "stored_file") val storedFile: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class AiChatReq(
     val query: String,
     val language: String = "auto",
@@ -418,6 +445,12 @@ interface GuardianApiService {
         @Header("Authorization") bearer: String,
         @Body req: GuardEventBatchReq,
     ): Response<Map<String, Any>>
+
+    @POST("api/v1/diagnostics/logs")
+    suspend fun sendDeviceLogs(
+        @Header("X-Guard-Log-Key") key: String,
+        @Body req: GuardDeviceLogBatchReq,
+    ): Response<GuardDeviceLogIngestRes>
 
     @GET("api/v1/guard/commands/pending")
     suspend fun getGuardCommands(

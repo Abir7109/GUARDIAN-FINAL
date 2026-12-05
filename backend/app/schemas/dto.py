@@ -36,6 +36,55 @@ VALID_INCIDENT_TRANSITIONS: dict[str, set[str]] = {
 }
 
 
+DeviceLogLevel = Literal["debug", "info", "warn", "error"]
+
+
+class DeviceLogInput(BaseModel):
+    client_log_id: str = Field(min_length=1, max_length=64)
+    level: DeviceLogLevel = "info"
+    tag: str = Field(default="app", max_length=80)
+    message: str = Field(default="", max_length=4000)
+    metadata: dict[str, str] = Field(default_factory=dict)
+    occurred_at: Optional[datetime] = None
+
+
+class DeviceLogBatchInput(BaseModel):
+    device_id: str = Field(min_length=1, max_length=96)
+    device_label: Optional[str] = Field(default=None, max_length=120)
+    tester_name: Optional[str] = Field(default=None, max_length=80)
+    session_id: Optional[str] = Field(default=None, max_length=64)
+    app_version: Optional[str] = Field(default=None, max_length=32)
+    android_version: Optional[str] = Field(default=None, max_length=64)
+    logs: list[DeviceLogInput] = Field(min_length=1, max_length=300)
+
+
+class DeviceLogIngestResponse(BaseModel):
+    accepted: int
+    duplicates: int = 0
+    stored_file: Optional[str] = None
+
+
+class DeviceLogResponse(BaseModel):
+    id: str
+    device_id: str
+    device_label: Optional[str]
+    tester_name: Optional[str]
+    session_id: Optional[str]
+    app_version: Optional[str]
+    android_version: Optional[str]
+    level: str
+    tag: str
+    message: str
+    metadata: dict[str, Any]
+    occurred_at: datetime
+    received_at: datetime
+
+
+class DeviceLogListResponse(BaseModel):
+    logs: list[DeviceLogResponse]
+    server_time: datetime
+
+
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)

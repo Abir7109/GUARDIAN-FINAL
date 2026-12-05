@@ -944,3 +944,81 @@ AI observability view:
   current without a full page reload.
 - Verified with `npm run build` in `dashboard`: compiled successfully, types
   valid; route `/` approximately 318 kB, first load approximately 420 kB.
+
+### 2026-12-05 - Trigger reliability fix and tester diagnostics
+
+#### Android trigger reliability
+- Replaced the brittle inline keyword check with `GuardKeywordMatcher`: Unicode
+  NFKC normalization, zero-width removal, punctuation/whitespace tolerance,
+  common abbreviation expansion (`u`, `r`, `ur`, `wru`, `wryd`), "where you" ->
+  "where are you", word-boundary and compact matching, and comma/semicolon/
+  newline-separated multi-keyword support. Added 12 unit tests.
+- `GuardTriggerManager` now logs every SMS/chat decision (armed/disarmed,
+  matched/no-match, cooldown, pipeline failure) through `GuardRemoteLogger`; the
+  alarm pipeline is wrapped so a failure is visible instead of silent.
+- `GuardNotificationListenerService` rewritten: MessagingStyle + recursive
+  extras extraction, group-summary processing, sender/reply-action detection,
+  dedupe, and `onListenerConnected`/`onListenerDisconnected` rebind requests.
+- Added an accessibility notification fallback
+  (`TYPE_NOTIFICATION_STATE_CHANGED`) so WhatsApp/Telegram keywords still work
+  when the notification listener cannot be enabled.
+- Chat trigger access is now required to finish setup/arm:
+  `GuardPermissions.messagingTriggerReady` accepts either the listener or the
+  accessibility fallback; the permission wizard, home warning card, and Guard
+  settings reflect the state.
+- `GuardProtectionService` checks trigger access every 30 seconds while armed,
+  posts a persistent warning notification when both channels are off, and
+  cancels it when access returns.
+
+#### Tester diagnostics pipeline
+- New `GuardRemoteLogger` (bounded NDJSON queue, human-readable mirror, crash
+  handler, session id, tester name), `GuardLogUploader` (120-entry batches,
+  IO dispatcher), and `GuardDeviceLogWorker` (WorkManager, network constraint,
+  exponential backoff, 10s upload throttle). Every log batch also triggers an
+  immediate in-process flush (10s throttle) so logs arrive while the tester is
+  using the app; a 15-minute periodic worker is the offline/OEM safety net.
+- Backend `DeviceLog` model, `004_device_diagnostics` migration, and
+  `/api/v1/diagnostics/logs` ingest/tail/delete endpoints keyed by
+  `X-Guard-Log-Key` (`GUARD_LOG_INGEST_KEY`). Ingest is idempotent per device +
+  `client_log_id`; logs also stream to daily JSONL files under `DEVICE_LOG_DIR`
+  with `DEVICE_LOG_RETENTION_DAYS` pruning.
+- Fixed SQLite naive-datetime serialization so `occurred_at`/`received_at` are
+  returned as UTC (`Z`/`+00:00`) and the dashboard `after` cursor works.
+- Made migration 004 idempotent: migration 001 runs
+  `Base.metadata.create_all()` with the current models, so fresh databases
+  already contain `device_logs`; 004 now creates only missing tables/indexes.
+  Verified fresh `upgrade head`, `downgrade 003`, and re-`upgrade`.
+- Added a **Tester Logs** dashboard tab: 2.5s polling with a `received_at`
+  cursor, level/tester/device/tag filters, pause/resume, copy visible logs,
+  admin clear, metadata expansion, and level counters. Wired into the sidebar
+  and command palette.
+- Pointed `dashboard/.env.local` `BACKEND_URL` at the deployed Render API so a
+  dashboard running on the laptop reads the same backend the release APK
+  uploads to (switch back to `http://127.0.0.1:8000/api/v1` for local backend
+  development). No tester action is required to deliver logs.
+
+#### Verification
+- Backend: `python -m pytest backend/app/tests/test_guardian_backend.py -q`
+  -> 14 passed (includes diagnostics ingest, auth, filtering, UTC cursor).
+- Android: `:app:testDebugUnitTest --offline` -> 38 tests passed
+  (GuardKeywordMatcherTest 12, GuardCoreTest 14, EvidenceLensParserTest 5,
+  ExampleRobolectricTest 6, ExampleUnitTest 1); `:app:assembleDebug --offline`
+  and `:app:assembleRelease --offline` successful; release APK rebuilt at
+  `app/build/outputs/apk/release/app-release.apk` (45,976,035 bytes,
+  12/5/2026 11:40:15 PM) after the immediate-flush/periodic-worker changes.
+- Dashboard: `npx tsc --noEmit` and `npm run build` successful.
+- Docs updated: `docs/API.md` diagnostics section; `docs/DEPLOYMENT.md` ingest
+  key, log directory/retention, migration 004, and Android log key.
+  `.gitignore` covers `backend/logs/` and `backend/test_device_logs/`.
+
+#### Follow-ups
+- Validate notification-listener/accessibility behavior on each tester OEM
+  (Xiaomi, Oppo, Infinix, etc.); some ROMs require restricted-settings approval
+  or aggressive battery settings.
+- Deploy the backend/dashboard and distribute the rebuilt APK. As of the final
+  check, the deployed Render API answers `/health` with 200 but
+  `/api/v1/diagnostics/logs` with 404, so the backend changes must be deployed
+  before tester logs can arrive; `dashboard/.env.local` already targets Render
+  and the dashboard dev server must be restarted to pick it up. Render's
+  `/tmp/guardian-device-logs` is ephemeral; the database remains the durable
+  store.

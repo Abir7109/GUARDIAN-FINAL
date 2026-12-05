@@ -34,13 +34,33 @@ class GuardBootReceiver : BroadcastReceiver() {
                 }
 
                 val settings = app.guardPreferencesRepository.snapshot()
+                GuardRemoteLogger.logInfo(
+                    context,
+                    "boot",
+                    "Boot/package-replace handling started",
+                    mapOf(
+                        "action" to action,
+                        "armed" to settings.armed.toString(),
+                        "auto_start" to settings.autoStart.toString(),
+                        "restore_alarm" to restoreAlarm.toString(),
+                    ),
+                )
                 if (settings.armed && settings.autoStart) {
                     GuardController.setArmed(true)
-                    GuardServiceController.startProtection(context)
+                    val started = GuardServiceController.startProtection(context)
                     GuardEventLogger.log(
                         context,
                         GuardEventLogger.Types.BOOT_RESTART,
                         "Protection restarted after boot",
+                    )
+                    GuardRemoteLogger.logInfo(
+                        context,
+                        "boot",
+                        if (started) {
+                            "Protection restarted after boot"
+                        } else {
+                            "Protection restart after boot did not start the service"
+                        },
                     )
                 }
                 if (restoreAlarm) {
@@ -61,6 +81,11 @@ class GuardBootReceiver : BroadcastReceiver() {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Guard boot restart failed", e)
+                GuardRemoteLogger.logError(
+                    context,
+                    "boot",
+                    "Guard boot restart failed: ${e.javaClass.simpleName}: ${e.message}",
+                )
             } finally {
                 pending.finish()
             }

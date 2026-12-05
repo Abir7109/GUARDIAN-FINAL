@@ -29,6 +29,12 @@ object GuardLockdownController {
                 actorRole = source.label,
                 location = location,
             )
+            GuardRemoteLogger.logError(
+                appContext,
+                "lockdown",
+                "Siren service could not start; alarm notification remains active",
+                mapOf("source" to source.label),
+            )
         }
         GuardEmergencyLauncher.launch(appContext, source, sender, location)
         scheduleSystemLock(appContext)
@@ -47,6 +53,19 @@ object GuardLockdownController {
                 "Accessibility is off: power-menu dismissal and system-wide hardware button blocking are degraded",
             )
         }
+        GuardRemoteLogger.logInfo(
+            appContext,
+            "lockdown",
+            "Lockdown engaged",
+            mapOf(
+                "source" to source.label,
+                "siren_started" to sirenStarted.toString(),
+                "accessibility" to accessibilityReady.toString(),
+                "device_admin" to GuardDeviceAdmin.isActive(appContext).toString(),
+                "secure_lock" to GuardDeviceAdmin.hasSecureLock(appContext).toString(),
+                "has_location" to (location != null).toString(),
+            ),
+        )
         runCatching {
             GuardTelemetryQueue(appContext).record(
                 eventType = "lockdown_engaged",
@@ -76,12 +95,25 @@ object GuardLockdownController {
         runCatching { GuardRuntimeStore(appContext).clearAlarm() }
             .onFailure { Log.w(TAG, "Unable to clear alarm state", it) }
         runCatching { GuardServiceController.stopEverything(appContext) }
-            .onFailure { Log.w(TAG, "Unable to stop guard services", it) }
+            .onFailure {
+                Log.w(TAG, "Unable to stop guard services", it)
+                GuardRemoteLogger.logWarn(
+                    appContext,
+                    "lockdown",
+                    "Unable to stop guard services: ${it.javaClass.simpleName}",
+                )
+            }
         GuardEventLogger.logAsync(
             appContext,
             GuardEventLogger.Types.SIREN_STOPPED,
             "Alarm released by $releasedBy",
             actorRole = releasedBy,
+        )
+        GuardRemoteLogger.logInfo(
+            appContext,
+            "lockdown",
+            "Alarm released",
+            mapOf("released_by" to releasedBy),
         )
         runCatching {
             GuardTelemetryQueue(appContext).record(
@@ -108,6 +140,11 @@ object GuardLockdownController {
                             GuardEventLogger.Types.PERMISSION_MISSING,
                             "Device admin unavailable during lockdown; automatic system lock skipped",
                         )
+                        GuardRemoteLogger.logWarn(
+                            appContext,
+                            "lockdown",
+                            "Device admin unavailable; automatic system lock skipped",
+                        )
                         return@postDelayed
                     }
                     if (!GuardDeviceAdmin.hasSecureLock(appContext)) {
@@ -117,11 +154,26 @@ object GuardLockdownController {
                             GuardEventLogger.Types.PERMISSION_MISSING,
                             "Secure system lock unavailable during lockdown",
                         )
+                        GuardRemoteLogger.logWarn(
+                            appContext,
+                            "lockdown",
+                            "Secure system lock unavailable; automatic lock skipped",
+                        )
                         return@postDelayed
                     }
+                    GuardRemoteLogger.logInfo(
+                        appContext,
+                        "lockdown",
+                        "Locking device after trigger",
+                    )
                     GuardDeviceAdmin.lockNow(appContext)
                 } catch (e: Exception) {
                     Log.w(TAG, "Automatic system lock failed", e)
+                    GuardRemoteLogger.logError(
+                        appContext,
+                        "lockdown",
+                        "Automatic system lock failed: ${e.javaClass.simpleName}",
+                    )
                 }
             },
             LOCK_DELAY_MS,

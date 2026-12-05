@@ -1,13 +1,15 @@
 package com.example.guard
 
 import android.app.Notification
+import android.content.ComponentName
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
-import com.example.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,33 +21,113 @@ class GuardNotificationListenerService : NotificationListenerService() {
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Default + GuardCoroutines.logHandler(TAG),
     )
+    private val handler = Handler(Looper.getMainLooper())
     private val recentlyHandled = ConcurrentHashMap<String, Long>()
+
+    @Volatile
+    private var rebindScheduled = false
+
+    override fun onCreate() {
+        super.onCreate()
+        GuardRemoteLogger.logInfo(
+            this,
+            "notification",
+            "Notification listener service created",
+            mapOf("listener" to GuardPermissions.isNotificationListenerEnabled(this).toString()),
+        )
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        GuardRemoteLogger.logInfo(
+            this,
+            "notification",
+            "Notification listener connected",
+            mapOf("android_version" to Build.VERSION.RELEASE.orEmpty()),
+        )
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        GuardRemoteLogger.logWarn(
+            this,
+            "notification",
+            "Notification listener disconnected; requesting rebind",
+        )
+        if (rebindScheduled) return
+        rebindScheduled = true
+        handler.postDelayed(
+            {
+                rebindScheduled = false
+                if (!GuardPermissions.isNotificationListenerEnabled(this)) return@postDelayed
+                try {
+                    requestRebind(
+                        ComponentName(this, GuardNotificationListenerService::class.java),
+                    )
+                    GuardRemoteLogger.logInfo(
+                        this,
+                        "notification",
+                        "Notification listener rebind requested",
+                    )
+                } catch (error: Exception) {
+                    GuardRemoteLogger.logError(
+                        this,
+                        "notification",
+                        "Notification listener rebind failed: ${error.javaClass.simpleName}",
+                    )
+                }
+            },
+            REBIND_DELAY_MS,
+        )
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         try {
             handleNotificationPosted(sbn)
-        } catch (e: Exception) {
-            Log.w(TAG, "Ignoring notification that could not be parsed", e)
+        } catch (error: Exception) {
+            GuardRemoteLogger.logError(
+                this,
+                "notification",
+                "Notification parse failed: ${error.javaClass.simpleName}: ${error.message}",
+                mapOf("package" to (sbn?.packageName ?: "unknown")),
+            )
         }
     }
 
     private fun handleNotificationPosted(sbn: StatusBarNotification?) {
         val notification = sbn?.notification ?: return
         if (sbn.packageName !in GuardConstants.NOTIFICATION_TRIGGER_PACKAGES) return
-        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) {
-            if (BuildConfig.DEBUG) {
-                Log.d("GuardNotif", "Skipping group summary from ${sbn.packageName}")
-            }
+        val isSummary = notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
+        val text = extractText(notification)
+        val sender = extractSender(notification)
+        if (text.isBlank()) {
+            GuardRemoteLogger.logDebug(
+                this,
+                "notification",
+                "Notification from ${sbn.packageName} had no readable text",
+                mapOf(
+                    "package" to sbn.packageName,
+                    "summary" to isSummary.toString(),
+                    "actions" to (notification.actions?.size ?: 0).toString(),
+                ),
+            )
             return
         }
-        val text = extractText(notification)
-        if (text.isBlank()) return
-        val sender = extractSender(notification)
-        if (BuildConfig.DEBUG) {
-            Log.d("GuardNotif", "Notification from ${sbn.packageName}: sender=${sender.takeLast(4)} text=$text")
-        }
 
-        val dedupKey = "${sbn.key}:${sbn.postTime}:${text.hashCode()}"
+        GuardRemoteLogger.logDebug(
+            this,
+            "notification",
+            "Chat notification received from ${sbn.packageName}",
+            mapOf(
+                "package" to sbn.packageName,
+                "summary" to isSummary.toString(),
+                "sender" to maskSender(sender),
+                "preview" to GuardRemoteLogger.preview(text),
+                "actions" to (notification.actions?.size ?: 0).toString(),
+            ),
+        )
+
+        val dedupKey = "${sbn.packageName}:${sbn.id}:${sbn.postTime}:${text.hashCode()}"
         val now = System.currentTimeMillis()
         prune(now)
         if (recentlyHandled.putIfAbsent(dedupKey, now) != null) return
@@ -56,12 +138,18 @@ class GuardNotificationListenerService : NotificationListenerService() {
             sender = sender,
             replyAction = replyAction,
         )
-        if (BuildConfig.DEBUG) {
-            Log.d(
-                "GuardNotif",
-                "Actions=${notification.actions?.size ?: 0} replyAction=${replyAction != null}",
-            )
-        }
+        GuardRemoteLogger.logDebug(
+            this,
+            "notification",
+            "Reply action detection for ${sbn.packageName}",
+            mapOf(
+                "reply_action" to (replyAction != null).toString(),
+                "actions" to (notification.actions?.size ?: 0).toString(),
+                "messaging_style" to
+                    (NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification) != null)
+                        .toString(),
+            ),
+        )
         GuardNotificationReplyStore.remember(context)
         scope.launch {
             val triggered = try {
@@ -71,7 +159,12 @@ class GuardNotificationListenerService : NotificationListenerService() {
                     sender = sender,
                     notificationContext = context,
                 )
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                GuardRemoteLogger.logError(
+                    this@GuardNotificationListenerService,
+                    "notification",
+                    "Keyword evaluation failed: ${error.javaClass.simpleName}: ${error.message}",
+                )
                 false
             }
             if (!triggered && GuardNotificationReplyStore.get() == context) {
@@ -81,34 +174,72 @@ class GuardNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        GuardRemoteLogger.logWarn(this, "notification", "Notification listener service destroyed")
         scope.cancel()
         super.onDestroy()
     }
 
     private fun extractText(notification: Notification): String {
         val builder = StringBuilder()
+        val seen = mutableSetOf<String>()
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
         if (style != null) {
-            style.messages.takeLast(3).forEach { message ->
-                message.text?.let { builder.append(it).append(' ') }
+            style.messages.takeLast(5).forEach { message ->
+                appendUnique(builder, seen, message.text?.toString())
             }
         }
         val extras = notification.extras
-        listOf(
-            Notification.EXTRA_TITLE,
-            Notification.EXTRA_TEXT,
-            Notification.EXTRA_BIG_TEXT,
-            Notification.EXTRA_SUB_TEXT,
-            Notification.EXTRA_SUMMARY_TEXT,
-            Notification.EXTRA_CONVERSATION_TITLE,
-        ).forEach { key ->
-            extras.getCharSequence(key)?.let { builder.append(it).append(' ') }
+        TEXT_KEYS.forEach { key ->
+            appendUnique(builder, seen, extras.getCharSequence(key)?.toString())
         }
-        notification.tickerText?.let { builder.append(it).append(' ') }
-        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach {
-            builder.append(it).append(' ')
+        notification.tickerText?.let { appendUnique(builder, seen, it.toString()) }
+        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
+            appendUnique(builder, seen, line?.toString())
         }
-        return builder.toString().trim()
+        extras.getCharSequenceArray(Notification.EXTRA_REMOTE_INPUT_HISTORY)?.forEach { line ->
+            appendUnique(builder, seen, line?.toString())
+        }
+        deepExtras(extras, builder, seen, 0)
+        return builder.toString().replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun deepExtras(
+        extras: Bundle,
+        builder: StringBuilder,
+        seen: MutableSet<String>,
+        depth: Int,
+    ) {
+        if (depth > 2 || builder.length > MAX_TEXT_LENGTH) return
+        extras.keySet().forEach { key ->
+            if (key in SKIP_EXTRA_KEYS) return@forEach
+            val value = runCatching { extras.get(key) }.getOrNull() ?: return@forEach
+            when (value) {
+                is CharSequence -> appendUnique(builder, seen, value.toString())
+                is Array<*> -> value.forEach { element ->
+                    when (element) {
+                        is CharSequence -> appendUnique(builder, seen, element.toString())
+                        is Bundle -> deepExtras(element, builder, seen, depth + 1)
+                        is Notification.MessagingStyle.Message ->
+                            appendUnique(builder, seen, element.text?.toString())
+                        else -> Unit
+                    }
+                }
+                is Bundle -> deepExtras(value, builder, seen, depth + 1)
+                is Notification.MessagingStyle.Message ->
+                    appendUnique(builder, seen, value.text?.toString())
+                else -> Unit
+            }
+        }
+    }
+
+    private fun appendUnique(builder: StringBuilder, seen: MutableSet<String>, raw: String?) {
+        val value = raw?.trim().orEmpty()
+        if (value.length < 2 || value.length > MAX_EXTRA_TEXT) return
+        if (builder.length > MAX_TEXT_LENGTH) return
+        if (!seen.add(value)) return
+        if (builder.isNotEmpty()) builder.append(' ')
+        builder.append(value)
     }
 
     @Suppress("DEPRECATION")
@@ -161,13 +292,47 @@ class GuardNotificationListenerService : NotificationListenerService() {
 
     private fun normalizePhone(value: String): String = value.replace(Regex("[^+0-9]"), "")
 
+    private fun maskSender(sender: String): String {
+        val value = sender.trim()
+        if (value.isEmpty()) return ""
+        if (GuardSmsSender.isValidPhone(normalizePhone(value))) return value.takeLast(4)
+        return value.take(40)
+    }
+
     private fun prune(now: Long) {
         if (recentlyHandled.size < 50) return
-        val cutoff = now - 30_000L
+        val cutoff = now - 60_000L
         recentlyHandled.entries.removeAll { it.value < cutoff }
     }
 
     companion object {
         private const val TAG = "GuardNotif"
+        private const val REBIND_DELAY_MS = 2_000L
+        private const val MAX_TEXT_LENGTH = 4000
+        private const val MAX_EXTRA_TEXT = 600
+
+        private val TEXT_KEYS = listOf(
+            Notification.EXTRA_TITLE,
+            Notification.EXTRA_TEXT,
+            Notification.EXTRA_BIG_TEXT,
+            Notification.EXTRA_SUB_TEXT,
+            Notification.EXTRA_SUMMARY_TEXT,
+            Notification.EXTRA_CONVERSATION_TITLE,
+            Notification.EXTRA_INFO_TEXT,
+        )
+
+        private val SKIP_EXTRA_KEYS = setOf(
+            Notification.EXTRA_TEMPLATE,
+            Notification.EXTRA_SMALL_ICON,
+            Notification.EXTRA_LARGE_ICON,
+            Notification.EXTRA_LARGE_ICON_BIG,
+            Notification.EXTRA_PICTURE,
+            Notification.EXTRA_BACKGROUND_IMAGE_URI,
+            Notification.EXTRA_PEOPLE_LIST,
+            Notification.EXTRA_MESSAGES,
+            Notification.EXTRA_HISTORIC_MESSAGES,
+            Notification.EXTRA_REMOTE_INPUT_HISTORY,
+            "android.reduced.images",
+        )
     }
 }

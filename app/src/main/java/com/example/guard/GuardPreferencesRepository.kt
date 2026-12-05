@@ -39,6 +39,7 @@ class GuardPreferencesRepository(private val context: Context) {
         val LOCATION_REPLY = booleanPreferencesKey("guard_location_reply")
         val LAST_TRIGGER_SENDER = stringPreferencesKey("guard_last_trigger_sender")
         val LAST_ARMED_AT = longPreferencesKey("guard_last_armed_at")
+        val TESTER_NAME = stringPreferencesKey("guard_tester_name")
     }
 
     val settingsFlow: Flow<GuardSettings> = context.guardDataStore.data.map { p ->
@@ -57,6 +58,7 @@ class GuardPreferencesRepository(private val context: Context) {
             locationReplyEnabled = p[Keys.LOCATION_REPLY] ?: true,
             lastTriggerSender = p[Keys.LAST_TRIGGER_SENDER] ?: "",
             lastArmedAtMillis = p[Keys.LAST_ARMED_AT] ?: 0L,
+            testerName = p[Keys.TESTER_NAME] ?: "",
         )
     }.catch { error ->
         Log.w("GuardPreferences", "Unable to read guard settings; using defaults", error)
@@ -127,5 +129,9 @@ class GuardPreferencesRepository(private val context: Context) {
 
     suspend fun setLastTriggerSender(sender: String) {
         context.guardDataStore.edit { it[Keys.LAST_TRIGGER_SENDER] = sender }
+    }
+
+    suspend fun setTesterName(name: String) {
+        context.guardDataStore.edit { it[Keys.TESTER_NAME] = name.trim().take(60) }
     }
 }

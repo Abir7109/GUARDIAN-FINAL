@@ -16,6 +16,7 @@ import {
   LogOut,
   Map,
   RefreshCw,
+  ScrollText,
   Search,
   Send,
   Shield,
@@ -48,6 +49,7 @@ import {
 import AiCopilot from "@/components/AiCopilot";
 import CommandCenter from "@/components/CommandCenter";
 import CommandPalette from "@/components/CommandPalette";
+import DeviceLogs from "@/components/DeviceLogs";
 import EmergencyMode from "@/components/EmergencyMode";
 import IncidentAgentDossier from "@/components/IncidentAgentDossier";
 import LiveGuardMap from "@/components/LiveGuardMap";
@@ -806,14 +808,15 @@ export default function AdminDashboardPage() {
     { id: "incidents", label: "Incident Review", icon: <FileWarning className="h-4 w-4" /> },
     { id: "guard", label: "Guard Devices", icon: <Smartphone className="h-4 w-4" /> },
     { id: "live", label: "Live Map", icon: <Map className="h-4 w-4" /> },
+    { id: "logs", label: "Tester Logs", icon: <ScrollText className="h-4 w-4" /> },
     { id: "casefiles", label: "Case Files", icon: <FileText className="h-4 w-4" /> },
     { id: "users", label: "Users & Roles", icon: <Users className="h-4 w-4" /> },
     { id: "knowledge", label: "Knowledge Base", icon: <BookOpen className="h-4 w-4" /> },
     { id: "monitoring", label: "AI & ML Monitor", icon: <Cpu className="h-4 w-4" /> },
     { id: "audit", label: "Audit Logs", icon: <Lock className="h-4 w-4" /> },
   ];
-  const primaryNav = navItems.slice(0, 5);
-  const systemNav = navItems.slice(5);
+  const primaryNav = navItems.slice(0, 6);
+  const systemNav = navItems.slice(6);
 
   return (
     <div className="app-shell relative flex min-h-screen overflow-hidden bg-[#050B12] text-[#F8FAFC]">
@@ -2083,6 +2086,8 @@ export default function AdminDashboardPage() {
             </div>
           </div>
         )}
+
+        {tab === "logs" && <DeviceLogs token={token} isAdmin={isAdmin} />}
 
         {tab === "casefiles" && (
           <div className="grid gap-6 lg:grid-cols-3">
