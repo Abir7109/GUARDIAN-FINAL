@@ -42,8 +42,11 @@ data class GuardPermissionState(
     val messagingTriggerReady: Boolean
         get() = notificationListener || accessibility
 
+    val accessibilityLockFallback: Boolean
+        get() = accessibility && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
     val lockdownReady: Boolean
-        get() = secureLock && deviceAdmin
+        get() = secureLock && accessibility
 }
 
 object GuardPermissions {

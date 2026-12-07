@@ -1019,6 +1019,14 @@ The final approach is:
 - Verified backend 14/14 tests, Android unit tests (38 total), debug/release assembly, dashboard typecheck/build, and a fresh Alembic upgrade/downgrade/upgrade. Release APK rebuilt at `app/build/outputs/apk/release/app-release.apk` after the immediate-flush/periodic-worker changes.
 - Follow-up: the deployed Render API still returns 404 for `/api/v1/diagnostics/logs` (health 200), so deploy the backend/dashboard before logs can arrive; then do physical OEM validation of notification/accessibility triggers and hand the APK to the four testers.
 
+### 2026-12-06 - Laptop-hosted tester logs with auto-start
+
+- Moved tester log ingestion to the laptop: upgraded the local SQLite DB to Alembic 004, ran FastAPI on `127.0.0.1:8000`, and exposed it through an ngrok HTTPS tunnel.
+- Rebuilt the release APK with `guardian.backend.url.release` set to the live tunnel URL; dashboard `.env.local` now reads the laptop API at `127.0.0.1:8000`.
+- Added `scripts/start-guardian-stack.ps1` plus a Startup VBS and a 5-minute watchdog task to auto-start backend, tunnel, and dashboard; logs live in `backend/guardian_ai.db` and `backend/logs/device-logs/`.
+- Verified local and public ingest/tail, then received the first live phone logs from Xiaomi 24115RA8EG at 00:06:41.
+- Follow-up: replace the random ngrok URL with a static ngrok domain, update `scripts/ngrok-domain.txt` + `guardian.backend.url.release`, and rebuild the APK once.
+
 ## 20. Final Message to Judges
 
 The final message to judges:

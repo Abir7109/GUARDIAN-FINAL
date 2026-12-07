@@ -177,10 +177,23 @@ class GuardCoreTest {
 
     @Test
     fun broadPowerDetectionCoversGenericSystemWindowsWithoutFalsePositives() {
-        assertTrue(
+        assertFalse(
             GuardPowerMenuDetector.isProbablePowerWindow(
                 "com.android.systemui",
                 "android.widget.FrameLayout",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "com.android.systemui",
+                "android.widget.FrameLayout",
+                "Power off",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "com.android.systemui",
+                "com.android.systemui.keyguard.KeyguardViewMediator",
             ),
         )
         assertTrue(

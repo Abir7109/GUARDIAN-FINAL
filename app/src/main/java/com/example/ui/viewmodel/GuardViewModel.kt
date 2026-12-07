@@ -151,6 +151,9 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 !perms.coreReady -> {
                     _message.value = "Grant all access before finishing setup. If Android denies SMS, allow restricted settings in App info."
                 }
+                !perms.accessibility -> {
+                    _message.value = "Enable Guardian accessibility so the power button and power menu can be blocked before finishing setup."
+                }
                 !perms.messagingTriggerReady -> {
                     _message.value = "Enable Message notifications (or the accessibility fallback) so chat keywords can trigger Guard."
                 }
@@ -193,6 +196,22 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                     GuardEventLogger.Types.PERMISSION_MISSING,
                     "Arming blocked because core permissions are missing",
                     actorRole = "owner",
+                )
+                onResult(GuardArmResult.NEEDS_PERMISSIONS)
+                return@launch
+            }
+            if (!perms.accessibility) {
+                _message.value = "Enable Guardian accessibility before turning on Guard — it blocks the power button and power menu"
+                GuardEventLogger.log(
+                    app,
+                    GuardEventLogger.Types.PERMISSION_MISSING,
+                    "Arming blocked because the accessibility power shield is missing",
+                    actorRole = "owner",
+                )
+                GuardRemoteLogger.logWarn(
+                    app,
+                    "power",
+                    "Arming blocked: accessibility power shield is not enabled",
                 )
                 onResult(GuardArmResult.NEEDS_PERMISSIONS)
                 return@launch

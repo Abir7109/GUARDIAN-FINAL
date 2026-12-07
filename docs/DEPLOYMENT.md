@@ -83,7 +83,22 @@ Release builds are minified, resource-shrunk, signed, and point at HTTPS by defa
 
 ---
 
-## 6. End-to-End Demo Flow
+## 6. Local Laptop Log Stack (Tester Diagnostics)
+For hackathon testing, the backend can run on the team laptop instead of Render so tester logs are written locally.
+1. One-time DB setup: `python -m alembic -c backend/alembic.ini upgrade head`
+2. Start everything (backend on 8000, ngrok on 4040, dashboard on 3000):
+   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-guardian-stack.ps1`
+   - Process logs: `backend\logs\backend.*.log`, `ngrok.*.log`, `dashboard.*.log`, `stack.log`
+   - Device logs: `backend\logs\device-logs\*.jsonl` and `backend\guardian_ai.db` (`device_logs` table)
+3. Point the release APK at the tunnel: set `guardian.backend.url.release` in `local.properties` to the ngrok HTTPS URL (no trailing slash, no `/api/v1`), then `.\gradlew.bat :app:assembleRelease --offline`. The app's `guardian.log.key` must match `GUARD_LOG_INGEST_KEY` (default `guardian-tester-logs`).
+4. Dashboard: keep `BACKEND_URL=http://127.0.0.1:8000/api/v1` in `dashboard/.env.local`, then open `http://localhost:3000` and use **Tester Logs**.
+5. Auto-start: `GuardianLocalStack.vbs` in the user's Startup folder runs the script at logon; the scheduled task `Guardian Local Stack` re-runs it every 5 minutes as a watchdog.
+6. Stable URL: put the ngrok static domain in `scripts/ngrok-domain.txt` (gitignored); the script passes `--url https://<domain>`. Without a static domain, ngrok assigns a random URL on each restart and the APK must be rebuilt.
+7. Inspect logs: open the dashboard tab, read the SQLite/JSONL files above, or call `GET /api/v1/diagnostics/logs` with an admin bearer token.
+
+---
+
+## 7. End-to-End Demo Flow
 1. **Android Onboarding & Offline-First Entry:** Launch the app, choose `EN` or `বাংলা`, complete the 3-slide onboarding, and tap **Continue in Offline-First Mode** (or sign in against `http://10.0.2.2:8000`).
 2. **Device Vault:** Open **Profile -> Device & Encrypted IMEI Vault**, save a Luhn-valid 15-digit IMEI (`356938035643809`), verifying it displays masked (`•••• •••• •••• 3809`).
 3. **Emergency Workflow:** Open the highlighted **Emergency** tab, log a suspected theft or snatching, optionally capture consent-based GPS coordinates, and confirm. The app saves the incident locally, immediately builds a prefilled `[DRAFT ONLY]` GD, and — when online — pushes the incident, device name, and draft to the admin case-file queue in one direct sync attempt.

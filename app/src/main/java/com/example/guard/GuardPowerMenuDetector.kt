@@ -30,6 +30,13 @@ object GuardPowerMenuDetector {
     private val unambiguousPowerPackages = setOf(
         "com.sec.android.app.poweroff",
         "com.samsung.android.app.poweroff",
+        "com.samsung.android.globalactions",
+        "com.sec.android.globalactions",
+        "com.miui.poweroff",
+        "com.miui.globalactions",
+        "com.oplus.globalactions",
+        "com.coloros.globalactions",
+        "com.oneplus.globalactions",
         "com.oplus.poweroff",
         "com.coloros.poweroff",
         "com.oneplus.poweroff",
@@ -54,8 +61,22 @@ object GuardPowerMenuDetector {
 
     private val ambiguousPowerPackages = setOf(
         "android",
+        "com.miui.home",
         "com.miui.powerkeeper",
         "com.miui.securitycenter",
+    )
+
+    private val safeWindowPackages = setOf(
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.android.incallui",
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.android.emergency",
+        "com.android.phone",
+        "com.android.server.telecom",
     )
 
     private val classMarkers = listOf(
@@ -148,13 +169,20 @@ object GuardPowerMenuDetector {
 
     private val nonPowerClassMarkers = listOf(
         "statusbar",
+        "status_bar",
         "navigationbar",
         "navigation_bar",
         "notification",
+        "notificationpanel",
+        "notification_panel",
         "shade",
         "volume",
         "quick",
+        "quick_settings",
+        "qspanel",
         "keyguard",
+        "lockscreen",
+        "lock_screen",
         "recents",
         "screenshot",
         "toast",
@@ -222,14 +250,43 @@ object GuardPowerMenuDetector {
         return pkg in systemUiPackages || pkg in ambiguousPowerPackages || pkg in unambiguousPowerPackages
     }
 
+    fun isSafeWindowPackage(packageName: String): Boolean =
+        packageName.lowercase() in safeWindowPackages
+
+    fun looksLikePowerWindowClass(className: String): Boolean {
+        val classLower = className.lowercase()
+        if (classLower.isBlank()) return false
+        if (nonPowerClassMarkers.any { classLower.contains(it) }) return false
+        return classMarkers.any { classLower.contains(it) }
+    }
+
+    fun isLockScreenLike(title: String, className: String): Boolean {
+        val value = "$title $className".lowercase()
+        return value.contains("keyguard") ||
+            value.contains("lockscreen") ||
+            value.contains("lock_screen")
+    }
+
+    fun looksLikePowerTitle(title: String): Boolean {
+        val titleLower = title.lowercase()
+        if (titleLower.isBlank()) return false
+        if (nonPowerClassMarkers.any { titleLower.contains(it) }) return false
+        return strongTextMarkers.any { titleLower.contains(it) }
+    }
+
+    fun looksLikePowerText(text: String): Boolean {
+        val textLower = text.lowercase()
+        if (textLower.isBlank()) return false
+        return strongTextMarkers.any { textLower.contains(it) }
+    }
+
     fun isProbablePowerWindow(packageName: String, className: String): Boolean {
         val pkg = packageName.lowercase()
         if (pkg in unambiguousPowerPackages) return true
         if (pkg !in systemUiPackages && pkg !in ambiguousPowerPackages) return false
         val classLower = className.lowercase()
         if (nonPowerClassMarkers.any { classLower.contains(it) }) return false
-        if (classMarkers.any { classLower.contains(it) }) return true
-        return pkg in systemUiPackages
+        return classMarkers.any { classLower.contains(it) }
     }
 
     fun looksLikePowerMenu(

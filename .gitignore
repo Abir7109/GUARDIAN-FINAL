@@ -33,6 +33,7 @@ backend/.env
 # Python & Backend
 backend/logs/
 backend/test_device_logs/
+scripts/ngrok-domain.txt
 __pycache__/
 **/__pycache__/
 *.py[cod]

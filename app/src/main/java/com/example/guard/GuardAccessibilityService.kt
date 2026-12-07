@@ -3,6 +3,7 @@ package com.example.guard
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -24,9 +25,12 @@ class GuardAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val runtimeStore by lazy { GuardRuntimeStore(this) }
     private var lastReassertAt = 0L
+    private var lastPinningConfirmAt = 0L
     private var lastDismissAt = 0L
     private var lastDismissLogAt = 0L
     private var lastContentEventAt = 0L
+    private var lastAnyPackagePowerCheckAt = 0L
+    private var lastPowerKeyLogAt = 0L
     private var watchdogRunning = false
     private var stateCollectorStarted = false
     private val notificationEvents = ConcurrentHashMap<String, Long>()
@@ -50,7 +54,9 @@ class GuardAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         configureService()
+        logPowerShieldConnected()
         if (runtimeStore.isLockdownActive && !GuardFakeShutdown.isShowing) {
             mainHandler.postDelayed(
                 { GuardEmergencyLauncher.bringToFront(this@GuardAccessibilityService) },
@@ -98,6 +104,10 @@ class GuardAccessibilityService : AccessibilityService() {
             lastContentEventAt = now
         }
 
+        val alarmActive = runtimeStore.isAlarmActive ||
+            runtimeStore.isLockdownActive ||
+            GuardController.value.alarmActive ||
+            GuardController.value.sirenActive
         val potentialPowerMenu = GuardPowerMenuDetector.isPotentialPowerMenuPackage(packageName)
         val eventText = if (potentialPowerMenu) {
             buildString {
@@ -138,10 +148,27 @@ class GuardAccessibilityService : AccessibilityService() {
             }
         }
 
-        val alarmActive = runtimeStore.isAlarmActive ||
-            runtimeStore.isLockdownActive ||
-            GuardController.value.alarmActive ||
-            GuardController.value.sirenActive
+        if (alarmActive && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (packageName != applicationContext.packageName &&
+                GuardPowerMenuDetector.looksLikePowerWindowClass(className)
+            ) {
+                handlePowerMenuDetected(packageName, className)
+                return
+            }
+            if (!potentialPowerMenu &&
+                packageName != applicationContext.packageName &&
+                !GuardPowerMenuDetector.isSafeWindowPackage(packageName) &&
+                now - lastAnyPackagePowerCheckAt >= ANY_PACKAGE_POWER_CHECK_MS
+            ) {
+                lastAnyPackagePowerCheckAt = now
+                val rootText = readActiveWindowText()
+                if (GuardPowerMenuDetector.looksLikePowerText(rootText)) {
+                    handlePowerMenuDetected(packageName, className)
+                    return
+                }
+            }
+        }
+
         if (alarmActive &&
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             GuardPowerMenuDetector.isProbablePowerWindow(packageName, className)
@@ -150,29 +177,35 @@ class GuardAccessibilityService : AccessibilityService() {
             return
         }
 
-        maybeReassertAlarm(packageName)
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            maybeReassertAlarm(packageName)
+        }
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         return try {
-            if (event.keyCode == KeyEvent.KEYCODE_POWER &&
-                event.action == KeyEvent.ACTION_DOWN &&
-                event.repeatCount == 0 &&
-                GuardVolumeShield.isPowerGuardActive(this)
-            ) {
-                GuardFakeShutdown.show(this)
-            }
-            if (event.keyCode == KeyEvent.KEYCODE_POWER &&
-                event.action == KeyEvent.ACTION_DOWN &&
-                event.repeatCount == 0 &&
-                GuardVolumeShield.isPowerGuardActive(this) &&
-                !GuardVolumeShield.isShieldActive(this)
-            ) {
-                mainHandler.postDelayed({
-                    if (isPowerMenuVisible()) {
-                        dismissPowerMenuNow()
+            val powerGuardActive = GuardVolumeShield.isPowerGuardActive(this)
+            val shieldActive = GuardVolumeShield.isShieldActive(this)
+            if (event.keyCode == KeyEvent.KEYCODE_POWER) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    if (powerGuardActive) {
+                        logPowerKeyIntercepted(shieldActive)
+                        GuardFakeShutdown.show(this)
                     }
-                }, POWER_KEY_MENU_CHECK_DELAY_MS)
+                    if (powerGuardActive && !shieldActive) {
+                        mainHandler.postDelayed({
+                            if (isPowerMenuVisible()) {
+                                dismissPowerMenuNow()
+                            }
+                        }, POWER_KEY_MENU_CHECK_DELAY_MS)
+                    }
+                }
+                if (shieldActive && event.action == KeyEvent.ACTION_DOWN) {
+                    GuardVolumeShield.onConsumed(this, event.keyCode)
+                    return true
+                }
             }
             if (!GuardVolumeShield.shouldConsume(this, event.keyCode)) return false
             if (event.action == KeyEvent.ACTION_DOWN) {
@@ -187,7 +220,13 @@ class GuardAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) instance = null
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        if (instance === this) instance = null
         stopWatchdog()
         scope.cancel()
         super.onDestroy()
@@ -237,6 +276,7 @@ class GuardAccessibilityService : AccessibilityService() {
             )
             return
         }
+        if (text.contains(GuardContactAlerter.ALERT_MARKER, ignoreCase = true)) return
         val now = System.currentTimeMillis()
         if (notificationEvents.size > 40) {
             notificationEvents.entries.removeAll { now - it.value > 60_000L }
@@ -285,8 +325,8 @@ class GuardAccessibilityService : AccessibilityService() {
         if (!armed) return
 
         dismissPowerMenuNow()
-        GuardFakeShutdown.show(this@GuardAccessibilityService)
-        logPowerMenuDismissed(packageName, className, alarmActive)
+        val fakeShutdownShown = GuardFakeShutdown.show(this@GuardAccessibilityService)
+        logPowerMenuDismissed(packageName, className, alarmActive, fakeShutdownShown)
     }
 
     private fun dismissPowerMenuNow() {
@@ -322,6 +362,16 @@ class GuardAccessibilityService : AccessibilityService() {
                 performGlobalAction(GLOBAL_ACTION_BACK)
             }
         }, 380L)
+
+        mainHandler.postDelayed({
+            if (!isPowerMenuVisible()) return@postDelayed
+            sendCloseSystemDialogs()
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            clickDismissNode()
+            if (GuardVolumeShield.isShieldActive(this@GuardAccessibilityService)) {
+                GuardEmergencyLauncher.bringToFront(this@GuardAccessibilityService)
+            }
+        }, 700L)
     }
 
     private fun sendCloseSystemDialogs() {
@@ -357,7 +407,15 @@ class GuardAccessibilityService : AccessibilityService() {
             for (window in windows) {
                 val root = window.root ?: continue
                 val pkg = root.packageName?.toString().orEmpty()
+                if (pkg == applicationContext.packageName) continue
                 val title = window.title?.toString().orEmpty()
+                if (GuardPowerMenuDetector.isLockScreenLike(title, root.className?.toString().orEmpty())) {
+                    continue
+                }
+                if (GuardPowerMenuDetector.looksLikePowerTitle(title)) return true
+                if (GuardPowerMenuDetector.looksLikePowerWindowClass(root.className?.toString().orEmpty())) {
+                    return true
+                }
                 if (GuardPowerMenuDetector.looksLikePowerMenu(pkg, "", "", title)) return true
                 if (!GuardPowerMenuDetector.isPotentialPowerMenuPackage(pkg)) continue
                 if (GuardPowerMenuDetector.looksLikePowerMenu(pkg, "", collectText(root), title)) {
@@ -366,6 +424,13 @@ class GuardAccessibilityService : AccessibilityService() {
             }
             val activeRoot = rootInActiveWindow ?: return false
             val activePkg = activeRoot.packageName?.toString().orEmpty()
+            val activeClass = activeRoot.className?.toString().orEmpty()
+            if (GuardPowerMenuDetector.isLockScreenLike("", activeClass)) return false
+            if (activePkg != applicationContext.packageName &&
+                GuardPowerMenuDetector.looksLikePowerWindowClass(activeClass)
+            ) {
+                return true
+            }
             if (GuardPowerMenuDetector.looksLikePowerMenu(activePkg, "", "")) return true
             if (!GuardPowerMenuDetector.isPotentialPowerMenuPackage(activePkg)) return false
             GuardPowerMenuDetector.looksLikePowerMenu(activePkg, "", collectText(activeRoot))
@@ -382,7 +447,12 @@ class GuardAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun logPowerMenuDismissed(packageName: String, className: String, duringLockdown: Boolean) {
+    private fun logPowerMenuDismissed(
+        packageName: String,
+        className: String,
+        duringLockdown: Boolean,
+        fakeShutdownShown: Boolean,
+    ) {
         val now = System.currentTimeMillis()
         if (now - lastDismissLogAt < POWER_DISMISS_LOG_COOLDOWN_MS) return
         lastDismissLogAt = now
@@ -392,6 +462,17 @@ class GuardAccessibilityService : AccessibilityService() {
             appContext,
             GuardEventLogger.Types.POWER_MENU_DISMISSED,
             "Power menu dismissed immediately (${packageName.ifBlank { "system" }})",
+        )
+        GuardRemoteLogger.logInfo(
+            appContext,
+            "power",
+            "Power menu dismissed",
+            mapOf(
+                "package" to packageName,
+                "class" to className,
+                "during_lockdown" to duringLockdown.toString(),
+                "fake_shutdown" to fakeShutdownShown.toString(),
+            ),
         )
         scope.launch {
             GuardTelemetryQueue(appContext).record(
@@ -404,10 +485,42 @@ class GuardAccessibilityService : AccessibilityService() {
                     "package" to packageName,
                     "class" to className,
                     "during_lockdown" to duringLockdown.toString(),
+                    "fake_shutdown" to fakeShutdownShown.toString(),
                 ),
             )
             GuardTelemetryWorker.enqueue(appContext)
         }
+    }
+
+    private fun logPowerShieldConnected() {
+        val flags = serviceInfo?.flags ?: 0
+        val keyFiltering =
+            flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS != 0
+        GuardRemoteLogger.logInfo(
+            this,
+            "power",
+            "Accessibility power shield connected",
+            mapOf(
+                "key_filtering" to keyFiltering.toString(),
+                "sdk" to Build.VERSION.SDK_INT.toString(),
+            ),
+        )
+    }
+
+    private fun logPowerKeyIntercepted(shieldActive: Boolean) {
+        val now = System.currentTimeMillis()
+        if (now - lastPowerKeyLogAt < POWER_KEY_LOG_COOLDOWN_MS) return
+        lastPowerKeyLogAt = now
+        GuardRemoteLogger.logInfo(
+            this,
+            "power",
+            if (shieldActive) {
+                "Power key intercepted during emergency"
+            } else {
+                "Power key observed while armed"
+            },
+            mapOf("shield_active" to shieldActive.toString()),
+        )
     }
 
     private fun maybeReassertAlarm(packageName: String) {
@@ -415,6 +528,7 @@ class GuardAccessibilityService : AccessibilityService() {
         if (GuardFakeShutdown.isShowing) return
         if (packageName == applicationContext.packageName) return
         if (packageName.contains("inputmethod") || packageName.contains("keyboard")) return
+        if (GuardPowerMenuDetector.isSystemUiLikePackage(packageName)) return
         val now = System.currentTimeMillis()
         if (now - lastReassertAt < REASSERT_COOLDOWN_MS) return
         lastReassertAt = now
@@ -423,25 +537,34 @@ class GuardAccessibilityService : AccessibilityService() {
 
     private fun autoConfirmScreenPinning() {
         val root = rootInActiveWindow ?: return
+        val rootPackage = root.packageName?.toString().orEmpty()
+        if (rootPackage == applicationContext.packageName) return
         val screenText = collectText(root).lowercase()
         val isPinningPrompt = screenText.contains("screen pinning") ||
             screenText.contains("pin this screen") ||
             screenText.contains("app pinning") ||
-            screenText.contains("পিন")
+            screenText.contains("স্ক্রিন পিন") ||
+            screenText.contains("পিন করুন")
         if (!isPinningPrompt) return
-        val labels = listOf("Start", "Got it", "Allow", "OK", "শুরু করুন", "বুঝেছি")
+        val now = System.currentTimeMillis()
+        if (now - lastPinningConfirmAt < PIN_CONFIRM_COOLDOWN_MS) return
+        val labels = listOf("Pin", "Start", "Got it", "Allow", "OK", "শুরু করুন", "বুঝেছি")
+        var clicked = false
         labels.forEach { label ->
             root.findAccessibilityNodeInfosByText(label).orEmpty().forEach { node ->
                 if (node.isClickable) {
-                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK) || clicked
                 } else {
                     var parent = node.parent
                     while (parent != null && !parent.isClickable) {
                         parent = parent.parent
                     }
-                    parent?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    clicked = (parent?.performAction(AccessibilityNodeInfo.ACTION_CLICK) ?: false) || clicked
                 }
             }
+        }
+        if (clicked) {
+            lastPinningConfirmAt = now
         }
     }
 
@@ -481,13 +604,27 @@ class GuardAccessibilityService : AccessibilityService() {
     companion object {
         private const val TAG = "GuardAccessibility"
         private const val POWER_DISMISS_LOG_COOLDOWN_MS = 5_000L
-        private const val REASSERT_COOLDOWN_MS = 3_000L
-        private const val POWER_WATCHDOG_INTERVAL_MS = 200L
-        private const val POWER_WATCHDOG_ARMED_INTERVAL_MS = 700L
-        private const val POWER_KEY_MENU_CHECK_DELAY_MS = 0L
+        private const val REASSERT_COOLDOWN_MS = 5_000L
+        private const val PIN_CONFIRM_COOLDOWN_MS = 2_000L
+        private const val POWER_WATCHDOG_INTERVAL_MS = 100L
+        private const val POWER_WATCHDOG_ARMED_INTERVAL_MS = 500L
+        private const val POWER_KEY_MENU_CHECK_DELAY_MS = 60L
         private const val DISMISS_DEBOUNCE_MS = 250L
         private const val CONTENT_EVENT_THROTTLE_MS = 80L
+        private const val ANY_PACKAGE_POWER_CHECK_MS = 300L
+        private const val POWER_KEY_LOG_COOLDOWN_MS = 3_000L
         private const val ALARM_RESTORE_DELAY_MS = 300L
         private const val MAX_TEXT_DEPTH = 8
+
+        @Volatile
+        private var instance: GuardAccessibilityService? = null
+
+        fun lockScreen(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+            val service = instance ?: return false
+            return runCatching {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
+            }.getOrDefault(false)
+        }
     }
 }

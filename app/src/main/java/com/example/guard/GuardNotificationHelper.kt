@@ -205,6 +205,58 @@ object GuardNotificationHelper {
         }
     }
 
+    fun showPowerShieldWarning(context: Context): Boolean {
+        val openGuard = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val openGuardPending = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_POWER_SHIELD_ALERT,
+            openGuard,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val settingsIntent = GuardPermissions.accessibilitySettingsIntent(context)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val settingsPending = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_POWER_SHIELD_ALERT + 1,
+            settingsIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val detail = "Guard is armed but accessibility is off, so the power button and power menu " +
+            "cannot be blocked. Enable Guardian accessibility to restore power-off protection."
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_TRIGGER_ALERT)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle("Power-off protection is off")
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openGuardPending)
+            .addAction(0, "Enable protection", settingsPending)
+            .build()
+        return try {
+            NotificationManagerCompat.from(context)
+                .notify(GuardConstants.NOTIFICATION_ID_POWER_SHIELD_ALERT, notification)
+            true
+        } catch (e: Exception) {
+            Log.w("GuardNotification", "Unable to post power shield warning", e)
+            false
+        }
+    }
+
+    fun cancelPowerShieldWarning(context: Context) {
+        try {
+            NotificationManagerCompat.from(context)
+                .cancel(GuardConstants.NOTIFICATION_ID_POWER_SHIELD_ALERT)
+        } catch (e: Exception) {
+            Log.w("GuardNotification", "Unable to cancel power shield warning", e)
+        }
+    }
+
     fun showAlarmNotification(
         context: Context,
         source: GuardTriggerSource,
@@ -212,7 +264,12 @@ object GuardNotificationHelper {
         location: Location?,
     ) {
         val intent = Intent(context, GuardAlarmActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
             putExtra(GuardConstants.EXTRA_TRIGGER_SOURCE, source.name)
             putExtra(GuardConstants.EXTRA_SENDER, sender)
             if (location != null) {

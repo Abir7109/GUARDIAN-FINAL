@@ -127,6 +127,16 @@ class GuardNotificationListenerService : NotificationListenerService() {
             ),
         )
 
+        if (text.contains(GuardContactAlerter.ALERT_MARKER, ignoreCase = true)) {
+            GuardRemoteLogger.logDebug(
+                this,
+                "notification",
+                "Ignoring Guardian's own outgoing alert",
+                mapOf("package" to sbn.packageName),
+            )
+            return
+        }
+
         val dedupKey = "${sbn.packageName}:${sbn.id}:${sbn.postTime}:${text.hashCode()}"
         val now = System.currentTimeMillis()
         prune(now)

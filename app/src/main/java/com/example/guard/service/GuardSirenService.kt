@@ -43,9 +43,9 @@ import com.example.guard.GuardConstants
 import com.example.guard.GuardController
 import com.example.guard.GuardEventLogger
 import com.example.guard.GuardEmergencyLauncher
-import com.example.guard.GuardFakeShutdown
 import com.example.guard.GuardForegroundStarter
 import com.example.guard.GuardNotificationHelper
+import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardSmsSender
 import com.example.guard.GuardTriggerSource
@@ -64,6 +64,7 @@ class GuardSirenService : Service() {
     private var screenOffReceiverRegistered = false
     private var screenWakeLock: PowerManager.WakeLock? = null
     private var lastScreenReassertLogAt = 0L
+    private val runtimeStore by lazy { GuardRuntimeStore(this) }
     private var volumeSnapshot: List<GuardVolumeShield.VolumeLevel> = emptyList()
     private var mediaSession: MediaSession? = null
     private var silentMediaTrack: AudioTrack? = null
@@ -84,7 +85,9 @@ class GuardSirenService : Service() {
             if (intent.action != Intent.ACTION_SCREEN_OFF) return
             if (!GuardController.value.sirenActive &&
                 !GuardController.value.alarmActive &&
-                !GuardController.value.lockdownActive
+                !GuardController.value.lockdownActive &&
+                !runtimeStore.isAlarmActive &&
+                !runtimeStore.isLockdownActive
             ) {
                 return
             }
@@ -185,9 +188,21 @@ class GuardSirenService : Service() {
             }
             routePlayerToSpeaker()
             player?.start()
-        } catch (_: Exception) {
+            GuardRemoteLogger.logInfo(
+                this,
+                "siren",
+                "Siren playback started",
+                mapOf("playing" to (player?.isPlaying == true).toString()),
+            )
+        } catch (e: Exception) {
             player?.release()
             player = null
+            GuardRemoteLogger.logError(
+                this,
+                "siren",
+                "Siren playback failed: ${e.javaClass.simpleName}",
+                mapOf("detail" to (e.message ?: "")),
+            )
         }
         raiseAlarmVolume()
         handler.post(volumeGuard)
@@ -502,7 +517,9 @@ class GuardSirenService : Service() {
     private fun reassertAlarmAfterScreenOff() {
         if (!GuardController.value.sirenActive &&
             !GuardController.value.alarmActive &&
-            !GuardController.value.lockdownActive
+            !GuardController.value.lockdownActive &&
+            !runtimeStore.isAlarmActive &&
+            !runtimeStore.isLockdownActive
         ) {
             return
         }
@@ -518,9 +535,7 @@ class GuardSirenService : Service() {
             }
         } catch (_: Exception) {
         }
-        if (!GuardFakeShutdown.show(this)) {
-            GuardEmergencyLauncher.bringToFront(this)
-        }
+        GuardEmergencyLauncher.bringToFront(this)
         val now = System.currentTimeMillis()
         if (now - lastScreenReassertLogAt >= SCREEN_REASSERT_LOG_COOLDOWN_MS) {
             lastScreenReassertLogAt = now
@@ -528,6 +543,11 @@ class GuardSirenService : Service() {
                 this,
                 GuardEventLogger.Types.HARDWARE_BUTTON_BLOCKED,
                 "Power-button screen-off reasserted during alarm",
+            )
+            GuardRemoteLogger.logInfo(
+                this,
+                "power",
+                "Screen-off during emergency; alarm and screen reasserted",
             )
         }
     }

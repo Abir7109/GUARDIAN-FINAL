@@ -2,14 +2,10 @@ package com.example.guard
 
 import android.content.Context
 import android.location.Location
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 
 object GuardLockdownController {
     private const val TAG = "GuardLockdown"
-    private const val LOCK_DELAY_MS = 1_200L
-    private val handler = Handler(Looper.getMainLooper())
 
     fun engage(
         context: Context,
@@ -37,7 +33,6 @@ object GuardLockdownController {
             )
         }
         GuardEmergencyLauncher.launch(appContext, source, sender, location)
-        scheduleSystemLock(appContext)
         val accessibilityReady = GuardPermissions.isAccessibilityServiceEnabled(appContext)
         GuardEventLogger.logAsync(
             appContext,
@@ -91,7 +86,6 @@ object GuardLockdownController {
 
     fun release(context: Context, releasedBy: String = "owner") {
         val appContext = context.applicationContext
-        handler.removeCallbacksAndMessages(null)
         runCatching { GuardRuntimeStore(appContext).clearAlarm() }
             .onFailure { Log.w(TAG, "Unable to clear alarm state", it) }
         runCatching { GuardServiceController.stopEverything(appContext) }
@@ -126,57 +120,4 @@ object GuardLockdownController {
         GuardTelemetryWorker.enqueue(appContext)
     }
 
-    fun scheduleSystemLock(context: Context) {
-        val appContext = context.applicationContext
-        handler.postDelayed(
-            {
-                try {
-                    val store = GuardRuntimeStore(appContext)
-                    if (!store.isLockdownActive) return@postDelayed
-                    if (!GuardDeviceAdmin.isActive(appContext)) {
-                        Log.w(TAG, "Device admin unavailable; alarm UI remains but system lock is degraded")
-                        GuardEventLogger.logAsync(
-                            appContext,
-                            GuardEventLogger.Types.PERMISSION_MISSING,
-                            "Device admin unavailable during lockdown; automatic system lock skipped",
-                        )
-                        GuardRemoteLogger.logWarn(
-                            appContext,
-                            "lockdown",
-                            "Device admin unavailable; automatic system lock skipped",
-                        )
-                        return@postDelayed
-                    }
-                    if (!GuardDeviceAdmin.hasSecureLock(appContext)) {
-                        Log.w(TAG, "Secure lock unavailable; system lock skipped")
-                        GuardEventLogger.logAsync(
-                            appContext,
-                            GuardEventLogger.Types.PERMISSION_MISSING,
-                            "Secure system lock unavailable during lockdown",
-                        )
-                        GuardRemoteLogger.logWarn(
-                            appContext,
-                            "lockdown",
-                            "Secure system lock unavailable; automatic lock skipped",
-                        )
-                        return@postDelayed
-                    }
-                    GuardRemoteLogger.logInfo(
-                        appContext,
-                        "lockdown",
-                        "Locking device after trigger",
-                    )
-                    GuardDeviceAdmin.lockNow(appContext)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Automatic system lock failed", e)
-                    GuardRemoteLogger.logError(
-                        appContext,
-                        "lockdown",
-                        "Automatic system lock failed: ${e.javaClass.simpleName}",
-                    )
-                }
-            },
-            LOCK_DELAY_MS,
-        )
-    }
 }

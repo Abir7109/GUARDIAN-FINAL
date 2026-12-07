@@ -1022,3 +1022,67 @@ AI observability view:
   and the dashboard dev server must be restarted to pick it up. Render's
   `/tmp/guardian-device-logs` is ephemeral; the database remains the durable
   store.
+
+### 2026-12-06 - Laptop-hosted tester log stack and auto-start
+
+#### Deployment decision
+- Switched from the Render-relay plan to a laptop-hosted backend so tester logs
+  land directly on the team laptop. The 2026-12-05 diagnostics work was
+  committed as `6a58c88` and pushed to the `render` remote (triggering a Render
+  auto-deploy) before the pivot; the laptop path is now the active setup.
+
+#### Local backend and storage
+- Ran `python -m alembic -c backend/alembic.ini upgrade head` against the
+  existing `backend/guardian_ai.db`; `device_logs` was created and Alembic is at
+  `004_device_diagnostics`.
+- Backend runs from the repo root as
+  `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000` with
+  `PYTHONPATH=backend`, so the SQLite DB (`backend/guardian_ai.db`) and the
+  JSONL mirror (`backend/logs/device-logs/`) stay on the laptop.
+- Verified the dev admin (`admin@guardianai.app` / `GuardianAdmin!2026`) and the
+  local API: ingest accepted a test batch, returned `stored_file`, and the admin
+  tail endpoint returned the row.
+
+#### Public phone -> laptop path
+- Started ngrok 3.39.1 against port 8000 and validated the public URL
+  `https://sulfonyl-preeruptively-uriah.ngrok-free.dev` with `/health` (200) and
+  a diagnostics POST (accepted; duplicate detection also worked).
+- Set `guardian.backend.url.release` in `local.properties` to the ngrok URL and
+  rebuilt `:app:assembleRelease --offline`; generated BuildConfig verified
+  `BACKEND_BASE_URL` = the tunnel URL and `GUARD_LOG_KEY` =
+  `guardian-tester-logs`. APK:
+  `app/build/outputs/apk/release/app-release.apk` (45,976,035 bytes,
+  12/6/2026 12:04:07 AM).
+- Dashboard `.env.local` now points `BACKEND_URL` at
+  `http://127.0.0.1:8000/api/v1`; `npm run start` serves the dashboard on
+  `http://127.0.0.1:3000` with the **Tester Logs** tab.
+
+#### Auto-start and recovery
+- Added `scripts/start-guardian-stack.ps1`: idempotent port checks; starts the
+  backend on 8000, ngrok (local API on 4040), and the dashboard on 3000; appends
+  status to `backend/logs/stack.log` and keeps process logs under
+  `backend/logs/`.
+- Registered logon startup via
+  `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\GuardianLocalStack.vbs`
+  (hidden PowerShell launch) plus a 5-minute watchdog scheduled task named
+  `Guardian Local Stack`, so a crashed service is restarted without a reboot.
+- `scripts/ngrok-domain.txt` holds the optional static ngrok domain
+  (gitignored); when empty the agent requests a random URL.
+
+#### Verification
+- Simulated a phone POST through the public tunnel: accepted, and duplicate
+  detection returned `duplicates: 1` on the retry.
+- First real tester device appeared: **Xiaomi 24115RA8EG** uploaded
+  "Diagnostics logger started" and "Guardian application started" at 00:06:41
+  local time; rows were visible in `backend/guardian_ai.db` and
+  `backend/logs/device-logs/device-logs-2026-12-05.jsonl`.
+
+#### Follow-ups
+- The random ngrok URL changes when the tunnel restarts; claim a free static
+  domain (dashboard.ngrok.com/domains), put it in `scripts/ngrok-domain.txt`,
+  set `guardian.backend.url.release` to the same URL, and rebuild the release
+  APK once so laptop restarts stay transparent.
+- Keep the laptop awake/online during tester sessions; queued app logs upload
+  automatically when the tunnel returns.
+- Set a tester name in the app so entries are attributable, and continue OEM
+  trigger validation.

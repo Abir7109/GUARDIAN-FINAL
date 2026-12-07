@@ -51,6 +51,7 @@ class GuardProtectionService : Service() {
     @Volatile private var settings = GuardSettings()
     private var lastNotifiedArmed: Boolean? = null
     @Volatile private var lastTriggerReady: Boolean? = null
+    @Volatile private var lastPowerShieldReady: Boolean? = null
     private lateinit var prefs: com.example.guard.GuardPreferencesRepository
 
     private val simReceiver = object : BroadcastReceiver() {
@@ -151,9 +152,29 @@ class GuardProtectionService : Service() {
                         }
                     }
                     lastTriggerReady = permissions.messagingTriggerReady
+                    if (!permissions.accessibility) {
+                        if (lastPowerShieldReady != false) {
+                            GuardRemoteLogger.logWarn(
+                                this,
+                                "power",
+                                "Guard is armed but the accessibility power shield is disabled",
+                            )
+                            GuardNotificationHelper.showPowerShieldWarning(this)
+                        }
+                    } else if (lastPowerShieldReady != true) {
+                        GuardRemoteLogger.logInfo(
+                            this,
+                            "power",
+                            "Power-off shield healthy",
+                        )
+                        GuardNotificationHelper.cancelPowerShieldWarning(this)
+                    }
+                    lastPowerShieldReady = permissions.accessibility
                 } else {
                     GuardNotificationHelper.cancelTriggerWarning(this)
+                    GuardNotificationHelper.cancelPowerShieldWarning(this)
                     lastTriggerReady = null
+                    lastPowerShieldReady = null
                 }
             } catch (e: Exception) {
                 GuardRemoteLogger.logWarn(

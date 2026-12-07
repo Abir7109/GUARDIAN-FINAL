@@ -81,7 +81,7 @@ fun GuardHomeSection(
     }
 
     val setupReady = settings.setupComplete && settings.hasPin
-    val accessReady = permissions.coreReady && permissions.messagingTriggerReady
+    val accessReady = permissions.coreReady && permissions.accessibility
     val locationReady = permissions.deviceLocationEnabled
 
     val toggleGuard: () -> Unit = {
@@ -206,6 +206,25 @@ fun GuardHomeSection(
             },
         )
     }
+    if (setupReady && !permissions.accessibility) {
+        GuardPowerShieldWarningCard(
+            bn = false,
+            onOpenSettings = {
+                try {
+                    context.startActivity(
+                        GuardPermissions.accessibilitySettingsIntent(context),
+                    )
+                } catch (_: Exception) {
+                    try {
+                        context.startActivity(
+                            GuardPermissions.accessibilityListSettingsIntent(),
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+            },
+        )
+    }
     if (runtime.armed && !locationReady) {
         GuardLocationWarningCard(
             bn = false,
@@ -281,6 +300,59 @@ internal fun GuardMessagingWarningCard(
             ) {
                 Text(
                     text = if (bn) "অ্যাক্সেস ঠিক করুন" else "Fix access",
+                    color = SoftCharcoal,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GuardPowerShieldWarningCard(
+    bn: Boolean,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = WarmCoralSoft,
+        border = BorderStroke(1.dp, WarmCoral),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = WarmCoral,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = if (bn) "পাওয়ার-অফ সুরক্ষা বন্ধ" else "Power-off protection is off",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                )
+            }
+            Text(
+                text = if (bn) {
+                    "গার্ড অ্যাক্সেসিবিলিটি চালু না থাকলে ইমার্জেন্সি মোডে ফোন পাওয়ার-অফ করা যাবে। " +
+                        "এটি চালু না করা পর্যন্ত গার্ড সশস্ত্র হবে না।"
+                } else {
+                    "Without Guardian accessibility the phone can be powered off during an emergency. " +
+                        "Guard will not arm until it is enabled."
+                },
+                modifier = Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+            TextButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text(
+                    text = if (bn) "সুরক্ষা চালু করুন" else "Enable protection",
                     color = SoftCharcoal,
                     fontWeight = FontWeight.SemiBold,
                 )

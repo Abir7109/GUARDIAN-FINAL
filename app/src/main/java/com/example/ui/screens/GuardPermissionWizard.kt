@@ -334,17 +334,18 @@ internal fun GuardPermissionWizard(
         add(
             GuardPermissionStep(
                 icon = Icons.Outlined.AccessibilityNew,
-                title = if (bn) "পাওয়ার মেনু, বাটন ও চ্যাট ফলব্যাক" else "Power menu, buttons & chat fallback",
+                title = if (bn) "পাওয়ার-অফ সুরক্ষা (আবশ্যক)" else "Power-off protection (required)",
                 why = if (bn) {
-                    "পাওয়ার মেনু এলেই সাথে সাথে বন্ধ করে এবং অ্যালার্ম চলাকালে হার্ডওয়্যার বাটন ব্লক করে। " +
+                    "ইমার্জেন্সিতে পাওয়ার বাটন ব্লক করে এবং পাওয়ার মেনু সাথে সাথে বন্ধ করে। " +
+                        "এটি চালু না থাকলে গার্ড সশস্ত্র হবে না। " +
                         "Message notifications না পেলে এই সার্ভিস চ্যাট কীওয়ার্ডও পড়তে পারে। " +
-                        "থামাতে অ্যাপে PIN দিন। Android 13+-এ টগল ধূসর থাকলে App info থেকে restricted settings অনুমতি দিন।"
+                        "Android 13+-এ টগল ধূসর থাকলে App info থেকে restricted settings অনুমতি দিন।"
                 } else {
-                    "Dismisses the power menu immediately and blocks hardware keys while the alarm is active. " +
-                        "It also serves as the chat-notification fallback when Message notifications cannot be enabled. " +
-                        "Stop it with the in-app PIN. If the toggle is greyed out on Android 13+, allow restricted settings from App info."
+                    "Blocks the power button and dismisses the power menu during an emergency. " +
+                        "Guard will not arm without it. It also serves as the chat-notification fallback when Message notifications cannot be enabled. " +
+                        "If the toggle is greyed out on Android 13+, allow restricted settings from App info."
                 },
-                tier = GuardPermissionTier.OPTIONAL,
+                tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.accessibility,
                 action = {
                     context.startGuardSettings(

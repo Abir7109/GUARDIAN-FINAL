@@ -6,7 +6,7 @@ import android.util.Log
 
 object GuardFakeShutdown {
     private const val TAG = "GuardFakeShutdown"
-    private const val COOLDOWN_MS = 8_000L
+    private const val COOLDOWN_MS = 2_000L
 
     @Volatile
     var isShowing: Boolean = false
@@ -42,6 +42,11 @@ object GuardFakeShutdown {
         } catch (e: Exception) {
             isShowing = false
             Log.w(TAG, "Unable to show fake shutdown screen", e)
+            GuardRemoteLogger.logWarn(
+                appContext,
+                "power",
+                "Unable to show fake shutdown screen: ${e.javaClass.simpleName}",
+            )
             false
         }
     }

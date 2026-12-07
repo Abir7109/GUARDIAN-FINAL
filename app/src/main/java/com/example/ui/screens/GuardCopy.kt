@@ -33,7 +33,7 @@ object GuardCopy {
         "overlay" -> if (bn) "ওভারলে অনুমতি" else "Display over other apps"
         "battery" -> if (bn) "ব্যাটারি অপটিমাইজেশন বন্ধ" else "Battery optimisation exempt"
         "listener" -> if (bn) "নোটিফিকেশন রিপ্লাই অ্যাক্সেস" else "Notification reply access"
-        "accessibility" -> if (bn) "পাওয়ার মেনু ও বাটন শিল্ড" else "Power-menu & button shield"
+        "accessibility" -> if (bn) "পাওয়ার-অফ সুরক্ষা" else "Power-off protection"
         "admin" -> if (bn) "ডিভাইস অ্যাডমিন" else "Device admin"
         else -> type
     }

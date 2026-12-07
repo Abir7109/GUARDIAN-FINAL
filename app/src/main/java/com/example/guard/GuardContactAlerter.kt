@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 
 object GuardContactAlerter {
     private const val TAG = "GuardContacts"
+    const val ALERT_MARKER = "Guardian alert:"
 
     suspend fun alertConsentingContacts(
         context: Context,
@@ -66,7 +67,7 @@ object GuardContactAlerter {
             "Location unavailable"
         }
         return buildString {
-            appendLine("Guardian alert: possible unauthorized use of this device.")
+            appendLine("$ALERT_MARKER possible unauthorized use of this device.")
             appendLine("Source: ${source.label}")
             appendLine("Device: ${device.model}")
             appendLine("Battery: ${device.batteryPercent}%${if (device.charging) " (charging)" else ""}")

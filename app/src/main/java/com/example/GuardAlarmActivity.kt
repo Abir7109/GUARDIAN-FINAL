@@ -1,10 +1,12 @@
 package com.example
 
+import android.content.Context
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -23,6 +25,7 @@ import com.example.guard.GuardEmergencyLauncher
 import com.example.guard.GuardEventLogger
 import com.example.guard.GuardFakeShutdown
 import com.example.guard.GuardNotificationReplyStore
+import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardServiceController
 import com.example.guard.GuardTriggerSource
@@ -35,27 +38,22 @@ class GuardAlarmActivity : ComponentActivity() {
     private val viewModel: GuardViewModel by viewModels()
     private val handler = Handler(Looper.getMainLooper())
     private var lockTaskStarted = false
+    private var lockTaskAttempted = false
+    private var activityVisible = false
     private val previewMode: Boolean by lazy {
         BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PREVIEW, false)
     }
 
     private val reassertRunnable = object : Runnable {
         override fun run() {
-            if (!previewMode) {
-                if (!runtime().isLockdownActive) {
-                    if (!isFinishing) finish()
-                    return
-                }
-                if (GuardFakeShutdown.isShowing) {
-                    handler.postDelayed(this, REASSERT_INTERVAL_MS)
-                    return
-                }
-                if (!hasWindowFocus()) {
-                    GuardEmergencyLauncher.bringToFront(this@GuardAlarmActivity)
-                }
-                startLockTaskSafely()
+            if (previewMode || isFinishing || activityVisible) return
+            if (!runtime().isLockdownActive) return
+            if (GuardFakeShutdown.isShowing || !isScreenInteractive()) {
+                handler.postDelayed(this, REASSERT_INTERVAL_MS)
+                return
             }
-            handler.postDelayed(this, REASSERT_INTERVAL_MS)
+            logLifecycle("Alarm activity reasserted")
+            GuardEmergencyLauncher.bringToFront(this@GuardAlarmActivity)
         }
     }
 
@@ -100,6 +98,14 @@ class GuardAlarmActivity : ComponentActivity() {
                 )
             }
         }
+        logLifecycle("Alarm activity created")
+    }
+
+    override fun onStart() {
+        super.onStart()
+        activityVisible = true
+        handler.removeCallbacks(reassertRunnable)
+        logLifecycle("Alarm activity started")
     }
 
     override fun onResume() {
@@ -113,16 +119,23 @@ class GuardAlarmActivity : ComponentActivity() {
             startLockTaskSafely()
         }
         hideSystemBars()
-        handler.removeCallbacks(reassertRunnable)
-        handler.postDelayed(reassertRunnable, REASSERT_INTERVAL_MS)
+        logLifecycle("Alarm activity resumed")
     }
 
     override fun onPause() {
         super.onPause()
-        if (!previewMode && runtime().isLockdownActive && !isFinishing) {
+        handler.removeCallbacks(reassertRunnable)
+        logLifecycle("Alarm activity paused")
+    }
+
+    override fun onStop() {
+        super.onStop()
+        activityVisible = false
+        if (!previewMode && !isFinishing && runtime().isLockdownActive) {
             handler.removeCallbacks(reassertRunnable)
             handler.postDelayed(reassertRunnable, REASSERT_INTERVAL_MS)
         }
+        logLifecycle("Alarm activity stopped")
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -143,6 +156,7 @@ class GuardAlarmActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        logLifecycle("Alarm activity destroyed")
         handler.removeCallbacksAndMessages(null)
         if (lockTaskStarted) {
             try {
@@ -156,6 +170,22 @@ class GuardAlarmActivity : ComponentActivity() {
 
     private fun runtime(): GuardRuntimeStore = GuardRuntimeStore(this)
 
+    private fun logLifecycle(event: String) {
+        try {
+            GuardRemoteLogger.logDebug(
+                this,
+                "alarm",
+                event,
+                mapOf(
+                    "lockdown" to runtime().isLockdownActive.toString(),
+                    "fake_shutdown" to GuardFakeShutdown.isShowing.toString(),
+                    "lock_task" to lockTaskStarted.toString(),
+                ),
+            )
+        } catch (_: Exception) {
+        }
+    }
+
     private fun ensureSirenRunning() {
         if (GuardController.value.sirenActive) return
         val source = GuardTriggerSource.values()
@@ -165,7 +195,8 @@ class GuardAlarmActivity : ComponentActivity() {
     }
 
     private fun startLockTaskSafely() {
-        if (lockTaskStarted) return
+        if (lockTaskStarted || lockTaskAttempted) return
+        lockTaskAttempted = true
         try {
             startLockTask()
             lockTaskStarted = true
@@ -176,6 +207,11 @@ class GuardAlarmActivity : ComponentActivity() {
                 "Screen pinning unavailable; alarm reassert remains active (${e.javaClass.simpleName})",
             )
         }
+    }
+
+    private fun isScreenInteractive(): Boolean {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return pm?.isInteractive != false
     }
 
     private fun hideSystemBars() {

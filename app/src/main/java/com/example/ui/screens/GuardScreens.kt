@@ -340,9 +340,7 @@ fun GuardScreen(
         }
 
         item {
-            val lockdownReady = permissions.secureLock &&
-                permissions.deviceAdmin &&
-                permissions.accessibility
+            val lockdownReady = permissions.lockdownReady
             GuardianCard(containerColor = SoftCreamSurface) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -393,15 +391,9 @@ fun GuardScreen(
                     bn = bn,
                 )
                 GuardLockdownRow(
-                    label = if (bn) "স্বয়ংক্রিয় লক" else "Automatic device lock",
-                    ready = permissions.deviceAdmin,
-                    required = false,
-                    bn = bn,
-                )
-                GuardLockdownRow(
-                    label = if (bn) "পাওয়ার মেনু বন্ধ ও হার্ডওয়্যার বাটন শিল্ড" else "Power-menu dismiss & hardware button shield",
+                    label = if (bn) "পাওয়ার-অফ সুরক্ষা (অ্যাক্সেসিবিলিটি)" else "Power-off protection (accessibility)",
                     ready = permissions.accessibility,
-                    required = false,
+                    required = true,
                     bn = bn,
                 )
                 GuardLockdownRow(

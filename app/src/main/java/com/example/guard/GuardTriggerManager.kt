@@ -132,7 +132,7 @@ object GuardTriggerManager {
             notificationContext = notificationContext,
         )
         if (!triggered) {
-            GuardRemoteLogger.logWarn(
+            GuardRemoteLogger.logDebug(
                 context,
                 "trigger",
                 "Chat trigger matched but was not activated (cooldown or pipeline failure)",
@@ -208,6 +208,14 @@ object GuardTriggerManager {
         val packageName = notificationContext?.packageName
 
         return try {
+            if (!GuardPermissions.isAccessibilityServiceEnabled(context)) {
+                GuardRemoteLogger.logWarn(
+                    context,
+                    "power",
+                    "Emergency started without accessibility; power-off shield unavailable",
+                    mapOf("source" to source.label),
+                )
+            }
             GuardLockdownController.engage(context, source, sender, null)
             GuardEventLogger.log(
                 context,
