@@ -68,7 +68,7 @@ Keep the copy precise: offline support does not mean every cloud feature works o
 - `02-optional-guard.png` — optional owner-armed on-device Guard protection.
 - `03-private-and-offline.png` — local/offline support, protected data, and user-directed location choices.
 
-These are standalone, AI-generated concept illustrations. Review the artwork and its fit against the final copy before shipping; the files are not yet wired into Android resources or the APK.
+These are standalone, AI-generated concept illustrations. They are wired into the welcome wizard through alpha-cropped copies in `app/src/main/res/drawable-nodpi/` (`onboarding_phone_loss.png`, `onboarding_guard.png`, `onboarding_privacy.png`), displayed with `ContentScale.Fit` so the full composition remains visible.
 
 ### Transparent-background exports
 
