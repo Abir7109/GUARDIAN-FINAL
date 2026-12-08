@@ -285,6 +285,8 @@ Or build a release APK:
 adb install -r app\build\outputs\apk\release\app-release.apk
 ```
 
+Ready-to-install builds are kept in `apk/`.
+
 Release signing reads `guardian.keystore.*` from `local.properties`. The keystore and `local.properties` are gitignored and must never be committed.
 
 ### 2. Onboarding

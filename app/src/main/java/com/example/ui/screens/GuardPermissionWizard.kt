@@ -22,13 +22,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -58,7 +58,6 @@ import com.example.guard.GuardOemCompat
 import com.example.guard.GuardPermissionState
 import com.example.guard.GuardPermissions
 import com.example.ui.theme.ButterYellowSoft
-import com.example.ui.theme.CreamFieldSurface
 import com.example.ui.theme.GuardianCard
 import com.example.ui.theme.OliveTrack
 import com.example.ui.theme.OnCharcoal
@@ -69,12 +68,9 @@ import com.example.ui.theme.SageGreenSoft
 import com.example.ui.theme.SoftCharcoal
 import com.example.ui.theme.SoftCreamSurface
 import com.example.ui.theme.SoftOutline
-import com.example.ui.theme.StatusPill
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.WarmCoral
-import com.example.ui.theme.WarmCoralSoft
 import kotlinx.coroutines.delay
 
 private enum class GuardPermissionTier { REQUIRED, RECOMMENDED, OPTIONAL }
@@ -82,12 +78,10 @@ private enum class GuardPermissionTier { REQUIRED, RECOMMENDED, OPTIONAL }
 private data class GuardPermissionStep(
     val stickerRes: Int,
     val title: String,
-    val why: String,
+    val line: String,
     val tier: GuardPermissionTier,
-    val disclosure: String? = null,
     val granted: Boolean,
     val usesRuntimeDialog: Boolean = false,
-    val isSmsPermission: Boolean = false,
     val actionLabel: String,
     val secondaryActionLabel: String? = null,
     val secondaryAction: (() -> Unit)? = null,
@@ -130,20 +124,14 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_receive_sms,
                 title = if (bn) "SMS গ্রহণ" else "Receive SMS",
-                why = if (bn) {
-                    "আসা SMS-এ আপনার গোপন কীওয়ার্ড খোঁজে এবং জরুরি অবস্থা শুরু করতে পারে।"
+                line = if (bn) {
+                    "আসা SMS-এ আপনার কীওয়ার্ড খোঁজে।"
                 } else {
-                    "Checks incoming SMS for your secret keyword and can start an emergency."
-                },
-                disclosure = if (bn) {
-                    "কীওয়ার্ড মেলাতে আসা SMS-এর লেখা পড়া হয়। ডায়াগনস্টিকসের জন্য ছোট ট্রিগার-প্রিভিউ রাখা হতে পারে।"
-                } else {
-                    "Guard reads incoming message text to match the keyword. A short trigger preview may be kept for diagnostics."
+                    "Checks incoming SMS for your keyword."
                 },
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.smsReceive,
                 usesRuntimeDialog = true,
-                isSmsPermission = true,
                 actionLabel = if (bn) "SMS অনুমতি দিন" else "Allow SMS",
                 action = { requestRuntime(arrayOf(Manifest.permission.RECEIVE_SMS)) },
             ),
@@ -152,20 +140,14 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_send_sms,
                 title = if (bn) "জরুরি SMS পাঠানো" else "Send emergency SMS",
-                why = if (bn) {
-                    "ট্রিগার নিশ্চিত হলে আপনার বেছে নেওয়া পরিচিতদের জরুরি SMS পাঠায়।"
+                line = if (bn) {
+                    "অ্যালার্ম শুরু হলে বেছে নেওয়া পরিচিতদের SMS পাঠায়।"
                 } else {
-                    "Sends an emergency SMS to the contacts you choose when a trigger is confirmed."
-                },
-                disclosure = if (bn) {
-                    "বার্তায় লোকেশন ও ডিভাইসের তথ্য থাকতে পারে। অপারেটরের SMS চার্জ প্রযোজ্য হতে পারে।"
-                } else {
-                    "The message can include your location and device details. Carrier SMS charges may apply."
+                    "Texts chosen contacts when an alarm starts."
                 },
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.smsSend,
                 usesRuntimeDialog = true,
-                isSmsPermission = true,
                 actionLabel = if (bn) "SMS পাঠানোর অনুমতি দিন" else "Allow sending SMS",
                 action = { requestRuntime(arrayOf(Manifest.permission.SEND_SMS)) },
             ),
@@ -174,15 +156,10 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_phone_sim,
                 title = if (bn) "ফোন ও সিম স্টেট" else "Phone & SIM state",
-                why = if (bn) {
-                    "সিম পরিবর্তন শনাক্ত করতে এবং সম্ভব হলে নিজের নম্বরে SMS এড়াতে ফোন/সিমের মৌলিক অবস্থা পড়ে।"
+                line = if (bn) {
+                    "সিম পরিবর্তন ও নিজের নম্বর শনাক্ত করে।"
                 } else {
-                    "Reads basic phone and SIM state to detect a SIM change and avoid your own number where possible."
-                },
-                disclosure = if (bn) {
-                    "নিজের নম্বর শনাক্তকরণ সর্বোচ্চ চেষ্টা; অপারেটর ও ডিভাইসভেদে ভিন্ন হতে পারে।"
-                } else {
-                    "Own-number matching is best-effort and varies by carrier and device."
+                    "Detects SIM changes and your own number."
                 },
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.readPhoneState,
@@ -195,12 +172,11 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_precise_location,
                 title = if (bn) "সঠিক লোকেশন" else "Precise location",
-                why = if (bn) {
-                    "Guard সশস্ত্র থাকলে এবং জরুরি অবস্থায় আপনার লোকেশন শেয়ার করে।"
+                line = if (bn) {
+                    "সশস্ত্র থাকলে ও জরুরি অবস্থায় লোকেশন শেয়ার করে।"
                 } else {
-                    "Shares your location while Guard is armed and during an emergency."
+                    "Shares location while armed and in an emergency."
                 },
-                disclosure = GuardCopy.locationSharingDisclosure(bn),
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.fineLocation,
                 usesRuntimeDialog = true,
@@ -219,24 +195,15 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_notifications,
                 title = if (bn) "নোটিফিকেশন" else "Notifications",
-                why = when {
-                    permissions.notificationsPermissionGranted && !permissions.notificationsEnabled ->
-                        if (bn) {
-                            "অনুমতি দেওয়া হয়েছে, কিন্তু Guardian-এর নোটিফিকেশন বন্ধ। অ্যালার্ম দেখাতে নোটিফিকেশন চালু করুন।"
-                        } else {
-                            "Permission is granted, but Guardian notifications are off. Turn them on so the alarm can appear."
-                        }
-                    bn -> "অ্যালার্ম, সুরক্ষার অবস্থা ও গুরুত্বপূর্ণ সতর্কতা দেখায়।"
-                    else -> "Shows the alarm, protection status and important alerts."
-                },
-                disclosure = if (bn) {
-                    "Android 13 ও পরের সংস্করণে নোটিফিকেশনের জন্য আলাদা অনুমতি লাগে।"
+                line = if (bn) {
+                    "অ্যালার্ম ও সুরক্ষার অবস্থা দেখায়।"
                 } else {
-                    "Android 13 and later ask for a separate notification permission."
+                    "Shows the alarm and protection status."
                 },
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.notificationsEnabled,
-                usesRuntimeDialog = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                usesRuntimeDialog = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !GuardPermissions.hasNotificationPermission(context),
                 actionLabel = if (
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                     !GuardPermissions.hasNotificationPermission(context)
@@ -264,10 +231,10 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_location_services,
                 title = if (bn) "লোকেশন সার্ভিস" else "Location services",
-                why = if (bn) {
+                line = if (bn) {
                     "লোকেশন পাঠাতে Android লোকেশন চালু থাকতে হবে।"
                 } else {
-                    "Android location must be on before Guard can attach a location."
+                    "Android location must be on to send it."
                 },
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.deviceLocationEnabled,
@@ -281,10 +248,10 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_secure_lock,
                 title = if (bn) "সুরক্ষিত স্ক্রিন লক" else "Secure screen lock",
-                why = if (bn) {
-                    "Guard অ্যালার্মের পরে স্ক্রিন লক রাখে। সশস্ত্র করার আগে PIN, প্যাটার্ন বা পাসওয়ার্ড দরকার।"
+                line = if (bn) {
+                    "PIN দরকার এবং অ্যালার্মের পরে স্ক্রিন লক করে।"
                 } else {
-                    "Keeps the screen locked after a Guard alarm. A PIN, pattern or password is required before arming."
+                    "Requires a PIN and locks the screen after an alarm."
                 },
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.secureLock,
@@ -301,17 +268,10 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_accessibility,
                 title = if (bn) "পাওয়ার-অফ শিল্ড" else "Power-off shield",
-                why = if (bn) {
-                    "অ্যালার্মের সময় সর্বোচ্চ চেষ্টায় সুরক্ষা, এবং চ্যাট কীওয়ার্ডের ফলব্যাক।"
+                line = if (bn) {
+                    "সর্বোচ্চ চেষ্টায় পাওয়ার-অফ সুরক্ষা; Android এখনও বন্ধ করতে পারে।"
                 } else {
-                    "Best-effort protection during an alarm, and the fallback for chat keywords."
-                },
-                disclosure = if (bn) {
-                    "Android accessibility দিয়ে পাওয়ার মেনু শনাক্ত করতে উইন্ডো পরিবর্তন ও দৃশ্যমান লেখা, " +
-                        "এবং সমর্থিত নোটিফিকেশন ইভেন্ট পড়া হয়। OEM সীমাবদ্ধতায় ফোন বন্ধ করা সম্ভব হতে পারে।"
-                } else {
-                    "Uses Android accessibility to watch window changes and visible text for a detectable power menu, " +
-                        "and to read supported notification events. OEM limits mean the phone can still be powered off."
+                    "Best-effort power-off shield; Android can still power off."
                 },
                 tier = GuardPermissionTier.REQUIRED,
                 granted = permissions.accessibility,
@@ -329,17 +289,10 @@ internal fun GuardPermissionWizard(
                 GuardPermissionStep(
                     stickerRes = R.drawable.permission_background_location,
                     title = if (bn) "ব্যাকগ্রাউন্ড লোকেশন" else "Background location",
-                    why = if (bn) {
-                        "অ্যাপ বন্ধ থাকলেও লোকেশন আপডেট পাঠায়।"
+                    line = if (bn) {
+                        "অ্যাপ বন্ধ থাকলেও লোকেশন আপডেট চালু রাখে।"
                     } else {
-                        "Keeps sending location updates while the app is closed."
-                    },
-                    disclosure = if (bn) {
-                        "Android 10+-এ App settings থেকে আলাদাভাবে ‘সব সময়’ অনুমতি দিতে হয়। " +
-                            "এটি না দিলে অ্যাপ বন্ধ থাকলে আপডেট থামতে পারে।"
-                    } else {
-                        "Android 10+ asks for “Allow all the time” separately in App settings. " +
-                            "Without it, updates may pause when the app is closed."
+                        "Keeps location updates working when closed."
                     },
                     tier = GuardPermissionTier.RECOMMENDED,
                     granted = permissions.backgroundLocation,
@@ -355,15 +308,10 @@ internal fun GuardPermissionWizard(
                 GuardPermissionStep(
                     stickerRes = R.drawable.permission_full_screen_alarm,
                     title = if (bn) "ফুল-স্ক্রিন অ্যালার্ম" else "Full-screen alarm",
-                    why = if (bn) {
-                        "Android 14 ও পরের সংস্করণে লক স্ক্রিনেও অ্যালার্ম দেখায়।"
+                    line = if (bn) {
+                        "লক স্ক্রিনের ওপরে অ্যালার্ম দেখায়।"
                     } else {
-                        "Shows the alarm over the lock screen on Android 14 and later."
-                    },
-                    disclosure = if (bn) {
-                        "এটি বন্ধ থাকলে অ্যালার্ম শুরু হবে, তবে শুধু নোটিফিকেশন হিসেবে দেখা যেতে পারে।"
-                    } else {
-                        "If this is off, the alarm still starts but may appear only as a notification."
+                        "Shows the alarm over the lock screen."
                     },
                     tier = GuardPermissionTier.RECOMMENDED,
                     granted = permissions.fullScreenIntent,
@@ -381,10 +329,10 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_overlay,
                 title = if (bn) "অন্য অ্যাপের ওপর দেখানো" else "Display over other apps",
-                why = if (bn) {
-                    "যে Android সংস্করণে overlay দরকার, সেখানে অ্যালার্ম অন্য অ্যাপের ওপরে রাখে।"
+                line = if (bn) {
+                    "অ্যালার্ম অন্য অ্যাপের ওপরে রাখে।"
                 } else {
-                    "Keeps the alarm above other apps on Android versions that use overlay access."
+                    "Keeps the alarm above other apps."
                 },
                 tier = GuardPermissionTier.RECOMMENDED,
                 granted = permissions.overlay,
@@ -401,15 +349,10 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_battery,
                 title = if (bn) "ব্যাটারি অপ্টিমাইজেশন" else "Battery optimisation",
-                why = if (bn) {
-                    "স্ক্রিন বন্ধ থাকলেও সুরক্ষা সার্ভিস চালু রাখতে সাহায্য করে।"
+                line = if (bn) {
+                    "স্ক্রিন বন্ধ থাকলেও Guard চালু রাখে; OEM সীমা থাকতে পারে।"
                 } else {
-                    "Helps the protection service keep running while the screen is off."
-                },
-                disclosure = if (bn) {
-                    "নির্ভরযোগ্যতা বাড়াতে পারে, তবে OEM পাওয়ার ম্যানেজমেন্ট ব্যাকগ্রাউন্ড কাজ বন্ধ করতে পারে।"
-                } else {
-                    "Can improve reliability, but OEM power management may still stop background work."
+                    "Helps Guard run with the screen off; OEM limits may apply."
                 },
                 tier = GuardPermissionTier.RECOMMENDED,
                 granted = permissions.batteryOptimizationIgnored,
@@ -428,17 +371,10 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_chat_keywords,
                 title = if (bn) "চ্যাট নোটিফিকেশন অ্যাক্সেস" else "Chat notification access",
-                why = if (bn) {
-                    "চ্যাট নোটিফিকেশনে জরুরি কীওয়ার্ড ধরার পছন্দের উপায়।"
+                line = if (bn) {
+                    "কীওয়ার্ডের জন্য সমর্থিত চ্যাট পড়ে।"
                 } else {
-                    "The preferred way to catch emergency keywords in chat notifications."
-                },
-                disclosure = if (bn) {
-                    "WhatsApp, Telegram ও SMS অ্যাপসহ সমর্থিত মেসেজিং অ্যাপের নোটিফিকেশন লেখা পড়তে পারে। " +
-                        "কীওয়ার্ড মেলাতে ব্যবহার হয় এবং ডায়াগনস্টিকসের জন্য ছোট ট্রিগার-প্রিভিউ রাখা হতে পারে।"
-                } else {
-                    "Can read notification text from supported messaging apps, including WhatsApp, Telegram and SMS apps. " +
-                        "Guard uses it to match your keyword and may keep a short trigger preview for diagnostics."
+                    "Reads supported chats for your keyword."
                 },
                 tier = GuardPermissionTier.RECOMMENDED,
                 granted = permissions.notificationListener,
@@ -455,19 +391,14 @@ internal fun GuardPermissionWizard(
             GuardPermissionStep(
                 stickerRes = R.drawable.permission_device_admin,
                 title = if (bn) "ডিভাইস অ্যাডমিন" else "Device admin",
-                why = if (bn) {
-                    "জরুরি অবস্থায় Guard মুছে ফেলা কঠিন করে।"
+                line = if (bn) {
+                    "Guard মুছে ফেলা কঠিন করে।"
                 } else {
-                    "Makes removing Guard harder during an emergency."
-                },
-                disclosure = if (bn) {
-                    "ঐচ্ছিক। ডিভাইস অ্যাডমিন আপনার ডেটা মুছতে পারে না এবং Settings থেকে বন্ধ করা যায়।"
-                } else {
-                    "Optional. Device admin cannot erase your data and can be turned off in Settings."
+                    "Makes Guard harder to remove."
                 },
                 tier = GuardPermissionTier.OPTIONAL,
                 granted = permissions.deviceAdmin,
-                actionLabel = if (bn) "ডিভাইস অ্যাডমিন" else "Open device admin",
+                actionLabel = if (bn) "ডিভাইস অ্যাডমিন চালু করুন" else "Activate device admin",
                 action = {
                     context.startGuardSettings(
                         GuardPermissions.deviceAdminIntent(context),
@@ -494,9 +425,6 @@ internal fun GuardPermissionWizard(
     val current = steps[safeIndex]
     val requiredSteps = steps.filter { it.tier == GuardPermissionTier.REQUIRED }
     val grantedRequired = requiredSteps.count { it.granted }
-    val missingRequired = requiredSteps.filter { !it.granted }
-    val tierSteps = steps.filter { it.tier == current.tier }
-    val tierPosition = tierSteps.indexOfFirst { it === current }.coerceAtLeast(0) + 1
     val requiredProgress = if (requiredSteps.isEmpty()) 0f else {
         grantedRequired.toFloat() / requiredSteps.size.toFloat()
     }
@@ -506,69 +434,35 @@ internal fun GuardPermissionWizard(
         current.tier == GuardPermissionTier.RECOMMENDED -> PowderBlueSoft
         else -> PastelPinkSoft
     }
-    val statusText = when {
-        current.granted -> if (bn) "প্রস্তুত" else "Ready"
-        current.tier == GuardPermissionTier.REQUIRED -> if (bn) "প্রয়োজন" else "Needed"
-        else -> if (bn) "সেট হয়নি" else "Not set"
+    val useSettingsFallback = deniedOnce && current.usesRuntimeDialog
+    val primaryLabel = when {
+        current.granted && safeIndex < steps.lastIndex -> if (bn) "পরের চেক" else "Next check"
+        current.granted -> ""
+        useSettingsFallback -> if (bn) "অ্যাপ সেটিংস" else "Open app settings"
+        else -> current.actionLabel
     }
-    val statusColor = when {
-        current.granted -> SageGreen
-        current.tier == GuardPermissionTier.REQUIRED -> WarmCoral
-        else -> TextMuted
-    }
-    val statusBackground = when {
-        current.granted -> SageGreenSoft
-        current.tier == GuardPermissionTier.REQUIRED -> WarmCoralSoft
-        else -> SoftCreamSurface
-    }
-    val stepMeta = if (current.tier == GuardPermissionTier.OPTIONAL) {
-        tierLabel(bn, current.tier)
-    } else if (bn) {
-        "${tierLabel(bn, current.tier)} $tierPosition/${tierSteps.size}"
-    } else {
-        "${tierLabel(bn, current.tier)} $tierPosition OF ${tierSteps.size}"
+    val primaryAction: () -> Unit = when {
+        current.granted && safeIndex < steps.lastIndex -> {
+            { index = (safeIndex + 1).coerceAtMost(steps.lastIndex) }
+        }
+        current.granted -> ({})
+        useSettingsFallback -> openAppSettings
+        else -> current.action
     }
 
     LaunchedEffect(safeIndex) { deniedOnce = false }
 
     GuardianCard(containerColor = SoftCreamSurface) {
         Text(
-            text = if (bn) "শুধু যা প্রয়োজন সেট করুন।" else "Set up only what you need.",
-            style = MaterialTheme.typography.titleLarge,
+            text = if (bn) {
+                "আবশ্যক: $grantedRequired/${requiredSteps.size}"
+            } else {
+                "$grantedRequired of ${requiredSteps.size} required"
+            },
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = TextPrimary,
         )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = if (bn) {
-                "আবশ্যক অনুমতি Guard চালু করার জন্য দরকার। প্রস্তাবিত অনুমতি নির্ভরযোগ্যতা বাড়ায়। " +
-                    "সবকিছু পরে Settings থেকে বদলানো যাবে।"
-            } else {
-                "Required access lets Guard arm. Recommended access improves reliability. " +
-                    "Every choice can be changed later in Settings."
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
-        )
-        Spacer(Modifier.height(14.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (bn) "আবশ্যক চেক" else "Required checks",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary,
-            )
-            Text(
-                text = "$grantedRequired / ${requiredSteps.size}",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (grantedRequired == requiredSteps.size) SageGreen else TextMuted,
-            )
-        }
         Spacer(Modifier.height(6.dp))
         Box(
             modifier = Modifier
@@ -598,28 +492,47 @@ internal fun GuardPermissionWizard(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        modifier = Modifier.size(92.dp),
-                        shape = RoundedCornerShape(22.dp),
-                        color = SoftCreamSurface,
-                        border = BorderStroke(1.dp, SoftOutline),
-                    ) {
-                        Image(
-                            painter = painterResource(current.stickerRes),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(6.dp),
-                            contentScale = ContentScale.Fit,
-                        )
+                    Box(modifier = Modifier.size(92.dp)) {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            shape = RoundedCornerShape(22.dp),
+                            color = SoftCreamSurface,
+                            border = BorderStroke(1.dp, SoftOutline),
+                        ) {
+                            Image(
+                                painter = painterResource(current.stickerRes),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(6.dp),
+                                contentScale = ContentScale.Fit,
+                            )
+                        }
+                        if (current.granted) {
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(24.dp),
+                                shape = CircleShape,
+                                color = SageGreen,
+                                border = BorderStroke(2.dp, SoftCreamSurface),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = OnCharcoal,
+                                    modifier = Modifier.padding(4.dp),
+                                )
+                            }
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stepMeta,
+                            text = tierLabel(bn, current.tier),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.8.sp,
-                            color = TextSecondary,
+                            color = TextMuted,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -628,79 +541,29 @@ internal fun GuardPermissionWizard(
                             fontWeight = FontWeight.Bold,
                             color = TextPrimary,
                         )
-                        Spacer(Modifier.height(7.dp))
-                        StatusPill(
-                            text = statusText,
-                            color = statusColor,
-                            backgroundColor = statusBackground,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = current.why,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-                current.disclosure?.let { disclosure ->
-                    Spacer(Modifier.height(10.dp))
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = SoftCreamSurface,
-                        border = BorderStroke(1.dp, SoftOutline),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Info,
-                                contentDescription = null,
-                                tint = TextMuted,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = disclosure,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                if (current.granted) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CheckCircle,
-                            contentDescription = null,
-                            tint = SageGreen,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            text = if (bn) "Android থেকে নিশ্চিত" else "Confirmed by Android",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary,
+                            text = current.line,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
                         )
                     }
-                    if (safeIndex < steps.lastIndex) {
-                        Spacer(Modifier.height(10.dp))
-                        Button(
-                            onClick = { index = (safeIndex + 1).coerceAtMost(steps.lastIndex) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(50),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SoftCharcoal,
-                                contentColor = OnCharcoal,
-                            ),
-                        ) {
-                            Text(
-                                text = if (bn) "পরের চেক" else "Next check",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
+                }
+                Spacer(Modifier.height(14.dp))
+                if (primaryLabel.isNotEmpty()) {
+                    Button(
+                        onClick = primaryAction,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp),
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SoftCharcoal,
+                            contentColor = OnCharcoal,
+                        ),
+                    ) {
+                        Text(primaryLabel, style = MaterialTheme.typography.labelLarge)
+                        if (current.granted && safeIndex < steps.lastIndex) {
                             Spacer(Modifier.width(8.dp))
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
@@ -708,44 +571,7 @@ internal fun GuardPermissionWizard(
                                 modifier = Modifier.size(17.dp),
                             )
                         }
-                    } else {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = if (bn) "সব চেক দেখা শেষ" else "All checks reviewed",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextMuted,
-                        )
                     }
-                } else {
-                    Button(
-                        onClick = current.action,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SoftCharcoal,
-                            contentColor = OnCharcoal,
-                        ),
-                    ) {
-                        Text(current.actionLabel, style = MaterialTheme.typography.labelLarge)
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (current.tier == GuardPermissionTier.REQUIRED) {
-                            if (bn) {
-                                "এটি অনুমতি না দিলে Guard সশস্ত্র করা যাবে না। বাকি অ্যাপ স্বাভাবিকভাবে চলবে।"
-                            } else {
-                                "Guard cannot be armed until this is allowed. The rest of the app still works."
-                            }
-                        } else {
-                            if (bn) {
-                                "এখন বাদ দিলেও পরে Settings থেকে চালু করতে পারবেন।"
-                            } else {
-                                "You can skip this for now and turn it on later in Settings."
-                            }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
-                    )
                 }
                 current.secondaryAction?.let { secondaryAction ->
                     Spacer(Modifier.height(4.dp))
@@ -760,72 +586,6 @@ internal fun GuardPermissionWizard(
                             contentDescription = null,
                             modifier = Modifier.size(15.dp),
                         )
-                    }
-                }
-                if (
-                    !current.granted &&
-                    deniedOnce &&
-                    current.isSmsPermission &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM
-                ) {
-                    Spacer(Modifier.height(12.dp))
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = SoftCreamSurface,
-                        border = BorderStroke(1.dp, SoftOutline),
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = if (bn) "Android SMS ব্লক করেছে?" else "Android blocked SMS?",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = TextPrimary,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = if (bn) {
-                                    "Android 15+ Play Store-এর বাইরে ইনস্টল করা অ্যাপের SMS ব্লক করে। " +
-                                        "App info → More (⋮) → Allow restricted settings খুলে Permissions → SMS দিন।"
-                                } else {
-                                    "Android 15+ blocks SMS for apps installed outside the Play Store. " +
-                                        "Open App info, tap More (⋮) → Allow restricted settings, " +
-                                        "then Permissions → SMS."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                            )
-                            TextButton(onClick = openAppSettings) {
-                                Text(
-                                    text = if (bn) "App info খুলুন" else "Open App info",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
-                    }
-                }
-                if (
-                    !current.granted &&
-                    deniedOnce &&
-                    current.usesRuntimeDialog &&
-                    !current.isSmsPermission
-                ) {
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = if (bn) "ডায়ালগ না এলে" else "No dialog?",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
-                        )
-                        TextButton(onClick = openAppSettings) {
-                            Text(
-                                text = if (bn) "অ্যাপ সেটিংস" else "App settings",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
                     }
                 }
             }
@@ -848,7 +608,7 @@ internal fun GuardPermissionWizard(
                 Spacer(Modifier.width(4.dp))
                 Text(if (bn) "পেছনে" else "Back", style = MaterialTheme.typography.labelLarge)
             }
-            if (!current.granted && !isLastStep(safeIndex, steps)) {
+            if (!current.granted && safeIndex < steps.lastIndex) {
                 TextButton(onClick = { index = (safeIndex + 1).coerceAtMost(steps.lastIndex) }) {
                     Text(
                         text = if (bn) "পরে" else "Not now",
@@ -861,7 +621,9 @@ internal fun GuardPermissionWizard(
         Button(
             onClick = onContinue,
             enabled = continueEnabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp),
             shape = RoundedCornerShape(50),
             colors = ButtonDefaults.buttonColors(
                 containerColor = SoftCharcoal,
@@ -879,26 +641,8 @@ internal fun GuardPermissionWizard(
                 modifier = Modifier.size(18.dp),
             )
         }
-        if (!continueEnabled) {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = if (missingRequired.isNotEmpty()) {
-                    if (bn) {
-                        "বাকি আছে: ${missingRequired.joinToString(" · ") { it.title }}"
-                    } else {
-                        "Still needed: ${missingRequired.joinToString(" · ") { it.title }}"
-                    }
-                } else {
-                    if (bn) "উপরের আবশ্যক চেকগুলো শেষ করুন।" else "Finish the required checks above."
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
-            )
-        }
     }
 }
-
-private fun isLastStep(index: Int, steps: List<GuardPermissionStep>): Boolean = index == steps.lastIndex
 
 private fun tierLabel(bn: Boolean, tier: GuardPermissionTier): String = when (tier) {
     GuardPermissionTier.REQUIRED -> if (bn) "আবশ্যক" else "REQUIRED"

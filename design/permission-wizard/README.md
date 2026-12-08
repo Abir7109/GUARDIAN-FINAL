@@ -80,8 +80,6 @@ All 14 page-specific stickers are in `stickers/` as transparent 512 × 512 PNGs.
 
 The stickers are wired into the app. Copies live in
 `app/src/main/res/drawable-nodpi/permission_*.png` and are rendered at 92 dp by
-`GuardPermissionWizard.kt`. The wizard now groups required, recommended, and
-optional access, shows required-check progress, uses per-permission action
-labels, and keeps Android settings as the only place where access is granted.
-The location, accessibility, notification-listener, SMS, phone-state, battery,
-and device-admin disclosures were corrected to match current behavior.
+`GuardPermissionWizard.kt`. Each page is limited to one sticker, one headline,
+one short line, and one action. Required-check progress stays at the top, and
+Android settings remain the only place where access is granted.
