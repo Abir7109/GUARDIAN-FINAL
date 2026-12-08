@@ -74,4 +74,14 @@ These are important correctness/privacy issues found while reading the current w
 
 ## Sticker inventory
 
-All 14 page-specific stickers are in `stickers/` as transparent 512 × 512 PNGs. Backgrounds were removed and alpha transparency verified. The sticker set is ready for design review and integration; no Android resource references or permission wizard source changes have been made yet. Inspect the final artwork at the intended 80–104 dp size, then wire each image into its matching `GuardPermissionStep`.
+All 14 page-specific stickers are in `stickers/` as transparent 512 × 512 PNGs. Backgrounds were removed and alpha transparency verified.
+
+## Android integration status
+
+The stickers are wired into the app. Copies live in
+`app/src/main/res/drawable-nodpi/permission_*.png` and are rendered at 92 dp by
+`GuardPermissionWizard.kt`. The wizard now groups required, recommended, and
+optional access, shows required-check progress, uses per-permission action
+labels, and keeps Android settings as the only place where access is granted.
+The location, accessibility, notification-listener, SMS, phone-state, battery,
+and device-admin disclosures were corrected to match current behavior.

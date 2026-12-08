@@ -126,7 +126,7 @@ fun GuardScreen(
     var testerName by remember { mutableStateOf("") }
     val timeFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
     val accessReady = permissions.coreReady &&
-        permissions.messagingTriggerReady &&
+        permissions.accessibility &&
         permissions.deviceLocationEnabled &&
         permissions.secureLock
     val missingAccess = listOf(
@@ -135,9 +135,9 @@ fun GuardScreen(
         permissions.readPhoneState,
         permissions.fineLocation,
         permissions.notifications,
-        permissions.messagingTriggerReady,
         permissions.deviceLocationEnabled,
         permissions.secureLock,
+        permissions.accessibility,
     ).count { !it }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshPermissions() }
@@ -786,7 +786,7 @@ fun GuardSetupScreen(
     var pinError by remember { mutableStateOf<String?>(null) }
     var editingPin by remember { mutableStateOf(false) }
     val accessReady = permissions.coreReady &&
-        permissions.messagingTriggerReady &&
+        permissions.accessibility &&
         permissions.deviceLocationEnabled &&
         permissions.secureLock
     val pinReady = settings.hasPin || pinSaved

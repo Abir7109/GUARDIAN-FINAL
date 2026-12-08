@@ -201,7 +201,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             if (!perms.accessibility) {
-                _message.value = "Enable Guardian accessibility before turning on Guard — it blocks the power button and power menu"
+                _message.value = "Enable Guardian accessibility before turning on Guard - it provides the best-effort power-off shield"
                 GuardEventLogger.log(
                     app,
                     GuardEventLogger.Types.PERMISSION_MISSING,
