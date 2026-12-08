@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -68,6 +69,8 @@ import com.example.ui.theme.OnCharcoal
 import com.example.ui.theme.OrganicWellnessBadge
 import com.example.ui.theme.PastelPink
 import com.example.ui.theme.PowderBlue
+import com.example.ui.theme.PowderBlueSoft
+import com.example.ui.theme.SageGreenSoft
 import com.example.ui.theme.SoftCharcoal
 import com.example.ui.theme.SoftCreamSurface
 import com.example.ui.theme.SoftOutline
@@ -78,15 +81,16 @@ import com.example.ui.theme.WarmIvory
 
 private data class OnboardingPage(
     val imageRes: Int,
+    val imageTint: Color,
     val eyebrowEn: String,
     val eyebrowBn: String,
     val titleEn: String,
     val titleBn: String,
     val bodyEn: String,
     val bodyBn: String,
-    val noteEn: String,
-    val noteBn: String,
-    val noteIcon: ImageVector,
+    val footnoteEn: String,
+    val footnoteBn: String,
+    val footnoteIcon: ImageVector,
     val imageDescriptionEn: String,
     val imageDescriptionBn: String,
 )
@@ -104,45 +108,48 @@ fun OnboardingScreen(
         listOf(
             OnboardingPage(
                 imageRes = R.drawable.onboarding_phone_loss,
-                eyebrowEn = "WHEN YOUR PHONE IS LOST OR STOLEN",
-                eyebrowBn = "ফোন হারালে বা চুরি হলে",
-                titleEn = "A clear next step when your phone goes missing.",
-                titleBn = "ফোন হারিয়ে গেলে পরের ধাপটি পরিষ্কার থাকুক।",
-                bodyEn = "Guardian AI helps you secure your SIM and mobile-money accounts, record what happened, and prepare a police-report draft—in English or Bangla.",
-                bodyBn = "Guardian AI আপনাকে সিম ও মোবাইল-মানি অ্যাকাউন্ট সুরক্ষিত করতে, ঘটনাটি লিখে রাখতে এবং পুলিশ রিপোর্টের খসড়া তৈরি করতে সাহায্য করে—বাংলা বা ইংরেজিতে।",
-                noteEn = "A response companion, not the police or 999. It does not file a report automatically. If someone is in immediate danger, call 999.",
-                noteBn = "এটি একটি সহায়ক অ্যাপ—পুলিশ বা ৯৯৯-এর বিকল্প নয়। এটি স্বয়ংক্রিয়ভাবে কোনো রিপোর্ট দাখিল করে না। কেউ তাৎক্ষণিক বিপদে থাকলে ৯৯৯-এ কল করুন।",
-                noteIcon = Icons.Outlined.Shield,
-                imageDescriptionEn = "Three moments: protecting accounts, recording the incident, and preparing a report draft.",
-                imageDescriptionBn = "তিনটি ধাপ: অ্যাকাউন্ট সুরক্ষা, ঘটনা লিপিবদ্ধ করা এবং রিপোর্টের খসড়া তৈরি।",
+                imageTint = ButterYellowSoft,
+                eyebrowEn = "PHONE LOST OR STOLEN",
+                eyebrowBn = "ফোন হারানো বা চুরি",
+                titleEn = "Know your next step.",
+                titleBn = "পরের ধাপটি জানুন।",
+                bodyEn = "A calm, guided path through the first hours after your phone goes missing—in English or Bangla.",
+                bodyBn = "ফোন হারালে প্রথম কয়েক ঘণ্টায় কী করবেন, তা শান্তভাবে ধাপে ধাপে জানুন—বাংলা বা ইংরেজিতে।",
+                footnoteEn = "Not the police or 999. Call 999 if someone is in danger.",
+                footnoteBn = "পুলিশ বা ৯৯৯ নয়। কেউ বিপদে থাকলে ৯৯৯-এ কল করুন।",
+                footnoteIcon = Icons.Outlined.Shield,
+                imageDescriptionEn = "Protect accounts, record the incident, and prepare a report draft.",
+                imageDescriptionBn = "অ্যাকাউন্ট সুরক্ষা, ঘটনা লিপিবদ্ধ করা এবং রিপোর্টের খসড়া তৈরি।",
             ),
             OnboardingPage(
                 imageRes = R.drawable.onboarding_guard,
-                eyebrowEn = "OPTIONAL ON-DEVICE PROTECTION",
-                eyebrowBn = "ঐচ্ছিক অন-ডিভাইস সুরক্ষা",
-                titleEn = "Set up Guard before you need it.",
-                titleBn = "প্রয়োজনের আগেই Guard সেট আপ করুন।",
-                bodyEn = "If you choose, arm Guard for on-device alerts such as a detected SIM change and an emergency alarm. You decide whether to enable it and grant its permissions. Availability can vary by Android version and device settings.",
-                bodyBn = "আপনি চাইলে সিম পরিবর্তন শনাক্তকরণ ও জরুরি অ্যালার্মের মতো অন-ডিভাইস সতর্কতার জন্য Guard চালু করতে পারেন। এটি চালু করবেন কি না এবং অনুমতি দেবেন কি না, তা আপনার সিদ্ধান্ত। Android সংস্করণ ও ডিভাইস সেটিংস অনুযায়ী সুবিধা ভিন্ন হতে পারে।",
-                noteEn = "Guard is optional and user-configured. You can turn it off anytime.",
-                noteBn = "Guard সম্পূর্ণ ঐচ্ছিক এবং আপনার নিয়ন্ত্রণে। আপনি যেকোনো সময় এটি বন্ধ করতে পারেন।",
-                noteIcon = Icons.Outlined.Lock,
-                imageDescriptionEn = "A phone protected by an optional on-device Guard shield and a SIM-change alert.",
-                imageDescriptionBn = "ঐচ্ছিক অন-ডিভাইস Guard সুরক্ষা ও সিম পরিবর্তনের সতর্কতাসহ একটি ফোন।",
+                imageTint = PowderBlueSoft,
+                eyebrowEn = "OPTIONAL PROTECTION",
+                eyebrowBn = "ঐচ্ছিক সুরক্ষা",
+                titleEn = "Add Guard when you're ready.",
+                titleBn = "প্রস্তুত হলে Guard চালু করুন।",
+                bodyEn = "Choose on-device SIM-change alerts and an emergency alarm. You control the permissions—and can turn it off anytime.",
+                bodyBn = "সিম পরিবর্তনের সতর্কতা ও জরুরি অ্যালার্ম—আপনি চাইলে চালু করুন। অনুমতি আপনার নিয়ন্ত্রণে; যেকোনো সময় বন্ধও করতে পারেন।",
+                footnoteEn = "Optional. Availability varies by device.",
+                footnoteBn = "ঐচ্ছিক। ডিভাইস অনুযায়ী সুবিধা ভিন্ন হতে পারে।",
+                footnoteIcon = Icons.Outlined.Lock,
+                imageDescriptionEn = "Optional on-device Guard protection with a SIM-change alert.",
+                imageDescriptionBn = "সিম পরিবর্তনের সতর্কতাসহ ঐচ্ছিক অন-ডিভাইস Guard সুরক্ষা।",
             ),
             OnboardingPage(
                 imageRes = R.drawable.onboarding_privacy,
-                eyebrowEn = "PRIVATE, OFFLINE-READY, YOUR CHOICE",
-                eyebrowBn = "গোপনীয়, অফলাইন-প্রস্তুত, আপনার সিদ্ধান্ত",
-                titleEn = "Your information stays in your control.",
-                titleBn = "আপনার তথ্য আপনার নিয়ন্ত্রণেই থাকে।",
-                bodyEn = "Save incident details locally and continue with core steps offline. Sensitive values such as an IMEI are protected on the device. Location is used only through a location-sharing or incident-location choice you enable. Cloud sync and AI features need connectivity and applicable consent.",
-                bodyBn = "ঘটনার বিবরণ ডিভাইসে সংরক্ষণ করুন এবং ইন্টারনেট ছাড়াই মূল ধাপগুলো চালিয়ে যান। IMEI-এর মতো সংবেদনশীল তথ্য ডিভাইসেই সুরক্ষিত থাকে। আপনি যে লোকেশন-শেয়ারিং বা ঘটনার-লোকেশন বিকল্প চালু করবেন, শুধুমাত্র তখনই লোকেশন ব্যবহার করা হয়। ক্লাউড সিঙ্ক ও AI সুবিধার জন্য ইন্টারনেট এবং আপনার সম্মতি প্রয়োজন।",
-                noteEn = "Offline support covers core steps only. Cloud sync and AI need connectivity and consent.",
-                noteBn = "অফলাইন সুবিধা শুধু মূল ধাপগুলোতে প্রযোজ্য। ক্লাউড সিঙ্ক ও AI-এর জন্য ইন্টারনেট ও সম্মতি প্রয়োজন।",
-                noteIcon = Icons.Outlined.CloudOff,
-                imageDescriptionEn = "A private phone with a document lock, cloud, and location markers.",
-                imageDescriptionBn = "নথি-লক, ক্লাউড ও লোকেশন চিহ্নসহ একটি গোপনীয় ফোন।",
+                imageTint = SageGreenSoft,
+                eyebrowEn = "PRIVATE & OFFLINE-READY",
+                eyebrowBn = "গোপনীয় ও অফলাইন-প্রস্তুত",
+                titleEn = "Your data stays yours.",
+                titleBn = "আপনার তথ্য আপনারই থাকে।",
+                bodyEn = "Core steps work offline. Location is used only when you choose. Cloud sync and AI need internet and consent.",
+                bodyBn = "মূল ধাপগুলো অফলাইনেও চলে। আপনি চাইলে তবেই লোকেশন ব্যবহার হয়। ক্লাউড সিঙ্ক ও AI-এর জন্য ইন্টারনেট ও সম্মতি দরকার।",
+                footnoteEn = "AI report text is a draft for you to review.",
+                footnoteBn = "AI-তৈরি রিপোর্ট শুধু খসড়া—আপনি যাচাই করে নেবেন।",
+                footnoteIcon = Icons.Outlined.CloudOff,
+                imageDescriptionEn = "A private phone with a lock, cloud, and location markers.",
+                imageDescriptionBn = "লক, ক্লাউড ও লোকেশন চিহ্নসহ একটি গোপনীয় ফোন।",
             ),
         )
     }
@@ -234,56 +241,66 @@ fun OnboardingScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.Start,
                     ) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(28.dp),
+                            color = item.imageTint,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(210.dp)
+                                    .padding(10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(item.imageRes),
+                                    contentDescription = if (bn) item.imageDescriptionBn else item.imageDescriptionEn,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Fit,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(20.dp))
                         Text(
                             text = if (bn) item.eyebrowBn else item.eyebrowEn,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.3.sp,
+                            letterSpacing = 1.1.sp,
                             color = TextSecondary,
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = if (bn) item.titleBn else item.titleEn,
                             style = MaterialTheme.typography.headlineMedium,
                             color = TextPrimary,
                         )
-                        Spacer(Modifier.height(16.dp))
-                        Image(
-                            painter = painterResource(item.imageRes),
-                            contentDescription = if (bn) item.imageDescriptionBn else item.imageDescriptionEn,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(200.dp),
-                            contentScale = ContentScale.Fit,
-                        )
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(10.dp))
                         Text(
                             text = if (bn) item.bodyBn else item.bodyEn,
                             style = MaterialTheme.typography.bodyLarge,
                             color = TextSecondary,
                         )
                         if (idx == 0) {
-                            Spacer(Modifier.height(16.dp))
-                            OnboardingActionStrip(bn = bn)
+                            Spacer(Modifier.height(18.dp))
+                            OnboardingStepRow(bn = bn)
                         }
-                        Spacer(Modifier.height(18.dp))
-                        GuardianCard(dottedBorder = true, containerColor = SoftCreamSurface) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(
-                                    modifier = Modifier.size(36.dp),
-                                    shape = CircleShape,
-                                    color = ButterYellowSoft,
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(item.noteIcon, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                                Text(
-                                    text = if (bn) item.noteBn else item.noteEn,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = TextPrimary,
-                                )
-                            }
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Icon(
+                                item.footnoteIcon,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = if (bn) item.footnoteBn else item.footnoteEn,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted,
+                            )
                         }
                     }
                 }
@@ -326,8 +343,8 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun OnboardingActionStrip(bn: Boolean) {
-    val actions = if (bn) {
+private fun OnboardingStepRow(bn: Boolean) {
+    val steps = if (bn) {
         listOf(
             Icons.Outlined.Shield to "অ্যাকাউন্ট সুরক্ষা",
             Icons.Outlined.Description to "ঘটনা লিখুন",
@@ -344,27 +361,27 @@ private fun OnboardingActionStrip(bn: Boolean) {
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        actions.forEach { (icon, label) ->
-            Surface(
+        steps.forEach { (icon, label) ->
+            Column(
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(16.dp),
-                color = SoftCreamSurface,
-                border = BorderStroke(1.dp, SoftOutline),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Surface(
+                    modifier = Modifier.size(34.dp),
+                    shape = CircleShape,
+                    color = SoftCreamSurface,
                 ) {
-                    Icon(icon, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(15.dp))
-                    Text(
-                        text = label,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextPrimary,
-                        textAlign = TextAlign.Center,
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(icon, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(17.dp))
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
