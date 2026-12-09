@@ -51,12 +51,19 @@ class Settings(BaseSettings):
     sentinel_brief_cache_ttl_seconds: int = 45
 
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    # Canonical public origin used to build expiring photo-link URLs (e.g.
+    # https://guardian-api-edy8.onrender.com). When blank the link host is taken
+    # from the incoming request's Host header, which is wrong behind proxies or
+    # dev tunnels. Production must set this so delivered links always resolve.
+    public_base_url: str = ""
     knowledge_base_path: str = "knowledge_base/processed/verified_documents.json"
     ml_models_dir: str = "ml/models"
 
     # Tester diagnostics ingest. The Android client sends the same key in the
     # X-Guard-Log-Key header. Override this before sharing builds with testers.
+    # Disabled by default so device logs are neither stored nor mirrored to disk.
     guard_log_ingest_key: str = "guardian-tester-logs"
+    device_log_ingest_enabled: bool = False
     device_log_dir: str = "backend/logs/device-logs"
     device_log_retention_days: int = 14
 

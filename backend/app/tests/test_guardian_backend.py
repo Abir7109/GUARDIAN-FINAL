@@ -1454,3 +1454,40 @@ def test_guard_capture_media_upload_and_expiring_view(client: TestClient):
     assert expired_page.status_code == 404
     expired_image = client.get(f"{view_path}/{media_ids['front']}")
     assert expired_image.status_code == 404
+
+
+def test_guard_capture_view_url_prefers_public_base_url(client: TestClient):
+    from urllib.parse import urlparse
+
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    original = settings.public_base_url
+    settings.public_base_url = "https://guardian-api-edy8.onrender.com"
+    try:
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "capture-public-url@example.com",
+                "password": "StrongPassword!2026",
+                "full_name": "Public URL",
+            },
+        )
+        assert reg.status_code == 201
+        headers = _auth_header(reg.json()["access_token"])
+
+        created = client.post(
+            "/api/v1/guard/media/sessions",
+            headers=headers,
+            files={"rear": ("rear.jpg", b"\xff\xd8\xff\xe0" + b"rear" * 16, "image/jpeg")},
+        )
+        assert created.status_code == 201, created.text
+        view_url = created.json()["view_url"]
+        assert view_url.startswith("https://guardian-api-edy8.onrender.com/api/v1/guard/media/")
+
+        view_path = urlparse(view_url).path
+        page = client.get(view_path)
+        assert page.status_code == 200
+        assert "Guardian intruder photos" in page.text
+    finally:
+        settings.public_base_url = original

@@ -75,7 +75,7 @@ Release builds are minified, resource-shrunk, signed, and point at HTTPS by defa
   guardian.keystore.keyAlias=upload
   guardian.keystore.keyPassword=...
   ```
-- Backend URL: `guardian.backend.url.release` in `local.properties` (or `GUARDIAN_BACKEND_URL_RELEASE`) overrides the default `https://guardian-api-edy8.onrender.com`. Debug builds use `guardian.backend.url.debug` / `GUARDIAN_BACKEND_URL_DEBUG` (default `http://10.0.2.2:8000`).
+- Backend URL: `guardian.backend.url.release` in `local.properties` (or `GUARDIAN_BACKEND_URL_RELEASE`) overrides the default `https://guardian-api-edy8.onrender.com`. **Release builds must point at a stable HTTPS origin (Render):** `app/build.gradle.kts` fails the build if the release URL contains `ngrok` or is not HTTPS, because delivered intruder-photo links inherit this host and a dev tunnel hostname rotates/goes offline (`ERR_NGROK_3200`). Debug builds use `guardian.backend.url.debug` / `GUARDIAN_BACKEND_URL_DEBUG` (default `http://10.0.2.2:8000`).
 - Tester diagnostics key: `guardian.log.key` in `local.properties` (or `GUARDIAN_LOG_KEY`) overrides the default `guardian-tester-logs`; it must match the backend `GUARD_LOG_INGEST_KEY`.
 - Session tokens: access and refresh tokens are encrypted with an Android Keystore AES-256-GCM key before being written to DataStore; legacy plaintext values are migrated on app start. Encryption fails closed (no plaintext fallback) if the Keystore is unavailable. An OkHttp `Authenticator` refreshes the access token on `401` using `POST /api/v1/auth/refresh` and persists the rotated tokens.
 - Verify: `apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk`
@@ -83,7 +83,22 @@ Release builds are minified, resource-shrunk, signed, and point at HTTPS by defa
 
 ---
 
-## 6. End-to-End Demo Flow
+## 6. Local Laptop Log Stack (Tester Diagnostics)
+For hackathon testing, the backend can run on the team laptop instead of Render so tester logs are written locally.
+1. One-time DB setup: `python -m alembic -c backend/alembic.ini upgrade head`
+2. Start everything (backend on 8000, ngrok on 4040, dashboard on 3000):
+   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start-guardian-stack.ps1`
+   - Process logs: `backend\logs\backend.*.log`, `ngrok.*.log`, `dashboard.*.log`, `stack.log`
+   - Device logs: `backend\logs\device-logs\*.jsonl` and `backend\guardian_ai.db` (`device_logs` table)
+3. Debug builds only: point `guardian.backend.url.debug` in `local.properties` at the tunnel HTTPS URL (no trailing slash, no `/api/v1`). **Never point `guardian.backend.url.release` at ngrok** — release builds must ship the Render URL so photo links stay valid for users (the Gradle guard rejects tunnel hosts). The app's `guardian.log.key` must match `GUARD_LOG_INGEST_KEY` (default `guardian-tester-logs`).
+4. Dashboard: keep `BACKEND_URL=http://127.0.0.1:8000/api/v1` in `dashboard/.env.local`, then open `http://localhost:3000` and use **Tester Logs**.
+5. Auto-start: `GuardianLocalStack.vbs` in the user's Startup folder runs the script at logon; the scheduled task `Guardian Local Stack` re-runs it every 5 minutes as a watchdog.
+6. Stable URL: put the ngrok static domain in `scripts/ngrok-domain.txt` (gitignored); the script passes `--url https://<domain>`. Without a static domain, ngrok assigns a random URL on each restart and the APK must be rebuilt.
+7. Inspect logs: open the dashboard tab, read the SQLite/JSONL files above, or call `GET /api/v1/diagnostics/logs` with an admin bearer token.
+
+---
+
+## 7. End-to-End Demo Flow
 1. **Android Onboarding & Offline-First Entry:** Launch the app, choose `EN` or `বাংলা`, complete the 3-slide onboarding, and tap **Continue in Offline-First Mode** (or sign in against `http://10.0.2.2:8000`).
 2. **Device Vault:** Open **Profile -> Device & Encrypted IMEI Vault**, save a Luhn-valid 15-digit IMEI (`356938035643809`), verifying it displays masked (`•••• •••• •••• 3809`).
 3. **Emergency Workflow:** Open the highlighted **Emergency** tab, log a suspected theft or snatching, optionally capture consent-based GPS coordinates, and confirm. The app saves the incident locally, immediately builds a prefilled `[DRAFT ONLY]` GD, and — when online — pushes the incident, device name, and draft to the admin case-file queue in one direct sync attempt.

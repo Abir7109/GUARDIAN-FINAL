@@ -19,6 +19,7 @@ from fastapi import (
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.entities import (
@@ -423,7 +424,8 @@ def create_capture_session(
         )
 
     db.commit()
-    view_url = str(request.base_url).rstrip("/") + f"/api/v1/guard/media/{session.view_token}"
+    view_base = (get_settings().public_base_url or str(request.base_url)).rstrip("/")
+    view_url = f"{view_base}/api/v1/guard/media/{session.view_token}"
     return {
         "session_id": session.id,
         "view_url": view_url,
