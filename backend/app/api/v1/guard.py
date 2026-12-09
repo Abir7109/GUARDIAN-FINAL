@@ -1,13 +1,35 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import hashlib
+import html
+import secrets
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.entities import GuardCommand, GuardDevice, GuardEvent, Incident, User
+from app.models.entities import (
+    GuardCaptureMedia,
+    GuardCaptureSession,
+    GuardCommand,
+    GuardDevice,
+    GuardEvent,
+    Incident,
+    User,
+)
 from app.schemas.dto import (
     GuardCommandAckRequest,
     GuardEventBatchRequest,
@@ -17,9 +39,38 @@ from app.schemas.dto import (
 
 router = APIRouter(prefix="/guard", tags=["Guard Device Telemetry"])
 
+_CAPTURE_MAX_BYTES = 2 * 1024 * 1024
+_CAPTURE_LINK_TTL = timedelta(hours=24)
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _parse_captured_at(raw: str) -> datetime | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return _as_utc(parsed)
+
+
+def _read_capture_upload(upload: UploadFile, camera: str) -> tuple[bytes, str, int]:
+    data = upload.file.read(_CAPTURE_MAX_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail=f"{camera} photo is empty")
+    if len(data) > _CAPTURE_MAX_BYTES:
+        raise HTTPException(status_code=413, detail=f"{camera} photo exceeds the 2 MB limit")
+    if not data.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(status_code=415, detail=f"{camera} photo must be a JPEG image")
+    return data, hashlib.sha256(data).hexdigest(), len(data)
 
 
 def _apply_location(
@@ -312,3 +363,143 @@ def acknowledge_guard_command(
         command.delivered_at = now
     db.commit()
     return {"command_id": command.id, "status": command.status}
+
+
+@router.post("/media/sessions", status_code=201)
+def create_capture_session(
+    request: Request,
+    rear: UploadFile | None = File(default=None),
+    front: UploadFile | None = File(default=None),
+    incident_id: str = Form(default=""),
+    device_fingerprint: str = Form(default=""),
+    captured_at: str = Form(default=""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if rear is None and front is None:
+        raise HTTPException(status_code=400, detail="At least one photo is required")
+
+    for old_session in (
+        db.query(GuardCaptureSession)
+        .filter(GuardCaptureSession.expires_at <= _utcnow())
+        .limit(20)
+        .all()
+    ):
+        db.delete(old_session)
+
+    fingerprint = (device_fingerprint or "").strip()
+    device = _device_for_user_or_register(db, user, fingerprint) if fingerprint else None
+
+    incident = None
+    incident_ref = (incident_id or "").strip()
+    if incident_ref:
+        incident = db.get(Incident, incident_ref)
+        if not incident or incident.user_id != user.id:
+            raise HTTPException(status_code=404, detail="Incident not found")
+
+    captured_at_value = _parse_captured_at(captured_at)
+    session = GuardCaptureSession(
+        user_id=user.id,
+        device_id=device.id if device else None,
+        incident_id=incident.id if incident else None,
+        view_token=secrets.token_urlsafe(32),
+        expires_at=_utcnow() + _CAPTURE_LINK_TTL,
+    )
+    db.add(session)
+
+    for camera, upload in (("rear", rear), ("front", front)):
+        if upload is None:
+            continue
+        data, digest, size = _read_capture_upload(upload, camera)
+        session.media.append(
+            GuardCaptureMedia(
+                camera=camera,
+                mime_type="image/jpeg",
+                size_bytes=size,
+                sha256=digest,
+                captured_at=captured_at_value,
+                data=data,
+            )
+        )
+
+    db.commit()
+    view_url = str(request.base_url).rstrip("/") + f"/api/v1/guard/media/{session.view_token}"
+    return {
+        "session_id": session.id,
+        "view_url": view_url,
+        "expires_at": _as_utc(session.expires_at).isoformat(),
+        "media_count": len(session.media),
+    }
+
+
+@router.get("/media/{token}", response_class=HTMLResponse, name="view_guard_capture")
+def view_capture(token: str, db: Session = Depends(get_db)):
+    session = (
+        db.query(GuardCaptureSession)
+        .filter(GuardCaptureSession.view_token == token)
+        .first()
+    )
+    if not session or _as_utc(session.expires_at) <= _utcnow():
+        raise HTTPException(status_code=404, detail="This photo link has expired")
+
+    media_items = sorted(session.media, key=lambda item: (item.camera != "rear", item.created_at or _utcnow()))
+    cards = []
+    for item in media_items:
+        label = "Rear camera" if item.camera == "rear" else "Front camera"
+        image_url = f"/api/v1/guard/media/{token}/{item.id}"
+        cards.append(
+            '<figure class="card">'
+            f'<img src="{html.escape(image_url)}" alt="{html.escape(label)} capture">'
+            f"<figcaption>{html.escape(label)}</figcaption>"
+            "</figure>"
+        )
+
+    captured_label = ""
+    if media_items and media_items[0].captured_at:
+        captured_label = _as_utc(media_items[0].captured_at).strftime("%d %b %Y, %H:%M UTC")
+    incident_label = f"Incident {html.escape(session.incident_id[:8])}" if session.incident_id else "Guardian alert"
+    body = (
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        "<meta name='robots' content='noindex, nofollow'>"
+        f"<title>Guardian captures - {incident_label}</title>"
+        "<style>"
+        "body{margin:0;padding:24px;background:#f7f3ea;color:#1f1d1a;font-family:system-ui,-apple-system,sans-serif}"
+        "h1{font-size:20px;margin:0 0 4px}p{margin:0 0 20px;color:#6b6459;font-size:14px}"
+        ".grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}"
+        ".card{margin:0;background:#fffdf8;border:1px solid #e7dfd2;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(31,29,26,.08)}"
+        ".card img{display:block;width:100%;height:auto}"
+        "figcaption{padding:10px 14px;font-size:13px;font-weight:600}"
+        "footer{margin-top:24px;font-size:12px;color:#8a8175}"
+        "</style></head><body>"
+        f"<h1>Guardian intruder photos</h1><p>{incident_label} · {html.escape(captured_label) or 'Capture time unavailable'}</p>"
+        f"<div class='grid'>{''.join(cards)}</div>"
+        "<footer>This private link expires automatically. If this was not your device, ignore it.</footer>"
+        "</body></html>"
+    )
+    return HTMLResponse(content=body, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/media/{token}/{media_id}")
+def get_capture_media(token: str, media_id: str, db: Session = Depends(get_db)):
+    session = (
+        db.query(GuardCaptureSession)
+        .filter(GuardCaptureSession.view_token == token)
+        .first()
+    )
+    if not session or _as_utc(session.expires_at) <= _utcnow():
+        raise HTTPException(status_code=404, detail="This photo link has expired")
+
+    item = db.get(GuardCaptureMedia, media_id)
+    if not item or item.session_id != session.id:
+        raise HTTPException(status_code=404, detail="Photo not found")
+
+    return Response(
+        content=item.data,
+        media_type=item.mime_type or "image/jpeg",
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
