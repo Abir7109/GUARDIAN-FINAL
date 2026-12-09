@@ -1456,6 +1456,69 @@ def test_guard_capture_media_upload_and_expiring_view(client: TestClient):
     assert expired_image.status_code == 404
 
 
+def test_guard_device_ownership_follows_current_account(client: TestClient):
+    first = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "device-claim-first@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Device First",
+        },
+    )
+    assert first.status_code == 201
+    first_headers = _auth_header(first.json()["access_token"])
+
+    fingerprint = "reinstall-same-phone-fingerprint"
+    initial = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=first_headers,
+        json={"device_fingerprint": fingerprint, "label": "Old account phone"},
+    )
+    assert initial.status_code == 200, initial.text
+    device_id = initial.json()["device_id"]
+
+    second = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "device-claim-second@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Device Second",
+        },
+    )
+    assert second.status_code == 201
+    second_headers = _auth_header(second.json()["access_token"])
+
+    reclaimed = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=second_headers,
+        json={"device_fingerprint": fingerprint, "label": "Reinstalled phone"},
+    )
+    assert reclaimed.status_code == 200, reclaimed.text
+    assert reclaimed.json()["device_id"] == device_id
+
+    location = client.post(
+        "/api/v1/guard/location",
+        headers=second_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.8103,
+            "longitude": 90.4125,
+            "accuracy_meters": 15.0,
+            "source": "emergency",
+        },
+    )
+    assert location.status_code == 200, location.text
+
+    media = client.post(
+        "/api/v1/guard/media/sessions",
+        headers=second_headers,
+        data={"device_fingerprint": fingerprint},
+        files={"rear": ("rear.jpg", b"\xff\xd8\xff\xe0" + b"rear" * 32, "image/jpeg")},
+    )
+    assert media.status_code == 201, media.text
+    assert media.json()["media_count"] == 1
+
+
 def test_guard_capture_view_url_prefers_public_base_url(client: TestClient):
     from urllib.parse import urlparse
 

@@ -37,6 +37,7 @@ from app.schemas.dto import (
     GuardHeartbeatRequest,
     GuardLocationPingRequest,
 )
+from app.services.audit import record_audit
 
 router = APIRouter(prefix="/guard", tags=["Guard Device Telemetry"])
 
@@ -90,6 +91,32 @@ def _apply_location(
     device.last_location_source = source
 
 
+def _claim_device_for_user(db: Session, device: GuardDevice, user: User) -> None:
+    """Move a device fingerprint to the authenticated caller.
+
+    A re-installed app or a re-registered account presents the same hardware
+    fingerprint. Instead of permanently locking the device to whichever account
+    registered it first (409/403 for the real owner), ownership follows the
+    currently signed-in account; every transfer is audit-logged.
+    """
+    if device.user_id == user.id:
+        return
+    prior_user_id = device.user_id
+    device.user_id = user.id
+    record_audit(
+        db,
+        actor_user_id=user.id,
+        actor_role=user.role,
+        action="guard.device_reclaimed",
+        resource_type="guard_device",
+        resource_id=device.id,
+        details={
+            "device_fingerprint": device.device_fingerprint,
+            "previous_user_id": prior_user_id,
+        },
+    )
+
+
 def _device_for_user(db: Session, user: User, fingerprint: str) -> GuardDevice:
     device = (
         db.query(GuardDevice)
@@ -98,8 +125,7 @@ def _device_for_user(db: Session, user: User, fingerprint: str) -> GuardDevice:
     )
     if not device:
         raise HTTPException(status_code=404, detail="Guard device is not registered")
-    if device.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Guard device belongs to another account")
+    _claim_device_for_user(db, device, user)
     return device
 
 
@@ -110,8 +136,7 @@ def _device_for_user_or_register(db: Session, user: User, fingerprint: str) -> G
         .first()
     )
     if device:
-        if device.user_id != user.id:
-            raise HTTPException(status_code=403, detail="Guard device belongs to another account")
+        _claim_device_for_user(db, device, user)
         return device
 
     device = GuardDevice(
@@ -140,8 +165,8 @@ def guard_heartbeat(
         .first()
     )
     now = _utcnow()
-    if device and device.user_id != user.id:
-        raise HTTPException(status_code=409, detail="Device fingerprint already registered")
+    if device:
+        _claim_device_for_user(db, device, user)
 
     if not device:
         device = GuardDevice(
