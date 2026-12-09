@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.os.Build
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -73,6 +76,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.GuardEventEntity
 import com.example.guard.GuardOemCompat
 import com.example.guard.GuardPermissions
+import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardSettings
 import com.example.ui.theme.ButterYellow
 import com.example.ui.theme.ButterYellowSoft
@@ -113,6 +117,11 @@ fun GuardScreen(
     viewModel: GuardViewModel = viewModel(),
 ) {
     val context = LocalContext.current
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) viewModel.setPhotoCaptureEnabled(true)
+    }
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val runtime by viewModel.runtime.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
@@ -517,6 +526,7 @@ fun GuardScreen(
             }
         }
 
+        if (GuardRemoteLogger.ENABLED) {
         item {
             GuardianCard(containerColor = SoftCreamSurface) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -588,6 +598,7 @@ fun GuardScreen(
                 }
             }
         }
+        }
 
         item {
             GuardianCard(containerColor = SoftCreamSurface) {
@@ -615,6 +626,24 @@ fun GuardScreen(
                     label = if (bn) "লোকেশন রিপ্লাই পাঠান" else "Send location reply",
                     checked = settings.locationReplyEnabled,
                     onCheckedChange = viewModel::setLocationReplyEnabled,
+                )
+                GuardSwitchRow(
+                    label = if (bn) "ট্রিগারে ছবি তুলুন" else "Capture intruder photos",
+                    subtitle = if (bn) {
+                        "অ্যালার্মের সময় পেছনের ও সামনের ক্যামেরা থেকে ১টি করে ছবি তুলে অ্যালার্ট চ্যাটে (যেমন WhatsApp) নিরাপদ ভিউ লিংক পাঠানো হবে।"
+                    } else {
+                        "On an alert, captures rear and front photos and sends a private view link in the alert chat (for example WhatsApp)."
+                    },
+                    checked = settings.photoCaptureEnabled,
+                    onCheckedChange = { enabled ->
+                        if (!enabled) {
+                            viewModel.setPhotoCaptureEnabled(false)
+                        } else if (GuardPermissions.hasPermission(context, Manifest.permission.CAMERA)) {
+                            viewModel.setPhotoCaptureEnabled(true)
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
                 )
             }
         }

@@ -6,6 +6,8 @@ import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,6 +35,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,16 +100,25 @@ internal fun GuardPermissionWizard(
     continueEnabled: Boolean,
 ) {
     val context = LocalContext.current
-    var deniedOnce by remember { mutableStateOf(false) }
+    var showRestrictedSettingsHelp by remember { mutableStateOf(false) }
+    var restrictedSettingsOpened by remember { mutableStateOf(false) }
     val runtimeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
         onRefresh()
-        deniedOnce = result.values.any { granted -> !granted }
+        if (result.values.any { granted -> !granted }) {
+            showRestrictedSettingsHelp = true
+        }
     }
     val requestRuntime: (Array<String>) -> Unit = { wanted ->
-        deniedOnce = false
         runtimeLauncher.launch(wanted)
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        onRefresh()
+        if (restrictedSettingsOpened) {
+            restrictedSettingsOpened = false
+            showRestrictedSettingsHelp = false
+        }
     }
     val openAppSettings: () -> Unit = {
         context.startGuardSettings(GuardPermissions.applicationDetailsSettingsIntent(context))
@@ -225,6 +237,22 @@ internal fun GuardPermissionWizard(
                         )
                     }
                 },
+            ),
+        )
+        add(
+            GuardPermissionStep(
+                stickerRes = R.drawable.ic_guard_shield,
+                title = if (bn) "ঐচ্ছিক: ট্রিগার ছবি" else "Optional: alert photos",
+                line = if (bn) {
+                    "অ্যালার্মের সময় পেছনের ও সামনের ক্যামেরা থেকে ছবি তুলে ট্রিগারকারীকে পাঠাতে দেয়।"
+                } else {
+                    "Lets Guard capture rear and front photos during an alert."
+                },
+                tier = GuardPermissionTier.OPTIONAL,
+                granted = permissions.camera,
+                usesRuntimeDialog = true,
+                actionLabel = if (bn) "ক্যামেরা অনুমতি দিন" else "Allow camera",
+                action = { requestRuntime(arrayOf(Manifest.permission.CAMERA)) },
             ),
         )
         add(
@@ -434,11 +462,9 @@ internal fun GuardPermissionWizard(
         current.tier == GuardPermissionTier.RECOMMENDED -> PowderBlueSoft
         else -> PastelPinkSoft
     }
-    val useSettingsFallback = deniedOnce && current.usesRuntimeDialog
     val primaryLabel = when {
         current.granted && safeIndex < steps.lastIndex -> if (bn) "পরের চেক" else "Next check"
         current.granted -> ""
-        useSettingsFallback -> if (bn) "অ্যাপ সেটিংস" else "Open app settings"
         else -> current.actionLabel
     }
     val primaryAction: () -> Unit = when {
@@ -446,11 +472,16 @@ internal fun GuardPermissionWizard(
             { index = (safeIndex + 1).coerceAtMost(steps.lastIndex) }
         }
         current.granted -> ({})
-        useSettingsFallback -> openAppSettings
         else -> current.action
     }
+    val showRestrictedHelp = showRestrictedSettingsHelp &&
+        current.usesRuntimeDialog &&
+        !current.granted
 
-    LaunchedEffect(safeIndex) { deniedOnce = false }
+    LaunchedEffect(safeIndex) {
+        showRestrictedSettingsHelp = false
+        restrictedSettingsOpened = false
+    }
 
     GuardianCard(containerColor = SoftCreamSurface) {
         Text(
@@ -571,6 +602,40 @@ internal fun GuardPermissionWizard(
                                 modifier = Modifier.size(17.dp),
                             )
                         }
+                    }
+                }
+                if (showRestrictedHelp) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = if (bn) {
+                            "Android এই অনুমতিটি ব্লক করেছে। Guardian AI-এর App info খুলে উপরের ডানদিকের ⋮ মেনু থেকে “Allow restricted settings” চালু করুন, তারপর এখানে ফিরে “${current.actionLabel}” আবার চাপুন।"
+                        } else {
+                            "Android blocked this permission. Open Guardian AI's App info, tap the ⋮ menu at the top-right, choose “Allow restricted settings”, then return here and tap “${current.actionLabel}” again."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            restrictedSettingsOpened = true
+                            openAppSettings()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, SoftCharcoal),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SoftCharcoal),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (bn) "অ্যাপ সেটিংস খুলুন" else "Open app settings",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
                 current.secondaryAction?.let { secondaryAction ->

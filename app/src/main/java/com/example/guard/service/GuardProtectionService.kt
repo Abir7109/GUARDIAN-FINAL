@@ -1,5 +1,6 @@
 package com.example.guard.service
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.PendingIntent
@@ -27,6 +28,8 @@ import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardLocationUploader
 import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardPermissions
+import com.example.guard.GuardPhotoCapture
+import com.example.guard.GuardPhotoDelivery
 import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardSettings
 import com.example.guard.GuardSimMonitor
@@ -50,6 +53,10 @@ class GuardProtectionService : Service() {
     private var locationReceiverRegistered = false
     @Volatile private var settings = GuardSettings()
     private var lastNotifiedArmed: Boolean? = null
+    private var lastNotifiedPhotoCapture: Boolean? = null
+    @Volatile private var cameraFgsActive = false
+    @Volatile private var captureInProgress = false
+    private var lastCameraPromotionAttemptAt = 0L
     @Volatile private var lastTriggerReady: Boolean? = null
     @Volatile private var lastPowerShieldReady: Boolean? = null
     private lateinit var prefs: com.example.guard.GuardPreferencesRepository
@@ -97,7 +104,9 @@ class GuardProtectionService : Service() {
                     GuardLocationAlertController.evaluate(this@GuardProtectionService, updated.armed)
                     if (!updated.armed) {
                         stopSelf()
-                    } else if (lastNotifiedArmed != updated.armed) {
+                    } else if (lastNotifiedArmed != updated.armed ||
+                        lastNotifiedPhotoCapture != updated.photoCaptureEnabled
+                    ) {
                         startForegroundNotification(updated)
                     }
                 }
@@ -231,7 +240,80 @@ class GuardProtectionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (foregroundStarted &&
+            !cameraFgsActive &&
+            settings.photoCaptureEnabled &&
+            GuardPermissions.hasPermission(this, Manifest.permission.CAMERA) &&
+            System.currentTimeMillis() - lastCameraPromotionAttemptAt > CAMERA_PROMOTION_RETRY_MS
+        ) {
+            lastCameraPromotionAttemptAt = System.currentTimeMillis()
+            startForegroundNotification(settings)
+        }
+        if (intent?.action == GuardConstants.ACTION_SMS_TRIGGER) {
+            val sender = intent.getStringExtra(GuardConstants.EXTRA_SENDER).orEmpty()
+            val body = intent.getStringExtra(GuardConstants.EXTRA_SMS_BODY).orEmpty()
+            if (sender.isNotBlank() && body.isNotBlank()) {
+                scope.launch {
+                    try {
+                        GuardTriggerManager.onSmsReceived(this@GuardProtectionService, body, sender)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "SMS trigger handoff failed", e)
+                    }
+                }
+            }
+        } else if (intent?.action == GuardConstants.ACTION_CAPTURE_INTRUDER) {
+            val incidentId = intent.getStringExtra(GuardConstants.EXTRA_INCIDENT_ID).orEmpty()
+            val sender = intent.getStringExtra(GuardConstants.EXTRA_SENDER).orEmpty()
+            requestIntruderCapture(incidentId, sender)
+        }
         return if (foregroundStarted) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun requestIntruderCapture(incidentId: String, sender: String) {
+        if (incidentId.isBlank() || captureInProgress) return
+        if (!settings.armed || !settings.photoCaptureEnabled) return
+        if (!GuardPermissions.hasPermission(this, Manifest.permission.CAMERA)) {
+            GuardEventLogger.logAsync(
+                this,
+                GuardEventLogger.Types.PERMISSION_MISSING,
+                "Intruder photos skipped: camera permission is missing",
+            )
+            return
+        }
+        if (!cameraFgsActive) {
+            GuardRemoteLogger.logWarn(
+                this,
+                "capture",
+                "Intruder photos skipped: camera foreground type is unavailable",
+            )
+            GuardEventLogger.logAsync(
+                this,
+                GuardEventLogger.Types.PERMISSION_MISSING,
+                "Intruder photos skipped: camera foreground type is unavailable",
+            )
+            return
+        }
+        captureInProgress = true
+        scope.launch {
+            try {
+                val result = GuardPhotoCapture.capture(this@GuardProtectionService)
+                GuardPhotoDelivery.persistAndDeliver(
+                    this@GuardProtectionService,
+                    incidentId,
+                    sender,
+                    result,
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "Intruder photo capture failed", e)
+                GuardEventLogger.logAsync(
+                    this@GuardProtectionService,
+                    GuardEventLogger.Types.PERMISSION_MISSING,
+                    "Intruder photo capture failed: ${e.javaClass.simpleName}",
+                )
+            } finally {
+                captureInProgress = false
+            }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -333,14 +415,18 @@ class GuardProtectionService : Service() {
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
             .build()
-        val started = GuardForegroundStarter.start(
+        val usedType = GuardForegroundStarter.startWithType(
             this,
             GuardConstants.NOTIFICATION_ID_PROTECTION,
             notification,
-            foregroundServiceTypes(),
+            foregroundServiceTypes(settings),
         )
-        if (started) {
+        if (usedType != null) {
             foregroundStarted = true
+            cameraFgsActive = usedType != 0 &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                (usedType and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0
+            lastNotifiedPhotoCapture = settings.photoCaptureEnabled
             GuardController.setProtectionRunning(true)
             return true
         }
@@ -354,7 +440,7 @@ class GuardProtectionService : Service() {
         return false
     }
 
-    private fun foregroundServiceTypes(): List<Int> {
+    private fun foregroundServiceTypes(settings: GuardSettings): List<Int> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return listOf(0)
         val base = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -362,13 +448,22 @@ class GuardProtectionService : Service() {
             0
         }
         val locationAllowed = GuardLocationHelper.hasLocationPermission(this)
-        if (!locationAllowed) return listOf(base)
-        val combined = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            base or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        } else {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        val cameraAllowed = settings.photoCaptureEnabled &&
+            GuardPermissions.hasPermission(this, Manifest.permission.CAMERA) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+
+        var combined = base
+        if (locationAllowed) combined = combined or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        if (cameraAllowed) combined = combined or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+
+        val fallbacks = mutableListOf(combined)
+        if (locationAllowed) {
+            val locationOnly = base or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (locationOnly != combined) fallbacks += locationOnly
         }
-        return if (combined == base) listOf(base) else listOf(combined, base)
+        if (base != combined) fallbacks += base
+        fallbacks += 0
+        return fallbacks.distinct()
     }
 
     companion object {
@@ -377,5 +472,6 @@ class GuardProtectionService : Service() {
         private const val SIM_TAMPER_INITIAL_DELAY_MS = 8_000L
         private const val SIM_TAMPER_INTERVAL_MS = 10_000L
         private const val TRIGGER_ACCESS_INTERVAL_MS = 30_000L
+        private const val CAMERA_PROMOTION_RETRY_MS = 60_000L
     }
 }

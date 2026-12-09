@@ -406,6 +406,28 @@ class GuardianRepository(
         addTimelineObservation(incidentId, "Evidence attached: $displayName", "evidence_added")
     }
 
+    suspend fun attachGuardCapture(
+        incidentId: String,
+        file: File,
+        cameraLabel: String,
+        capturedAtMillis: Long,
+    ) {
+        db.incidentDao().insertEvidence(
+            IncidentEvidenceEntity(
+                incidentId = incidentId,
+                uriString = Uri.fromFile(file).toString(),
+                displayName = "Intruder photo ($cameraLabel camera)",
+                notes = "Automatically captured during a Guard emergency trigger.",
+                createdAtMillis = capturedAtMillis,
+            )
+        )
+        addTimelineObservation(
+            incidentId,
+            "Intruder photo captured from $cameraLabel camera",
+            "guard_capture",
+        )
+    }
+
     suspend fun toggleChecklistItem(item: ChecklistItemEntity) {
         val now = System.currentTimeMillis()
         val next = !item.isCompleted

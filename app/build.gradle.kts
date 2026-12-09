@@ -25,6 +25,17 @@ val debugBackendUrl =
 val releaseBackendUrl =
   localOrEnv("guardian.backend.url.release", "GUARDIAN_BACKEND_URL_RELEASE")
     ?: "https://guardian-api-edy8.onrender.com"
+// Photo-link and API traffic shipped to users must hit a stable HTTPS origin.
+// A dev tunnel (ngrok etc.) gets a new hostname on restart, so every delivered
+// intruder-photo link would break with ERR_NGROK_3200.
+if (releaseBackendUrl.contains("ngrok", ignoreCase = true) ||
+  releaseBackendUrl.contains("ngrok-free", ignoreCase = true) ||
+  !releaseBackendUrl.startsWith("https://")
+) {
+  throw GradleException(
+    "guardian.backend.url.release must be a stable HTTPS origin (never a dev tunnel): $releaseBackendUrl",
+  )
+}
 val guardLogIngestKey =
   localOrEnv("guardian.log.key", "GUARDIAN_LOG_KEY") ?: "guardian-tester-logs"
 
@@ -106,9 +117,9 @@ dependencies {
   implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
-  // implementation(libs.androidx.camera.camera2)
-  // implementation(libs.androidx.camera.core)
-  // implementation(libs.androidx.camera.lifecycle)
+  implementation(libs.androidx.camera.camera2)
+  implementation(libs.androidx.camera.core)
+  implementation(libs.androidx.camera.lifecycle)
   // implementation(libs.androidx.camera.view)
   implementation(libs.androidx.compose.material.icons.core)
   implementation(libs.androidx.compose.material.icons.extended)

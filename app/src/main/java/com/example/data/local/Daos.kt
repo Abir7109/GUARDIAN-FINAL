@@ -113,6 +113,38 @@ interface SyncOutboxDao {
 }
 
 @Dao
+interface GuardMediaQueueDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(item: GuardMediaQueueEntity)
+
+    @Query(
+        "SELECT * FROM guard_media_queue " +
+            "WHERE status IN ('pending', 'uploaded') ORDER BY capturedAtMillis ASC LIMIT :limit",
+    )
+    suspend fun getDue(limit: Int): List<GuardMediaQueueEntity>
+
+    @Query(
+        "UPDATE guard_media_queue SET status = 'uploaded', viewUrl = :viewUrl, " +
+            "lastError = NULL WHERE id = :id",
+    )
+    suspend fun markUploaded(id: String, viewUrl: String)
+
+    @Query("UPDATE guard_media_queue SET status = 'link_sent', lastError = NULL WHERE id = :id")
+    suspend fun markLinkSent(id: String)
+
+    @Query(
+        "UPDATE guard_media_queue SET attempts = attempts + 1, lastError = :error WHERE id = :id",
+    )
+    suspend fun markAttempt(id: String, error: String)
+
+    @Query("UPDATE guard_media_queue SET status = 'failed', lastError = :error WHERE id = :id")
+    suspend fun markFailed(id: String, error: String)
+
+    @Query("DELETE FROM guard_media_queue WHERE status IN ('link_sent', 'failed') AND capturedAtMillis < :before")
+    suspend fun pruneCompleted(before: Long)
+}
+
+@Dao
 interface ChatDao {
     @Query("SELECT * FROM chat_messages ORDER BY createdAtMillis ASC")
     fun observeMessages(): Flow<List<ChatMessageEntity>>

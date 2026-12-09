@@ -29,6 +29,7 @@ class GuardNotificationListenerService : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         GuardRemoteLogger.logInfo(
             this,
             "notification",
@@ -142,11 +143,12 @@ class GuardNotificationListenerService : NotificationListenerService() {
         prune(now)
         if (recentlyHandled.putIfAbsent(dedupKey, now) != null) return
 
-        val replyAction = GuardNotificationReplier.extractReplyAction(notification)
+        val replyAction = resolveReplyAction(notification, sbn.key, sbn.packageName)
         val context = GuardNotificationContext(
             packageName = sbn.packageName,
             sender = sender,
             replyAction = replyAction,
+            notificationKey = sbn.key,
         )
         GuardRemoteLogger.logDebug(
             this,
@@ -184,10 +186,85 @@ class GuardNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         handler.removeCallbacksAndMessages(null)
         GuardRemoteLogger.logWarn(this, "notification", "Notification listener service destroyed")
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun resolveReplyAction(
+        notification: Notification,
+        notificationKey: String?,
+        packageName: String,
+    ): GuardReplyAction? {
+        GuardNotificationReplier.extractReplyAction(notification)?.let { return it }
+        val active = runCatching { activeNotifications }.getOrNull().orEmpty()
+        active.firstOrNull { it.key == notificationKey }?.let { sbn ->
+            GuardNotificationReplier.extractReplyAction(sbn.notification)?.let { return it }
+        }
+        active.asSequence()
+            .filter {
+                it.packageName == packageName &&
+                    it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
+            }
+            .sortedByDescending { it.postTime }
+            .forEach { sbn ->
+                GuardNotificationReplier.extractReplyAction(sbn.notification)?.let { return it }
+            }
+        return null
+    }
+
+    private fun findLiveReplyActionInternal(
+        packageName: String,
+        senderHint: String?,
+        notificationKey: String?,
+    ): GuardReplyAction? {
+        if (packageName.isBlank()) return null
+        val active = runCatching { activeNotifications }.getOrNull().orEmpty()
+        if (active.isEmpty()) return null
+
+        if (!notificationKey.isNullOrBlank()) {
+            active.firstOrNull { it.key == notificationKey }?.let { sbn ->
+                GuardNotificationReplier.extractReplyAction(sbn.notification)?.let { return it }
+            }
+        }
+
+        val candidates = active
+            .filter {
+                it.packageName == packageName &&
+                    it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
+            }
+            .sortedByDescending { it.postTime }
+        if (candidates.isEmpty()) return null
+
+        val hint = senderHint?.trim().orEmpty()
+        if (hint.isNotEmpty()) {
+            candidates.firstOrNull { notificationMatchesSender(it.notification, hint) }?.let { sbn ->
+                GuardNotificationReplier.extractReplyAction(sbn.notification)?.let { return it }
+            }
+        }
+        candidates.forEach { sbn ->
+            GuardNotificationReplier.extractReplyAction(sbn.notification)?.let { return it }
+        }
+        return null
+    }
+
+    private fun notificationMatchesSender(notification: Notification, hint: String): Boolean {
+        val normalizedHint = hint.replace(Regex("[^+0-9]"), "")
+        val values = listOf(
+            Notification.EXTRA_TITLE,
+            Notification.EXTRA_TITLE_BIG,
+            Notification.EXTRA_SUB_TEXT,
+            Notification.EXTRA_CONVERSATION_TITLE,
+        ).mapNotNull { key ->
+            notification.extras.getCharSequence(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        return values.any { value ->
+            value.contains(hint, ignoreCase = true) ||
+                (normalizedHint.length >= 5 &&
+                    value.replace(Regex("[^+0-9]"), "").contains(normalizedHint))
+        }
     }
 
     private fun extractText(notification: Notification): String {
@@ -320,6 +397,16 @@ class GuardNotificationListenerService : NotificationListenerService() {
         private const val REBIND_DELAY_MS = 2_000L
         private const val MAX_TEXT_LENGTH = 4000
         private const val MAX_EXTRA_TEXT = 600
+
+        @Volatile
+        private var instance: GuardNotificationListenerService? = null
+
+        fun findLiveReplyAction(
+            packageName: String,
+            senderHint: String?,
+            notificationKey: String?,
+        ): GuardReplyAction? =
+            instance?.findLiveReplyActionInternal(packageName, senderHint, notificationKey)
 
         private val TEXT_KEYS = listOf(
             Notification.EXTRA_TITLE,

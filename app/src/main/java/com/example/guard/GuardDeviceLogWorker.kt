@@ -18,6 +18,7 @@ class GuardDeviceLogWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (!GuardRemoteLogger.ENABLED) return Result.success()
         if (GuardRemoteLogger.pendingCount(applicationContext) == 0) {
             return Result.success()
         }
@@ -34,6 +35,13 @@ class GuardDeviceLogWorker(
     companion object {
         private const val MAX_ATTEMPTS = 6
         private const val PERIODIC_WORK_NAME = "guard-device-log-upload"
+
+        fun cancel(context: Context) {
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .cancelUniqueWork(PERIODIC_WORK_NAME)
+            }
+        }
 
         fun enqueue(context: Context) {
             runCatching {

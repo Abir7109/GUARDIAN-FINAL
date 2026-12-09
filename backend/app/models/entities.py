@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    LargeBinary,
     String,
     Text,
 )
@@ -486,3 +487,45 @@ class DeviceLog(Base):
 Index("ix_incidents_user_status", Incident.user_id, Incident.status)
 Index("ix_guard_events_device_occurred", GuardEvent.device_id, GuardEvent.occurred_at)
 Index("ix_guard_commands_device_status", GuardCommand.device_id, GuardCommand.status)
+
+
+class GuardCaptureSession(Base):
+    __tablename__ = "guard_capture_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    device_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("guard_devices.id", ondelete="SET NULL"), index=True
+    )
+    incident_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("incidents.id", ondelete="SET NULL"), index=True
+    )
+    view_token: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    media: Mapped[list["GuardCaptureMedia"]] = relationship(
+        back_populates="session", cascade="all, delete-orphan"
+    )
+
+
+class GuardCaptureMedia(Base):
+    __tablename__ = "guard_capture_media"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("guard_capture_sessions.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    camera: Mapped[str] = mapped_column(String(16), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(64), default="image/jpeg")
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    captured_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+    session: Mapped["GuardCaptureSession"] = relationship(back_populates="media")

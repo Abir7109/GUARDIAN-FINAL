@@ -37,6 +37,7 @@ class GuardPreferencesRepository(private val context: Context) {
         val SAFE_ZONE_RADIUS = floatPreferencesKey("guard_safe_zone_radius")
         val AUTO_START = booleanPreferencesKey("guard_auto_start")
         val LOCATION_REPLY = booleanPreferencesKey("guard_location_reply")
+        val PHOTO_CAPTURE = booleanPreferencesKey("guard_photo_capture")
         val LAST_TRIGGER_SENDER = stringPreferencesKey("guard_last_trigger_sender")
         val LAST_ARMED_AT = longPreferencesKey("guard_last_armed_at")
         val TESTER_NAME = stringPreferencesKey("guard_tester_name")
@@ -56,6 +57,7 @@ class GuardPreferencesRepository(private val context: Context) {
             safeZoneRadiusMeters = p[Keys.SAFE_ZONE_RADIUS] ?: 100f,
             autoStart = p[Keys.AUTO_START] ?: true,
             locationReplyEnabled = p[Keys.LOCATION_REPLY] ?: true,
+            photoCaptureEnabled = p[Keys.PHOTO_CAPTURE] ?: false,
             lastTriggerSender = p[Keys.LAST_TRIGGER_SENDER] ?: "",
             lastArmedAtMillis = p[Keys.LAST_ARMED_AT] ?: 0L,
             testerName = p[Keys.TESTER_NAME] ?: "",
@@ -125,6 +127,10 @@ class GuardPreferencesRepository(private val context: Context) {
 
     suspend fun setLocationReplyEnabled(enabled: Boolean) {
         context.guardDataStore.edit { it[Keys.LOCATION_REPLY] = enabled }
+    }
+
+    suspend fun setPhotoCaptureEnabled(enabled: Boolean) {
+        context.guardDataStore.edit { it[Keys.PHOTO_CAPTURE] = enabled }
     }
 
     suspend fun setLastTriggerSender(sender: String) {

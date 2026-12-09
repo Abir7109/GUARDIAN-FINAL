@@ -31,6 +31,13 @@ import java.util.concurrent.atomic.AtomicLong
  * a tester can share it even if the network is unavailable.
  */
 object GuardRemoteLogger {
+    /**
+     * Master switch for on-device diagnostics capture, file mirroring, and
+     * upload. Disabled while tester log collection is not needed; local files
+     * and prefs are purged on startup when disabled.
+     */
+    internal const val ENABLED = false
+
     const val LEVEL_DEBUG = "debug"
     const val LEVEL_INFO = "info"
     const val LEVEL_WARN = "warn"
@@ -70,8 +77,12 @@ object GuardRemoteLogger {
     private var testerName: String? = null
 
     fun install(context: Context) {
-        if (!installed.compareAndSet(false, true)) return
         val appContext = context.applicationContext
+        if (!ENABLED) {
+            purge(appContext)
+            return
+        }
+        if (!installed.compareAndSet(false, true)) return
         testerName = prefs(appContext).getString(KEY_TESTER, null).orEmpty()
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
@@ -153,6 +164,7 @@ object GuardRemoteLogger {
         metadata: Map<String, String> = emptyMap(),
         upload: Boolean = true,
     ) {
+        if (!ENABLED) return
         val appContext = context?.applicationContext ?: return
         val entry = buildEntry(level, tag, message, metadata)
         val now = System.currentTimeMillis()
@@ -183,6 +195,7 @@ object GuardRemoteLogger {
     }
 
     fun scheduleUpload(context: Context) {
+        if (!ENABLED) return
         val appContext = context.applicationContext
         if (pendingCount(appContext) == 0) return
         val now = System.currentTimeMillis()
@@ -195,11 +208,15 @@ object GuardRemoteLogger {
         }
     }
 
-    fun recentLines(limit: Int = 120): List<String> = synchronized(memoryLock) {
-        memory.takeLast(limit)
+    fun recentLines(limit: Int = 120): List<String> {
+        if (!ENABLED) return emptyList()
+        return synchronized(memoryLock) {
+            memory.takeLast(limit)
+        }
     }
 
     fun lastUploadSummary(context: Context): String {
+        if (!ENABLED) return "Diagnostics disabled"
         val store = prefs(context.applicationContext)
         val at = store.getLong(KEY_LAST_UPLOAD_AT, 0L)
         val status = store.getString(KEY_LAST_UPLOAD_STATUS, null).orEmpty()
@@ -208,6 +225,7 @@ object GuardRemoteLogger {
     }
 
     internal fun pendingCount(context: Context): Int {
+        if (!ENABLED) return 0
         synchronized(pendingLock) {
             val file = queueFile(context)
             if (!file.exists()) return 0
@@ -222,6 +240,7 @@ object GuardRemoteLogger {
     )
 
     internal fun pendingBatch(context: Context): PendingBatch {
+        if (!ENABLED) return PendingBatch(emptyList(), "", "")
         val appContext = context.applicationContext
         val entries = synchronized(pendingLock) {
             val file = queueFile(appContext)
@@ -373,6 +392,11 @@ object GuardRemoteLogger {
                 }
             }
         }
+    }
+
+    private fun purge(context: Context) {
+        runCatching { directory(context).deleteRecursively() }
+        runCatching { prefs(context).edit().clear().apply() }
     }
 
     private fun queueFile(context: Context): File =

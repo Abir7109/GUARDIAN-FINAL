@@ -7,6 +7,8 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
+import android.provider.Settings
+import android.telephony.TelephonyManager
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,21 +40,53 @@ object GuardSystemInfo {
             batteryPercent = battery,
             charging = charging,
             network = networkLabel(context),
-            time = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date()),
+            time = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.US).format(Date()),
         )
     }
 
     private fun networkLabel(context: Context): String {
         return try {
+            val telephony = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            val smsReady = try {
+                val simReady = telephony?.simState == TelephonyManager.SIM_STATE_READY
+                val smsCapable = if (Build.VERSION.SDK_INT >= 35) {
+                    telephony?.isDeviceSmsCapable == true
+                } else {
+                    @Suppress("DEPRECATION")
+                    telephony?.isSmsCapable == true
+                }
+                simReady && smsCapable
+            } catch (_: Exception) {
+                false
+            }
+            val operator = telephony?.networkOperatorName?.takeIf { it.isNotBlank() }
+                ?: telephony?.simOperatorName?.takeIf { it.isNotBlank() }
+            val simReady = telephony?.simState == TelephonyManager.SIM_STATE_READY
+            val airplaneMode = runCatching {
+                Settings.Global.getInt(
+                    context.contentResolver,
+                    Settings.Global.AIRPLANE_MODE_ON,
+                    0,
+                ) == 1
+            }.getOrDefault(false)
+            val sms = when {
+                simReady && airplaneMode -> "SMS radio off (airplane mode)"
+                smsReady -> "SMS${operator?.let { " ($it)" }.orEmpty()}"
+                simReady -> "SIM ready (SMS unverified)"
+                else -> "No SIM"
+            }
+
             val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return "Unknown"
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "No Network"
-            when {
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            val data = when {
+                caps == null -> "data off"
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "data no internet"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WiFi"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile Data"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
-                else -> "Other"
+                else -> "network"
             }
+            "$data; $sms"
         } catch (_: Exception) {
             "Unknown"
         }

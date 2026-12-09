@@ -12,7 +12,6 @@ import kotlinx.coroutines.launch
 class GuardSmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
-        val pending = goAsync()
         val body = try {
             val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
             val sender = messages.firstOrNull()?.originatingAddress
@@ -21,19 +20,24 @@ class GuardSmsReceiver : BroadcastReceiver() {
         } catch (_: Exception) {
             null
         }
-        if (body == null) {
-            pending.finish()
+        if (body == null) return
+
+        if (GuardController.value.protectionRunning &&
+            GuardServiceController.dispatchSmsTrigger(context, body.second, body.first)
+        ) {
             return
         }
+
+        val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 GuardTriggerManager.onSmsReceived(context, body.first, body.second)
             } catch (e: Exception) {
-                Log.e(TAG, "SMS guard trigger failed", e)
+                Log.e(TAG, "SMS guard trigger fallback failed", e)
                 GuardRemoteLogger.logError(
                     context,
                     "sms",
-                    "SMS guard trigger failed: ${e.javaClass.simpleName}: ${e.message}",
+                    "SMS guard trigger fallback failed: ${e.javaClass.simpleName}: ${e.message}",
                 )
             } finally {
                 pending.finish()

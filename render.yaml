@@ -32,6 +32,8 @@ services:
         sync: false
       - key: ALLOWED_ORIGINS
         value: https://guardian-dashboard-e7b6.onrender.com
+      - key: PUBLIC_BASE_URL
+        value: https://guardian-api-edy8.onrender.com
       - key: GROQ_API_KEY
         sync: false
       - key: GEMINI_API_KEY

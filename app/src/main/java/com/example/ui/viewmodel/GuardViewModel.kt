@@ -351,6 +351,17 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.setLocationReplyEnabled(enabled) }
     }
 
+    fun setPhotoCaptureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setPhotoCaptureEnabled(enabled)
+            _message.value = if (enabled) {
+                "Intruder photos will be captured on the next alert"
+            } else {
+                "Intruder photos disabled"
+            }
+        }
+    }
+
     fun setSafeZoneEnabled(enabled: Boolean) {
         viewModelScope.launch {
             val current = repository.snapshot()

@@ -3,10 +3,11 @@ package com.example.guard
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import com.example.GuardAlarmActivity
 
 object GuardFakeShutdown {
     private const val TAG = "GuardFakeShutdown"
-    private const val COOLDOWN_MS = 2_000L
+    private const val COOLDOWN_MS = 5_000L
 
     @Volatile
     var isShowing: Boolean = false
@@ -17,6 +18,9 @@ object GuardFakeShutdown {
     @Synchronized
     fun show(context: Context): Boolean {
         if (isShowing) return true
+        // The decoy is only allowed while the emergency alarm / PIN screen is on
+        // screen. A plain power press in any other state must behave normally.
+        if (!GuardAlarmActivity.isScreenActive) return false
         if (!GuardVolumeShield.isPowerGuardActive(context)) return false
         val now = System.currentTimeMillis()
         if (now - lastShownAt < COOLDOWN_MS) return false

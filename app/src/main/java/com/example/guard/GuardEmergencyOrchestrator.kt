@@ -13,7 +13,7 @@ object GuardEmergencyOrchestrator {
     data class ResponseResult(
         val incidentId: String,
         val autoReplySent: Boolean,
-        val smsSentToSender: Boolean,
+        val smsAcceptedToSender: Boolean,
         val contactsAlerted: Int,
     )
 
@@ -83,8 +83,11 @@ object GuardEmergencyOrchestrator {
             )
         }
 
-        val replyText = GuardContactAlerter.buildMessage(source, device, location)
+        val replyText = GuardContactAlerter.buildMessage(source, device, location, incidentId)
         val replyContext = notificationContext ?: GuardNotificationReplyStore.get()
+        if (!incidentId.isNullOrBlank() && replyContext != null) {
+            GuardNotificationReplyStore.rememberForIncident(incidentId, replyContext)
+        }
         if (BuildConfig.DEBUG) {
             Log.d(
                 TAG,
@@ -94,15 +97,20 @@ object GuardEmergencyOrchestrator {
             )
         }
         var autoReplySent = false
+        val canChatReply = replyContext != null &&
+            (replyContext.replyAction != null || replyContext.packageName.isNotBlank())
         if (
             source == GuardTriggerSource.NOTIFICATION &&
             settings.locationReplyEnabled &&
-            replyContext?.replyAction != null
+            canChatReply
         ) {
             autoReplySent = GuardNotificationReplier.sendReply(
                 context,
-                replyContext.replyAction,
+                replyContext?.replyAction,
                 replyText,
+                replyContext?.packageName,
+                replyContext?.sender,
+                replyContext?.notificationKey,
             )
             if (autoReplySent) {
                 GuardEventLogger.log(
@@ -124,19 +132,41 @@ object GuardEmergencyOrchestrator {
             }
         }
 
+        if (
+            source == GuardTriggerSource.NOTIFICATION &&
+            settings.locationReplyEnabled &&
+            !autoReplySent &&
+            !canChatReply
+        ) {
+            GuardEventLogger.log(
+                context,
+                GuardEventLogger.Types.CHAT_REPLY_FAILED,
+                "Triggering chat notification exposed no reply action; falling back to SMS",
+                actorRole = source.label,
+                location = location,
+            )
+        }
+
         var smsSent = false
+        var smsAccepted = false
         val shouldSendSms = when (source) {
             GuardTriggerSource.SMS -> true
             GuardTriggerSource.NOTIFICATION -> !autoReplySent
             else -> true
         }
         if (shouldSendSms && validSender != null && settings.locationReplyEnabled) {
-            smsSent = GuardSmsSender.send(context, validSender, replyText)
-            if (smsSent) {
+            val dispatch = GuardSmsDispatcher.send(context, validSender, replyText, incidentId)
+            smsSent = dispatch.sent
+            smsAccepted = dispatch.accepted
+            if (smsAccepted) {
                 GuardEventLogger.log(
                     context,
                     GuardEventLogger.Types.LOCATION_SENT,
-                    "Emergency reply sent to $validSender",
+                    if (smsSent) {
+                        "Emergency reply sent to $validSender"
+                    } else {
+                        "Emergency reply queued for retry to $validSender"
+                    },
                     actorRole = source.label,
                     location = location,
                 )
@@ -144,10 +174,15 @@ object GuardEmergencyOrchestrator {
                     eventType = "sms_reply",
                     severity = "info",
                     source = source.label,
-                    note = "Emergency reply SMS sent to triggering sender",
+                    note = if (smsSent) {
+                        "Emergency reply SMS sent to triggering sender"
+                    } else {
+                        "Emergency reply SMS queued for retry to triggering sender"
+                    },
                     incidentId = incidentId,
                     latitude = location?.latitude,
                     longitude = location?.longitude,
+                    metadata = mapOf("accepted" to smsAccepted.toString(), "sent" to smsSent.toString()),
                 )
             } else {
                 Log.w(TAG, "Emergency reply SMS failed for ${validSender.takeLast(4)}")
@@ -163,14 +198,23 @@ object GuardEmergencyOrchestrator {
             Log.w(TAG, "SMS reply skipped: sender is not a valid phone number")
         }
 
-        if ((autoReplySent || smsSent) && validSender != null) {
+        if ((autoReplySent || smsAccepted) && validSender != null) {
             app?.guardPreferencesRepository?.setLastTriggerSender(validSender)
+        }
+        if (!incidentId.isNullOrBlank() && settings.photoCaptureEnabled &&
+            (validSender != null || replyContext != null)
+        ) {
+            GuardServiceController.requestIntruderCapture(
+                context,
+                incidentId,
+                validSender.orEmpty(),
+            )
         }
         if (!incidentId.isNullOrBlank()) {
             GuardServiceController.startLocationSharing(
                 context,
                 validSender.orEmpty(),
-                skipInitialSms = autoReplySent || smsSent,
+                skipInitialSms = autoReplySent || smsAccepted,
             )
         }
 
@@ -227,7 +271,13 @@ object GuardEmergencyOrchestrator {
                     buildString {
                         append("Emergency response: ")
                         append(if (autoReplySent) "app auto-reply, " else "")
-                        append(if (smsSent) "SMS reply, " else "")
+                        append(
+                            when {
+                                smsSent -> "SMS reply, "
+                                smsAccepted -> "SMS reply queued, "
+                                else -> ""
+                            },
+                        )
                         append("$contactsAlerted contact alert(s)")
                     },
                     "guard_response",
@@ -246,13 +296,17 @@ object GuardEmergencyOrchestrator {
         }
 
         if (BuildConfig.DEBUG) {
-            Log.d(TAG, "Response autoReplySent=$autoReplySent smsSent=$smsSent contacts=$contactsAlerted")
+            Log.d(
+                TAG,
+                "Response autoReplySent=$autoReplySent smsSent=$smsSent " +
+                    "smsAccepted=$smsAccepted contacts=$contactsAlerted",
+            )
         }
         GuardTelemetryWorker.enqueue(context)
         return ResponseResult(
             incidentId = incidentId.orEmpty(),
             autoReplySent = autoReplySent,
-            smsSentToSender = smsSent,
+            smsAcceptedToSender = smsAccepted,
             contactsAlerted = contactsAlerted,
         )
     }

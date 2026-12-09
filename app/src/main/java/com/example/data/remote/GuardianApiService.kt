@@ -7,8 +7,11 @@ import com.squareup.moshi.JsonClass
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Authenticator
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.Response as OkHttpResponse
 import okhttp3.Route
 import okhttp3.logging.HttpLoggingInterceptor
@@ -18,7 +21,9 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
 import java.util.concurrent.TimeUnit
@@ -174,6 +179,14 @@ data class GuardCommandAckReq(
     val status: String,
     val result: String?,
     val error: String?,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuardCaptureUploadRes(
+    @Json(name = "session_id") val sessionId: String? = null,
+    @Json(name = "view_url") val viewUrl: String? = null,
+    @Json(name = "expires_at") val expiresAt: String? = null,
+    @Json(name = "media_count") val mediaCount: Int = 0,
 )
 
 @JsonClass(generateAdapter = true)
@@ -464,6 +477,17 @@ interface GuardianApiService {
         @Path("commandId") commandId: String,
         @Body req: GuardCommandAckReq,
     ): Response<Map<String, Any>>
+
+    @Multipart
+    @POST("api/v1/guard/media/sessions")
+    suspend fun uploadGuardCapture(
+        @Header("Authorization") bearer: String,
+        @Part("incident_id") incidentId: RequestBody,
+        @Part("device_fingerprint") deviceFingerprint: RequestBody,
+        @Part("captured_at") capturedAt: RequestBody,
+        @Part rear: MultipartBody.Part?,
+        @Part front: MultipartBody.Part?,
+    ): Response<GuardCaptureUploadRes>
 
     companion object {
         fun create(context: Context): GuardianApiService = build(context.applicationContext)

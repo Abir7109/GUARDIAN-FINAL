@@ -39,8 +39,9 @@ object GuardContactAlerter {
             }
             val digits = phone.filter(Char::isDigit).takeLast(10)
             if (!alreadySent.add(digits)) return@forEach
-            val message = buildMessage(source, device, location)
-            if (GuardSmsSender.send(context, phone, message)) {
+            val message = buildMessage(source, device, location, incidentId)
+            val result = GuardSmsDispatcher.send(context, phone, message, incidentId)
+            if (result.accepted) {
                 sent += 1
                 try {
                     app.repository.logContactShare(
@@ -56,24 +57,37 @@ object GuardContactAlerter {
         return sent
     }
 
+    fun buildLocationUpdate(location: Location?): String {
+        if (location == null) return "Guardian location update:\nLocation: unavailable"
+        return buildString {
+            appendLine("Guardian location update:")
+            appendLine("Location: ${GuardLocationHelper.formatLocation(location)}")
+            GuardLocationHelper.mapLink(location)?.let { append(it) }
+        }.trim()
+    }
+
     fun buildMessage(
         source: GuardTriggerSource,
         device: GuardDeviceInfo,
         location: Location?,
+        incidentId: String? = null,
     ): String {
-        val map = if (location != null) {
-            "https://maps.google.com/?q=${location.latitude},${location.longitude}"
-        } else {
-            "Location unavailable"
-        }
         return buildString {
             appendLine("$ALERT_MARKER possible unauthorized use of this device.")
+            if (!incidentId.isNullOrBlank()) {
+                appendLine("Ref: ${incidentId.takeLast(8)}")
+            }
             appendLine("Source: ${source.label}")
             appendLine("Device: ${device.model}")
             appendLine("Battery: ${device.batteryPercent}%${if (device.charging) " (charging)" else ""}")
             appendLine("Network: ${device.network}")
             appendLine("Time: ${device.time}")
-            append(map)
+            if (location != null) {
+                appendLine("Location: ${GuardLocationHelper.formatLocation(location)}")
+                GuardLocationHelper.mapLink(location)?.let { append(it) }
+            } else {
+                append("Location: unavailable")
+            }
         }.trim()
     }
 }

@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path("backend").resolve()))
 os.environ["DATABASE_URL"] = "sqlite:///./backend/test_guardian.db"
 os.environ["GUARD_LOG_INGEST_KEY"] = "test-guard-log-key"
+os.environ["DEVICE_LOG_INGEST_ENABLED"] = "true"
 os.environ["DEVICE_LOG_DIR"] = "backend/test_device_logs"
 
 from app.ai.provider import LLMResult, redact_sensitive_fields  # noqa: E402
@@ -1338,3 +1339,218 @@ def test_device_diagnostics_ingest_and_live_tail(client: TestClient):
     )
     assert cleared.status_code == 200
     assert cleared.json()["deleted"] == 2
+
+
+def test_guard_capture_media_upload_and_expiring_view(client: TestClient):
+    from urllib.parse import urlparse
+
+    from app.models.entities import GuardCaptureSession
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "capture-photos@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Capture Photos",
+        },
+    )
+    assert reg.status_code == 201
+    headers = _auth_header(reg.json()["access_token"])
+
+    rear_jpeg = b"\xff\xd8\xff\xe0" + b"rear" * 64
+    front_jpeg = b"\xff\xd8\xff\xe0" + b"front" * 64
+
+    unauth = client.post(
+        "/api/v1/guard/media/sessions",
+        files={"rear": ("rear.jpg", rear_jpeg, "image/jpeg")},
+    )
+    assert unauth.status_code == 401
+
+    created = client.post(
+        "/api/v1/guard/media/sessions",
+        headers=headers,
+        data={
+            "device_fingerprint": "capture-test-device",
+            "captured_at": "2026-12-09T10:00:00Z",
+        },
+        files={
+            "rear": ("rear.jpg", rear_jpeg, "image/jpeg"),
+            "front": ("front.jpg", front_jpeg, "image/jpeg"),
+        },
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["media_count"] == 2
+    assert body["expires_at"].endswith(("Z", "+00:00"))
+
+    view_path = urlparse(body["view_url"]).path
+    assert view_path.startswith("/api/v1/guard/media/")
+    view_token = view_path.rsplit("/", 1)[-1]
+
+    page = client.get(view_path)
+    assert page.status_code == 200
+    assert "Guardian intruder photos" in page.text
+    assert "Rear camera" in page.text and "Front camera" in page.text
+    assert page.headers["cache-control"] == "no-store"
+
+    db = SessionLocal()
+    try:
+        session = (
+            db.query(GuardCaptureSession)
+            .filter(GuardCaptureSession.view_token == view_token)
+            .first()
+        )
+        assert session is not None
+        media_ids = {item.camera: item.id for item in session.media}
+        session_id = session.id
+    finally:
+        db.close()
+    assert set(media_ids) == {"rear", "front"}
+
+    image = client.get(f"{view_path}/{media_ids['rear']}")
+    assert image.status_code == 200
+    assert image.headers["content-type"] == "image/jpeg"
+    assert image.headers["x-content-type-options"] == "nosniff"
+    assert image.content == rear_jpeg
+
+    wrong_media = client.get(f"{view_path}/does-not-exist")
+    assert wrong_media.status_code == 404
+
+    not_jpeg = client.post(
+        "/api/v1/guard/media/sessions",
+        headers=headers,
+        files={"rear": ("rear.jpg", b"not-a-jpeg", "image/jpeg")},
+    )
+    assert not_jpeg.status_code == 415
+
+    oversized = client.post(
+        "/api/v1/guard/media/sessions",
+        headers=headers,
+        files={
+            "rear": (
+                "rear.jpg",
+                b"\xff\xd8\xff\xe0" + b"0" * (2 * 1024 * 1024),
+                "image/jpeg",
+            )
+        },
+    )
+    assert oversized.status_code == 413
+
+    empty = client.post(
+        "/api/v1/guard/media/sessions",
+        headers=headers,
+    )
+    assert empty.status_code == 400
+
+    db = SessionLocal()
+    try:
+        session = db.get(GuardCaptureSession, session_id)
+        session.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    finally:
+        db.close()
+
+    expired_page = client.get(view_path)
+    assert expired_page.status_code == 404
+    expired_image = client.get(f"{view_path}/{media_ids['front']}")
+    assert expired_image.status_code == 404
+
+
+def test_guard_device_ownership_follows_current_account(client: TestClient):
+    first = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "device-claim-first@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Device First",
+        },
+    )
+    assert first.status_code == 201
+    first_headers = _auth_header(first.json()["access_token"])
+
+    fingerprint = "reinstall-same-phone-fingerprint"
+    initial = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=first_headers,
+        json={"device_fingerprint": fingerprint, "label": "Old account phone"},
+    )
+    assert initial.status_code == 200, initial.text
+    device_id = initial.json()["device_id"]
+
+    second = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "device-claim-second@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Device Second",
+        },
+    )
+    assert second.status_code == 201
+    second_headers = _auth_header(second.json()["access_token"])
+
+    reclaimed = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=second_headers,
+        json={"device_fingerprint": fingerprint, "label": "Reinstalled phone"},
+    )
+    assert reclaimed.status_code == 200, reclaimed.text
+    assert reclaimed.json()["device_id"] == device_id
+
+    location = client.post(
+        "/api/v1/guard/location",
+        headers=second_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.8103,
+            "longitude": 90.4125,
+            "accuracy_meters": 15.0,
+            "source": "emergency",
+        },
+    )
+    assert location.status_code == 200, location.text
+
+    media = client.post(
+        "/api/v1/guard/media/sessions",
+        headers=second_headers,
+        data={"device_fingerprint": fingerprint},
+        files={"rear": ("rear.jpg", b"\xff\xd8\xff\xe0" + b"rear" * 32, "image/jpeg")},
+    )
+    assert media.status_code == 201, media.text
+    assert media.json()["media_count"] == 1
+
+
+def test_guard_capture_view_url_prefers_public_base_url(client: TestClient):
+    from urllib.parse import urlparse
+
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    original = settings.public_base_url
+    settings.public_base_url = "https://guardian-api-edy8.onrender.com"
+    try:
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "capture-public-url@example.com",
+                "password": "StrongPassword!2026",
+                "full_name": "Public URL",
+            },
+        )
+        assert reg.status_code == 201
+        headers = _auth_header(reg.json()["access_token"])
+
+        created = client.post(
+            "/api/v1/guard/media/sessions",
+            headers=headers,
+            files={"rear": ("rear.jpg", b"\xff\xd8\xff\xe0" + b"rear" * 16, "image/jpeg")},
+        )
+        assert created.status_code == 201, created.text
+        view_url = created.json()["view_url"]
+        assert view_url.startswith("https://guardian-api-edy8.onrender.com/api/v1/guard/media/")
+
+        view_path = urlparse(view_url).path
+        page = client.get(view_path)
+        assert page.status_code == 200
+        assert "Guardian intruder photos" in page.text
+    finally:
+        settings.public_base_url = original

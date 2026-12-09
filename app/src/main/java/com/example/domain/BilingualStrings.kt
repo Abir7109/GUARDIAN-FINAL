@@ -4,7 +4,6 @@ object BilingualStrings {
     fun navLabel(tab: String, bn: Boolean): String = when (tab) {
         "home" -> if (bn) "হোম" else "Home"
         "incidents" -> if (bn) "ঘটনা" else "Incidents"
-        "emergency" -> if (bn) "জরুরি" else "Emergency"
         "activity" -> if (bn) "কার্যক্রম" else "Activity"
         "profile" -> if (bn) "প্রোফাইল" else "Profile"
         else -> tab
@@ -16,13 +15,6 @@ object BilingualStrings {
     fun subtitleHome(bn: Boolean): String =
         if (bn) "বাংলাদেশ মোবাইল নিরাপত্তা ও তাৎক্ষণিক সহায়তা"
         else "Mobile theft response & account protection"
-
-    fun emergencyTitle(bn: Boolean): String =
-        if (bn) "জরুরি চুরি / হারানো মোড" else "Emergency / Theft Mode"
-
-    fun emergencyDesc(bn: Boolean): String =
-        if (bn) "ফোন হারালে বা চুরি হলে শুরু করুন।"
-        else "Start here if your phone is lost or stolen."
 
     fun disclaimer(bn: Boolean): String =
         if (bn) "সহায়ক অ্যাপ, পুলিশ বা ৯৯৯-এর বিকল্প নয়।"

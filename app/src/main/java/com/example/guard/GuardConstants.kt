@@ -5,6 +5,9 @@ import com.example.BuildConfig
 object GuardConstants {
     const val ACTION_STOP_SIREN = "com.example.guard.action.STOP_SIREN"
     const val ACTION_ALARM_STOPPED = "com.example.guard.action.ALARM_STOPPED"
+    const val ACTION_SMS_TRIGGER = "com.example.guard.action.SMS_TRIGGER"
+    const val ACTION_SMS_SENT = "com.example.guard.action.SMS_SENT"
+    const val ACTION_CAPTURE_INTRUDER = "com.example.guard.action.CAPTURE_INTRUDER"
 
     const val CHANNEL_PROTECTION = "guard_protection_status"
     const val CHANNEL_SIREN = "guard_siren"
@@ -25,6 +28,12 @@ object GuardConstants {
     const val ROUTINE_LOCATION_INTERVAL_MS = 180_000L
     const val LOCATION_SHARING_INTERVAL_MS = 15_000L
     const val LOCATION_TIMEOUT_MS = 12_000L
+    const val SMS_SEND_TIMEOUT_MS = 20_000L
+    const val SMS_RETRY_MAX_ATTEMPTS = 12
+    const val SMS_RETRY_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+    const val SMS_QUEUE_MAX_ENTRIES = 30
+    const val SMS_RETRY_BACKOFF_SECONDS = 20L
+    const val SMS_DEDUPE_WINDOW_MS = 10 * 60 * 1000L
     const val MAX_PIN_ATTEMPTS = 5
     const val PIN_LOCKOUT_MS = 30_000L
     const val TEST_SIREN_DURATION_MS = 10_000L
@@ -34,7 +43,10 @@ object GuardConstants {
     const val EXTRA_LATITUDE = "guard_latitude"
     const val EXTRA_LONGITUDE = "guard_longitude"
     const val EXTRA_SENDER = "guard_sender"
+    const val EXTRA_SMS_BODY = "guard_sms_body"
+    const val EXTRA_SMS_SEND_ID = "guard_sms_send_id"
     const val EXTRA_SKIP_INITIAL_SMS = "guard_skip_initial_sms"
+    const val EXTRA_INCIDENT_ID = "guard_incident_id"
 
     // SMS/MMS apps stay in the notification path so RCS and SMS notifications
     // still trigger. GuardSmsReceiver supplies the real originating number for

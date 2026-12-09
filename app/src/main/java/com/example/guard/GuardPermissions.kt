@@ -19,6 +19,7 @@ data class GuardPermissionState(
     val smsSend: Boolean = false,
     val readPhoneState: Boolean = false,
     val fineLocation: Boolean = false,
+    val camera: Boolean = false,
     val deviceLocationEnabled: Boolean = false,
     val backgroundLocation: Boolean = false,
     val notificationsPermissionGranted: Boolean = false,
@@ -56,6 +57,7 @@ object GuardPermissions {
             smsSend = hasPermission(context, Manifest.permission.SEND_SMS),
             readPhoneState = hasPermission(context, Manifest.permission.READ_PHONE_STATE),
             fineLocation = hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION),
+            camera = hasPermission(context, Manifest.permission.CAMERA),
             deviceLocationEnabled = GuardLocationHelper.isLocationEnabled(context),
             backgroundLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 hasPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)

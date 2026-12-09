@@ -19,8 +19,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SyncOutboxEntity::class,
         ChatMessageEntity::class,
         GuardEventEntity::class,
+        GuardMediaQueueEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class GuardianDatabase : RoomDatabase() {
@@ -31,6 +32,7 @@ abstract class GuardianDatabase : RoomDatabase() {
     abstract fun syncOutboxDao(): SyncOutboxDao
     abstract fun chatDao(): ChatDao
     abstract fun guardEventDao(): GuardEventDao
+    abstract fun guardMediaQueueDao(): GuardMediaQueueDao
 
     companion object {
         @Volatile
@@ -56,6 +58,32 @@ abstract class GuardianDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `guard_media_queue` (
+                        `id` TEXT NOT NULL,
+                        `incidentId` TEXT NOT NULL,
+                        `recipient` TEXT NOT NULL,
+                        `rearPath` TEXT,
+                        `frontPath` TEXT,
+                        `capturedAtMillis` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `viewUrl` TEXT,
+                        `attempts` INTEGER NOT NULL,
+                        `lastError` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_guard_media_queue_status` " +
+                        "ON `guard_media_queue` (`status`)",
+                )
+            }
+        }
+
         fun getInstance(context: Context): GuardianDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -63,7 +91,7 @@ abstract class GuardianDatabase : RoomDatabase() {
                     GuardianDatabase::class.java,
                     "guardian_ai_offline.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

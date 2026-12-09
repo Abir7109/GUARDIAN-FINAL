@@ -68,8 +68,12 @@ class GuardianApplication : Application() {
         appScope.launch {
             GuardTelemetryWorker.schedulePeriodic(this@GuardianApplication)
             GuardTelemetryWorker.enqueue(this@GuardianApplication)
-            GuardDeviceLogWorker.schedulePeriodic(this@GuardianApplication)
-            GuardDeviceLogWorker.enqueue(this@GuardianApplication)
+            if (GuardRemoteLogger.ENABLED) {
+                GuardDeviceLogWorker.schedulePeriodic(this@GuardianApplication)
+                GuardDeviceLogWorker.enqueue(this@GuardianApplication)
+            } else {
+                GuardDeviceLogWorker.cancel(this@GuardianApplication)
+            }
         }
         appScope.launch {
             repository.ensureSeeded()

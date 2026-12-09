@@ -15,12 +15,14 @@ import com.example.MainActivity
 import com.example.R
 import com.example.guard.GuardConstants
 import com.example.data.local.UserPreferencesRepository
+import com.example.guard.GuardContactAlerter
 import com.example.guard.GuardCoroutines
 import com.example.guard.GuardEventLogger
 import com.example.guard.GuardForegroundStarter
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardLocationUploader
 import com.example.guard.GuardNotificationHelper
+import com.example.guard.GuardSmsDispatcher
 import com.example.guard.GuardSmsSender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,14 +95,10 @@ class GuardLocationSharingService : Service() {
                     smsUpdates < MAX_SMS_UPDATES &&
                     (if (iteration == 0) !skipInitialSms else iteration % SMS_EVERY_N_LOOPS == 0)
                 val smsSent = if (smsDue) {
-                    val message = buildString {
-                        appendLine("Guardian location update:")
-                        appendLine("https://maps.google.com/?q=${location.latitude},${location.longitude}")
-                        append("Accuracy: ${location.accuracy.toInt()}m")
-                    }
-                    GuardSmsSender.send(this, sender, message).also { sent ->
-                        if (sent) smsUpdates += 1
-                    }
+                    val message = GuardContactAlerter.buildLocationUpdate(location)
+                    GuardSmsDispatcher.send(this, sender, message).also { dispatch ->
+                        if (dispatch.accepted) smsUpdates += 1
+                    }.accepted
                 } else {
                     false
                 }

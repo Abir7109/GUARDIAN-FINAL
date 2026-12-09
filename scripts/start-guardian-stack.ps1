@@ -1,18 +1,11 @@
 $ErrorActionPreference = "SilentlyContinue"
 $Root = "E:\GUARDIAN"
-$LogDir = Join-Path $Root "backend\logs"
 $domainFile = Join-Path $Root "scripts\ngrok-domain.txt"
 $domain = ""
 if (Test-Path $domainFile) {
     $domain = (Get-Content $domainFile -Raw).Trim()
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
-$StackLog = Join-Path $LogDir "stack.log"
-
-function Write-StackLog([string]$Message) {
-    Add-Content -Path $StackLog -Value "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Message"
-}
 
 function Test-Port([int]$Port) {
     return [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
@@ -41,10 +34,7 @@ if (-not (Test-Port 8000)) {
     Start-Process -FilePath "python" `
         -ArgumentList "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000" `
         -WorkingDirectory $Root `
-        -RedirectStandardOutput (Join-Path $LogDir "backend.out.log") `
-        -RedirectStandardError (Join-Path $LogDir "backend.err.log") `
         -WindowStyle Hidden
-    Write-StackLog "Started local backend on 127.0.0.1:8000"
 }
 
 if (-not (Test-Port 4040)) {
@@ -54,26 +44,15 @@ if (-not (Test-Port 4040)) {
         $ngrokArgs += @("--url", "https://$domain")
     }
     Start-Process -FilePath $ngrok -ArgumentList $ngrokArgs -WorkingDirectory $Root `
-        -RedirectStandardOutput (Join-Path $LogDir "ngrok.out.log") `
-        -RedirectStandardError (Join-Path $LogDir "ngrok.err.log") `
         -WindowStyle Hidden
-    Write-StackLog "Started ngrok tunnel (domain: $(if ($domain) { $domain } else { 'random' }))"
-    if (-not $domain) {
-        Write-StackLog "WARN ngrok static domain not configured; the APK URL breaks if ngrok restarts"
-    }
 }
 
 if (-not (Test-Port 3000)) {
     Start-Process -FilePath "cmd.exe" -ArgumentList "/c", "npm run start" -WorkingDirectory (Join-Path $Root "dashboard") `
-        -RedirectStandardOutput (Join-Path $LogDir "dashboard.out.log") `
-        -RedirectStandardError (Join-Path $LogDir "dashboard.err.log") `
         -WindowStyle Hidden
-    Write-StackLog "Started dashboard on 127.0.0.1:3000"
 }
 
-if (-not (Wait-Health "http://127.0.0.1:8000/health")) {
-    Write-StackLog "WARN local backend /health did not respond"
-}
+[void](Wait-Health "http://127.0.0.1:8000/health")
 
 $publicUrl = $null
 try {
@@ -81,10 +60,6 @@ try {
     $publicUrl = ($tunnels.tunnels | Where-Object { $_.public_url } | Select-Object -First 1).public_url
 } catch {
 }
-if (-not $publicUrl) {
-    Write-StackLog "WARN ngrok tunnel is not registered yet"
-} elseif (-not (Wait-Health "$publicUrl/health")) {
-    Write-StackLog "WARN public tunnel /health did not respond ($publicUrl); ngrok is reconnecting"
+if ($publicUrl) {
+    [void](Wait-Health "$publicUrl/health")
 }
-
-Write-StackLog "Stack check complete"

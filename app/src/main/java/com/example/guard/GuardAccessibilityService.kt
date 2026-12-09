@@ -35,6 +35,9 @@ class GuardAccessibilityService : AccessibilityService() {
     private var stateCollectorStarted = false
     private val notificationEvents = ConcurrentHashMap<String, Long>()
 
+    // A plain short power press must keep its normal behavior (lock or wake the
+    // screen). The fake-shutdown decoy is gated inside GuardFakeShutdown.show to
+    // the emergency PIN screen only.
     private val powerWatchdog = object : Runnable {
         override fun run() {
             try {
@@ -192,7 +195,11 @@ class GuardAccessibilityService : AccessibilityService() {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     if (powerGuardActive) {
                         logPowerKeyIntercepted(shieldActive)
-                        GuardFakeShutdown.show(this)
+                        // GuardFakeShutdown.show only launches while the emergency
+                        // PIN screen is active; other presses behave normally.
+                        if (shieldActive) {
+                            GuardFakeShutdown.show(this)
+                        }
                     }
                     if (powerGuardActive && !shieldActive) {
                         mainHandler.postDelayed({

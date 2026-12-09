@@ -178,41 +178,6 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     fun decryptImei(encrypted: String): String = KeystoreCryptoManager.decrypt(encrypted)
 
-    fun createEmergencyIncident(
-        category: String,
-        title: String,
-        description: String,
-        deviceBrand: String,
-        deviceModel: String,
-        rawImei: String,
-        locationLabel: String,
-        latitude: Double?,
-        longitude: Double?,
-        accuracy: Float?,
-        locationConsent: Boolean,
-        onCreated: (String) -> Unit,
-    ) {
-        viewModelScope.launch {
-            val id = repo.createIncidentOfflineFirst(
-                category = category,
-                title = title,
-                description = description,
-                deviceBrand = deviceBrand,
-                deviceModel = deviceModel,
-                rawImei = rawImei,
-                locationLabel = locationLabel,
-                latitude = latitude,
-                longitude = longitude,
-                accuracy = accuracy,
-                locationConsent = locationConsent,
-            )
-            repo.generateGuardCaseFile(id, "emergency_creation")
-            val syncMessage = repo.pushPendingNow()
-            _statusBanner.value = syncMessage
-            onCreated(id)
-        }
-    }
-
     fun loadActionPlan(incident: IncidentEntity?) {
         viewModelScope.launch {
             _actionPlanLoading.value = true

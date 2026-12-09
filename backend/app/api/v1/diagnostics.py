@@ -63,9 +63,11 @@ def _sanitize_metadata(raw: dict[str, str]) -> dict[str, str]:
 
 
 def _append_to_file(rows: list[DeviceLog]) -> Optional[str]:
+    settings = get_settings()
+    if not settings.device_log_ingest_enabled:
+        return None
     if not rows:
         return None
-    settings = get_settings()
     directory = Path(settings.device_log_dir)
     try:
         directory.mkdir(parents=True, exist_ok=True)
@@ -120,6 +122,8 @@ def ingest_device_logs(
     _: None = Depends(_verify_ingest_key),
     db: Session = Depends(get_db),
 ) -> DeviceLogIngestResponse:
+    if not get_settings().device_log_ingest_enabled:
+        return DeviceLogIngestResponse(accepted=0, duplicates=0, stored_file=None)
     ids = [entry.client_log_id for entry in payload.logs]
     existing = set(
         db.scalars(

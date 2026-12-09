@@ -216,16 +216,11 @@ class ExampleRobolectricTest {
             }
         }
 
-        // Verify 5-tab navigation shell is active on Home
+        // Verify 4-tab navigation shell is active on Home
         composeRule.onNodeWithTag("nav_home").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_assistant").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Guardian AI").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("nav_emergency").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("emergency_list").performScrollToNode(hasTestTag("activate_theft_mode_button"))
-        composeRule.onNodeWithTag("activate_theft_mode_button").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_activity").performClick()
         composeRule.waitForIdle()

@@ -23,8 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Contacts
-import androidx.compose.material.icons.outlined.GppMaybe
-import androidx.compose.material.icons.outlined.PhoneLocked
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -43,8 +41,6 @@ import com.example.ui.theme.ButterYellowSoft
 import com.example.ui.theme.GuardianCard
 import com.example.ui.theme.OnCharcoal
 import com.example.ui.theme.OrganicEditorialCard
-import com.example.ui.theme.PastelPink
-import com.example.ui.theme.PastelPinkSoft
 import com.example.ui.theme.PowderBlue
 import com.example.ui.theme.PowderBlueSoft
 import com.example.ui.theme.SageGreen
@@ -56,15 +52,12 @@ import com.example.ui.theme.StatusPill
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.WarmCoral
-import com.example.ui.theme.WarmCoralSoft
 import com.example.ui.theme.WarmIvory
 import com.example.ui.viewmodel.GuardianMainUiState
 
 @Composable
 fun HomeScreen(
     state: GuardianMainUiState,
-    onOpenEmergency: () -> Unit,
     onOpenIncident: (String) -> Unit,
     onOpenAssistant: () -> Unit,
     onOpenContacts: () -> Unit,
@@ -202,65 +195,6 @@ fun HomeScreen(
                         } else {
                             if (bn) "এআই-কে জিজ্ঞাসা করুন" else "Ask Guardian AI"
                         },
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
-        }
-
-        item {
-            OrganicEditorialCard(
-                modifier = Modifier.testTag("home_emergency_card"),
-                containerColor = PastelPinkSoft,
-                blobColor = PastelPink,
-                accentShapeColor = ButterYellow,
-                dottedBorder = true,
-                onClick = onOpenEmergency,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    StatusPill(
-                        text = "RAPID RESPONSE",
-                        color = WarmCoral,
-                        backgroundColor = WarmCoralSoft,
-                    )
-                    Surface(
-                        modifier = Modifier.size(38.dp),
-                        shape = CircleShape,
-                        color = SoftCreamSurface,
-                        border = BorderStroke(1.dp, SoftOutline),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Outlined.GppMaybe,
-                                contentDescription = null,
-                                tint = SoftCharcoal,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = BilingualStrings.emergencyTitle(bn),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = TextPrimary,
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(
-                    onClick = onOpenEmergency,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("home_activate_emergency_btn"),
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
-                ) {
-                    Icon(Icons.Outlined.PhoneLocked, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Emergency help",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }

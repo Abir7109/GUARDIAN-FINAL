@@ -13,6 +13,7 @@ data class GuardSettings(
     val safeZoneRadiusMeters: Float = 100f,
     val autoStart: Boolean = true,
     val locationReplyEnabled: Boolean = true,
+    val photoCaptureEnabled: Boolean = false,
     val lastTriggerSender: String = "",
     val lastArmedAtMillis: Long = 0L,
     val testerName: String = "",

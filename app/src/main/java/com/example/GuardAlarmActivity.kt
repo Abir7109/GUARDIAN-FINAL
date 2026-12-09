@@ -104,6 +104,7 @@ class GuardAlarmActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         activityVisible = true
+        isScreenActive = true
         handler.removeCallbacks(reassertRunnable)
         logLifecycle("Alarm activity started")
     }
@@ -131,6 +132,7 @@ class GuardAlarmActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         activityVisible = false
+        isScreenActive = false
         if (!previewMode && !isFinishing && runtime().isLockdownActive) {
             handler.removeCallbacks(reassertRunnable)
             handler.postDelayed(reassertRunnable, REASSERT_INTERVAL_MS)
@@ -157,6 +159,7 @@ class GuardAlarmActivity : ComponentActivity() {
 
     override fun onDestroy() {
         logLifecycle("Alarm activity destroyed")
+        isScreenActive = false
         handler.removeCallbacksAndMessages(null)
         if (lockTaskStarted) {
             try {
@@ -227,5 +230,10 @@ class GuardAlarmActivity : ComponentActivity() {
     companion object {
         const val EXTRA_PREVIEW = "preview"
         private const val REASSERT_INTERVAL_MS = 2_500L
+
+        /** True while the emergency alarm / PIN screen is actually on screen. */
+        @Volatile
+        var isScreenActive: Boolean = false
+            private set
     }
 }

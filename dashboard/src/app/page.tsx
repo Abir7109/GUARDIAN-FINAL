@@ -16,7 +16,6 @@ import {
   LogOut,
   Map,
   RefreshCw,
-  ScrollText,
   Search,
   Send,
   Shield,
@@ -49,7 +48,6 @@ import {
 import AiCopilot from "@/components/AiCopilot";
 import CommandCenter from "@/components/CommandCenter";
 import CommandPalette from "@/components/CommandPalette";
-import DeviceLogs from "@/components/DeviceLogs";
 import EmergencyMode from "@/components/EmergencyMode";
 import IncidentAgentDossier from "@/components/IncidentAgentDossier";
 import LiveGuardMap from "@/components/LiveGuardMap";
@@ -808,7 +806,6 @@ export default function AdminDashboardPage() {
     { id: "incidents", label: "Incident Review", icon: <FileWarning className="h-4 w-4" /> },
     { id: "guard", label: "Guard Devices", icon: <Smartphone className="h-4 w-4" /> },
     { id: "live", label: "Live Map", icon: <Map className="h-4 w-4" /> },
-    { id: "logs", label: "Tester Logs", icon: <ScrollText className="h-4 w-4" /> },
     { id: "casefiles", label: "Case Files", icon: <FileText className="h-4 w-4" /> },
     { id: "users", label: "Users & Roles", icon: <Users className="h-4 w-4" /> },
     { id: "knowledge", label: "Knowledge Base", icon: <BookOpen className="h-4 w-4" /> },
@@ -888,10 +885,7 @@ export default function AdminDashboardPage() {
 
         <div className="mt-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
           <div className="flex items-center gap-2 text-[11px] text-[#94A3B8]">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#34D399] opacity-50" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-[#34D399]" />
-            </span>
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#34D399]" />
             Live sync every 12s
           </div>
           <p className="mt-1.5 text-[10px] text-[#475569]">
@@ -2086,8 +2080,6 @@ export default function AdminDashboardPage() {
             </div>
           </div>
         )}
-
-        {tab === "logs" && <DeviceLogs token={token} isAdmin={isAdmin} />}
 
         {tab === "casefiles" && (
           <div className="grid gap-6 lg:grid-cols-3">

@@ -14,6 +14,26 @@ object GuardServiceController {
     fun startProtection(context: Context): Boolean =
         startService(context, Intent(context, GuardProtectionService::class.java), "protection")
 
+    fun dispatchSmsTrigger(context: Context, sender: String, body: String): Boolean {
+        val intent = Intent(context, GuardProtectionService::class.java)
+            .setAction(GuardConstants.ACTION_SMS_TRIGGER)
+            .putExtra(GuardConstants.EXTRA_SENDER, sender)
+            .putExtra(GuardConstants.EXTRA_SMS_BODY, body)
+        return startService(context, intent, "SMS trigger")
+    }
+
+    fun requestIntruderCapture(context: Context, incidentId: String, sender: String): Boolean {
+        if (!GuardController.value.protectionRunning) {
+            Log.w(TAG, "Intruder capture skipped: protection service is not running")
+            return false
+        }
+        val intent = Intent(context, GuardProtectionService::class.java)
+            .setAction(GuardConstants.ACTION_CAPTURE_INTRUDER)
+            .putExtra(GuardConstants.EXTRA_INCIDENT_ID, incidentId)
+            .putExtra(GuardConstants.EXTRA_SENDER, sender)
+        return startService(context, intent, "intruder capture")
+    }
+
     fun stopProtection(context: Context) {
         try {
             context.stopService(Intent(context, GuardProtectionService::class.java))

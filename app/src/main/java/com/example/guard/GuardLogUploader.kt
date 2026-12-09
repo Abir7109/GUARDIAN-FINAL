@@ -16,6 +16,7 @@ object GuardLogUploader {
     private val mutex = Mutex()
 
     suspend fun flush(context: Context, maxBatches: Int = 3): Boolean = withContext(Dispatchers.IO) {
+        if (!GuardRemoteLogger.ENABLED) return@withContext true
         mutex.withLock {
             val appContext = context.applicationContext
             GuardRemoteLogger.awaitPendingWrites()

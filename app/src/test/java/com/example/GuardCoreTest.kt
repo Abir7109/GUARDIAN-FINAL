@@ -1,18 +1,32 @@
 package com.example
 
+import android.Manifest
+import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.location.Location
 import android.media.AudioManager
+import android.os.Looper
+import android.telephony.SmsManager
+import android.telephony.SubscriptionInfo
+import android.telephony.SubscriptionManager
 import android.view.KeyEvent
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.GuardEventEntity
+import com.example.data.local.GuardMediaQueueEntity
+import com.example.data.local.GuardMediaQueueStatus
 import com.example.data.local.GuardianDatabase
 import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
 import com.example.guard.GuardCaseFileBuilder
 import com.example.guard.GuardConstants
+import com.example.guard.GuardContactAlerter
 import com.example.guard.GuardController
+import com.example.guard.GuardDeviceInfo
+import com.example.guard.GuardLocationHelper
+import com.example.guard.GuardNotificationContext
+import com.example.guard.GuardNotificationReplyStore
 import com.example.guard.GuardOemCompat
 import com.example.guard.GuardPinManager
 import com.example.guard.GuardPowerMenuDetector
@@ -20,21 +34,43 @@ import com.example.guard.GuardRemoteCommandPolicy
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardSafeZone
 import com.example.guard.GuardSettings
+import com.example.guard.GuardSmsQueue
+import com.example.guard.GuardSmsSender
+import com.example.guard.GuardSmsStatus
 import com.example.guard.GuardTriggerSource
 import com.example.guard.GuardVolumeShield
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowSubscriptionManager
+import org.robolectric.shadows.ShadowSmsManager
+
+@Implements(SmsManager::class)
+class GuardTestSmsManagerShadow : ShadowSmsManager() {
+    @Implementation
+    protected fun divideMessage(text: String): ArrayList<String> {
+        val limit = if (text.all { it.code < 128 }) 153 else 67
+        return ArrayList(text.chunked(limit))
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], shadows = [GuardTestSmsManagerShadow::class])
 class GuardCoreTest {
 
     @Test
@@ -334,6 +370,79 @@ class GuardCoreTest {
     }
 
     @Test
+    fun photoCaptureSettingIsOptInByDefault() {
+        assertFalse(GuardSettings().photoCaptureEnabled)
+        assertTrue(GuardSettings(photoCaptureEnabled = true).photoCaptureEnabled)
+    }
+
+    @Test
+    fun notificationReplyContextIsRetainedPerIncidentUntilExpiry() {
+        val context = GuardNotificationContext(
+            packageName = "com.whatsapp",
+            sender = "Test Sender",
+            replyAction = null,
+        )
+        GuardNotificationReplyStore.rememberForIncident(
+            "incident-reply-1",
+            context,
+            nowMillis = 1_000L,
+        )
+        assertEquals(
+            context,
+            GuardNotificationReplyStore.getForIncident("incident-reply-1", nowMillis = 2_000L),
+        )
+        assertNull(
+            GuardNotificationReplyStore.getForIncident(
+                "incident-reply-1",
+                nowMillis = 1_000L + 60 * 60 * 1000L + 1,
+            ),
+        )
+        GuardNotificationReplyStore.rememberForIncident(
+            "incident-reply-2",
+            context,
+            nowMillis = 5_000L,
+        )
+        GuardNotificationReplyStore.clearForIncident("incident-reply-2")
+        assertNull(
+            GuardNotificationReplyStore.getForIncident("incident-reply-2", nowMillis = 6_000L),
+        )
+    }
+
+    @Test
+    fun guardMediaQueueMovesThroughUploadAndLinkStates() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, GuardianDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.guardMediaQueueDao()
+            val entity = GuardMediaQueueEntity(
+                incidentId = "incident-media-1",
+                recipient = "+8801712345678",
+                rearPath = "rear.jpg",
+                frontPath = "front.jpg",
+            )
+            dao.insert(entity)
+
+            val pending = dao.getDue(10).single()
+            assertEquals(GuardMediaQueueStatus.PENDING, pending.status)
+            assertEquals("incident-media-1", pending.incidentId)
+
+            dao.markAttempt(entity.id, "offline")
+            dao.markUploaded(entity.id, "https://example.test/api/v1/guard/media/token")
+            val uploaded = dao.getDue(10).single()
+            assertEquals(GuardMediaQueueStatus.UPLOADED, uploaded.status)
+            assertEquals(1, uploaded.attempts)
+            assertNotNull(uploaded.viewUrl)
+
+            dao.markLinkSent(entity.id)
+            assertTrue(dao.getDue(10).isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun notificationTriggerPackagesCoverCommonOemsAndMessengers() {
         val packages = GuardConstants.NOTIFICATION_TRIGGER_PACKAGES
         assertTrue("com.google.android.apps.messaging" in packages)
@@ -506,5 +615,197 @@ class GuardCoreTest {
         )
         assertTrue(GuardOemCompat.autostartIntentsFor("Google", "Pixel").isEmpty())
         assertTrue(GuardOemCompat.autostartIntentsFor("unknown", "unknown").isEmpty())
+    }
+
+    @Test
+    fun smsRecipientValidationMatchesSameLineAcrossCountryPrefixes() {
+        assertTrue(GuardSmsSender.isValidPhone("+8801712345678"))
+        assertTrue(GuardSmsSender.isValidPhone("01712345678"))
+        assertFalse(GuardSmsSender.isValidPhone("12345"))
+        assertFalse(GuardSmsSender.isValidPhone("+88017abc5678"))
+
+        assertTrue(GuardSmsSender.sameNumber("+8801712345678", "01712345678"))
+        assertTrue(GuardSmsSender.sameNumber("01712-345678", "+880 1712 345678"))
+        assertFalse(GuardSmsSender.sameNumber("+8801712345678", "01712345679"))
+        assertFalse(GuardSmsSender.sameNumber("", "01712345678"))
+    }
+
+    @Test
+    fun emergencySmsIncludesIncidentCoordinatesAndHonestNetworkState() {
+        val now = System.currentTimeMillis()
+        val location = Location("gps").apply {
+            latitude = 23.8103
+            longitude = 90.4125
+            accuracy = 12f
+            time = now - 15_000L
+            provider = "gps"
+        }
+        val device = GuardDeviceInfo(
+            model = "Pixel 8",
+            batteryPercent = 63,
+            charging = false,
+            network = "data off; SMS (Grameenphone)",
+            time = "09 Dec 2026, 10:00",
+        )
+        val message = GuardContactAlerter.buildMessage(
+            source = GuardTriggerSource.SMS,
+            device = device,
+            location = location,
+            incidentId = "incident-abcdef123456",
+        )
+
+        assertTrue(message.startsWith(GuardContactAlerter.ALERT_MARKER))
+        assertTrue(message.contains("Ref: ef123456"))
+        assertTrue(message.contains("Network: data off; SMS (Grameenphone)"))
+        assertTrue(message.contains("Location: 23.81030,90.41250 +/- 12m"))
+        assertTrue(message.contains("(gps)"))
+        assertTrue(message.contains("https://maps.google.com/?q=23.810300,90.412500"))
+        assertTrue(message.all { it.code < 128 })
+    }
+
+    @Test
+    fun locationUpdateStaysCompactAndShowsUnavailableState() {
+        val location = Location("network").apply {
+            latitude = -6.2088
+            longitude = 106.8456
+            accuracy = 25f
+            time = System.currentTimeMillis()
+            provider = "network"
+        }
+        val update = GuardContactAlerter.buildLocationUpdate(location)
+
+        assertTrue(update.startsWith("Guardian location update:"))
+        assertTrue(update.contains("-6.20880,106.84560 +/- 25m"))
+        assertTrue(update.contains("(network)"))
+        assertTrue(update.contains("https://maps.google.com/?q=-6.208800,106.845600"))
+        assertFalse(update.contains("Ref:"))
+        assertTrue(GuardContactAlerter.buildLocationUpdate(null).contains("Location: unavailable"))
+    }
+
+    @Test
+    fun smsSenderFailsClearlyWithoutSendPermission() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).denyPermissions(Manifest.permission.SEND_SMS)
+
+        val result = GuardSmsSender.send(
+            context = context,
+            phoneNumber = "+8801712345678",
+            message = "permission check",
+            timeoutMs = 50,
+        )
+
+        assertEquals(GuardSmsStatus.FAILED, result.status)
+        assertEquals("SEND_SMS permission missing", result.reason)
+    }
+
+    @Test
+    fun smsSenderWaitsForEveryMultipartSegmentAndReturnsSent() = runTest {
+        val context = prepareSmsSender()
+        val deferred = async {
+            GuardSmsSender.send(
+                context = context,
+                phoneNumber = "+8801712345678",
+                message = "A".repeat(400),
+                timeoutMs = 5_000,
+            )
+        }
+        runCurrent()
+
+        if (deferred.isCompleted) {
+            val early = deferred.await()
+            throw AssertionError("Sender finished early: ${early.status} ${early.reason}")
+        }
+        val params = shadowOf(SmsManager.getDefault()).lastSentMultipartTextMessageParams
+        assertNotNull(params)
+        assertTrue(params!!.parts.size > 1)
+        params.sentIntents.forEach { it.send(Activity.RESULT_OK) }
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+
+        val result = deferred.await()
+        assertEquals(GuardSmsStatus.SENT, result.status)
+        assertEquals(params.parts.size, result.parts)
+    }
+
+    @Test
+    fun smsSenderReportsNoServiceAsRetryable() = runTest {
+        val context = prepareSmsSender()
+        val deferred = async {
+            GuardSmsSender.send(
+                context = context,
+                phoneNumber = "+8801712345678",
+                message = "retry test",
+                timeoutMs = 5_000,
+            )
+        }
+        runCurrent()
+
+        val params = shadowOf(SmsManager.getDefault()).lastSentMultipartTextMessageParams
+        assertNotNull(params)
+        params!!.sentIntents.forEach { it.send(SmsManager.RESULT_ERROR_NO_SERVICE) }
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+
+        val result = deferred.await()
+        assertEquals(GuardSmsStatus.RETRY, result.status)
+        assertEquals("No cellular service", result.reason)
+        assertEquals(SmsManager.RESULT_ERROR_NO_SERVICE, result.resultCode)
+    }
+
+    private fun prepareSmsSender(): Application {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.SEND_SMS)
+        ShadowSubscriptionManager.setDefaultSmsSubscriptionId(
+            SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        )
+        val subscriptions = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE)
+            as SubscriptionManager
+        shadowOf(subscriptions).setActiveSubscriptionInfoList(emptyList<SubscriptionInfo>())
+        ShadowSmsManager.reset()
+        return context
+    }
+
+    @Test
+    fun smsQueueDeduplicatesRetriesCapsEntriesAndRemovesSentItems() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = GuardSmsQueue(context)
+        try {
+            queue.pending().forEach { queue.remove(it.id) }
+
+            assertTrue(queue.enqueue("+8801712345678", "queued alert"))
+            assertFalse(queue.enqueue("+8801712345678", "queued alert"))
+            assertEquals(1, queue.count())
+
+            val pending = queue.pending().single()
+            queue.markRetry(pending.id, "No cellular service")
+            val retried = queue.pending().single()
+            assertEquals(1, retried.attempts)
+            assertEquals("No cellular service", retried.lastReason)
+
+            queue.remove(retried.id)
+            assertEquals(0, queue.count())
+            assertFalse(queue.enqueue("123", "invalid recipient"))
+        } finally {
+            queue.pending().forEach { queue.remove(it.id) }
+        }
+    }
+
+    @Test
+    fun smsQueueKeepsNewestEntriesWhenCapIsReached() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = GuardSmsQueue(context)
+        try {
+            queue.pending().forEach { queue.remove(it.id) }
+            repeat(GuardConstants.SMS_QUEUE_MAX_ENTRIES + 1) { index ->
+                assertTrue(queue.enqueue("+8801712345678", "cap $index"))
+            }
+
+            val pending = queue.pending()
+            assertEquals(GuardConstants.SMS_QUEUE_MAX_ENTRIES, pending.size)
+            assertFalse(pending.any { it.message == "cap 0" })
+            assertTrue(pending.any { it.message == "cap ${GuardConstants.SMS_QUEUE_MAX_ENTRIES}" })
+        } finally {
+            queue.pending().forEach { queue.remove(it.id) }
+        }
     }
 }

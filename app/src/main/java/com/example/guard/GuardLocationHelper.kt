@@ -5,8 +5,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -16,11 +18,13 @@ import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 import kotlin.coroutines.resume
 
 object GuardLocationHelper {
     private const val TAG = "GuardLocation"
 
+    @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(
         context: Context,
         timeoutMs: Long = GuardConstants.LOCATION_TIMEOUT_MS,
@@ -31,7 +35,8 @@ object GuardLocationHelper {
             return getLastKnownLocation(context)
         }
 
-        val current = withTimeoutOrNull(timeoutMs) {
+        val fusedTimeoutMs = (timeoutMs / 2).coerceAtLeast(3_000L)
+        val current = withTimeoutOrNull(fusedTimeoutMs) {
             suspendCancellableCoroutine { continuation ->
                 try {
                     val client = LocationServices.getFusedLocationProviderClient(context)
@@ -45,19 +50,109 @@ object GuardLocationHelper {
                             if (continuation.isActive) continuation.resume(location)
                         }
                         .addOnFailureListener { error ->
-                            Log.w(TAG, "Current location failed", error)
+                            Log.w(TAG, "Fused current location failed", error)
                             if (continuation.isActive) continuation.resume(null)
                         }
                     continuation.invokeOnCancellation { cancellation.cancel() }
                 } catch (e: Exception) {
-                    Log.w(TAG, "Current location exception", e)
+                    Log.w(TAG, "Fused current location exception", e)
                     if (continuation.isActive) continuation.resume(null)
                 }
             }
         }
 
         if (current != null && isValid(current)) return current
+
+        val gps = getProviderLocation(
+            context,
+            LocationManager.GPS_PROVIDER,
+            (timeoutMs / 2).coerceAtLeast(3_000L),
+        )
+        if (gps != null && isValid(gps)) return gps
         return getLastKnownLocation(context)
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun getProviderLocation(
+        context: Context,
+        provider: String,
+        timeoutMs: Long,
+    ): Location? {
+        if (!hasLocationPermission(context)) return null
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        val enabled = runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+        if (!enabled) return null
+        return withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { continuation ->
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        if (!continuation.isActive) return
+                        runCatching { manager.removeUpdates(this) }
+                        continuation.resume(location)
+                    }
+
+                    override fun onProviderDisabled(provider: String) {
+                        if (!continuation.isActive) return
+                        runCatching { manager.removeUpdates(this) }
+                        continuation.resume(null)
+                    }
+
+                    override fun onProviderEnabled(provider: String) = Unit
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
+                }
+                try {
+                    @Suppress("DEPRECATION")
+                    manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    continuation.invokeOnCancellation {
+                        runCatching { manager.removeUpdates(listener) }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Direct $provider location failed", e)
+                    if (continuation.isActive) continuation.resume(null)
+                }
+            }
+        }
+    }
+
+    fun locationAgeMs(location: Location?): Long? {
+        if (location == null || location.time <= 0L) return null
+        return (System.currentTimeMillis() - location.time).coerceAtLeast(0L)
+    }
+
+    fun formatLocation(location: Location?): String {
+        if (location == null) return "unavailable"
+        val accuracy = if (location.hasAccuracy()) {
+            " +/- ${location.accuracy.toInt()}m"
+        } else {
+            ""
+        }
+        val age = locationAgeMs(location)
+        val ageLabel = when {
+            age == null -> " age unknown"
+            age < 60_000L -> " age ${age / 1000L}s"
+            else -> " age ${age / 60_000L}m"
+        }
+        return String.format(
+            Locale.US,
+            "%.5f,%.5f%s%s (%s)",
+            location.latitude,
+            location.longitude,
+            accuracy,
+            ageLabel,
+            location.provider ?: "unknown",
+        )
+    }
+
+    fun mapLink(location: Location?): String? {
+        if (location == null) return null
+        return String.format(
+            Locale.US,
+            "https://maps.google.com/?q=%.6f,%.6f",
+            location.latitude,
+            location.longitude,
+        )
     }
 
     @SuppressLint("MissingPermission")
