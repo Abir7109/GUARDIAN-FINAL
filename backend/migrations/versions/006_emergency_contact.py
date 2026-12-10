@@ -9,6 +9,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
+from app.models.entities import AutopilotActivity, AutopilotConfig
+
 revision = "006_emergency_contact"
 down_revision = "005_guard_capture_media"
 branch_labels = None
@@ -17,6 +19,8 @@ depends_on = None
 
 def _create_indexes(table: str, indexes: tuple[tuple[str, list[str], bool], ...]) -> None:
     inspector = sa.inspect(op.get_bind())
+    if not inspector.has_table(table):
+        return
     existing = {index["name"] for index in inspector.get_indexes(table)}
     for name, columns, unique in indexes:
         if name not in existing:
@@ -25,6 +29,8 @@ def _create_indexes(table: str, indexes: tuple[tuple[str, list[str], bool], ...]
 
 def _add_columns(table: str, columns: tuple[sa.Column, ...]) -> None:
     inspector = sa.inspect(op.get_bind())
+    if not inspector.has_table(table):
+        return
     existing = {column["name"] for column in inspector.get_columns(table)}
     for column in columns:
         if column.name not in existing:
@@ -32,6 +38,10 @@ def _add_columns(table: str, columns: tuple[sa.Column, ...]) -> None:
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    AutopilotConfig.__table__.create(bind=bind, checkfirst=True)
+    AutopilotActivity.__table__.create(bind=bind, checkfirst=True)
+
     # A fresh database created by migration 001 may already contain these
     # columns/table through Base.metadata.create_all(). Only add what is missing.
     _add_columns(
@@ -162,10 +172,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("emergency_contact_alerts")
-    with op.batch_alter_table("autopilot_config") as batch:
-        batch.drop_column("auto_emergency_contact")
     inspector = sa.inspect(op.get_bind())
+    if inspector.has_table("emergency_contact_alerts"):
+        op.drop_table("emergency_contact_alerts")
+    if inspector.has_table("autopilot_config"):
+        autopilot_columns = {
+            column["name"] for column in inspector.get_columns("autopilot_config")
+        }
+        if "auto_emergency_contact" in autopilot_columns:
+            with op.batch_alter_table("autopilot_config") as batch:
+                batch.drop_column("auto_emergency_contact")
+    if not inspector.has_table("trusted_contacts"):
+        return
     existing_indexes = {
         index["name"] for index in inspector.get_indexes("trusted_contacts")
     }
