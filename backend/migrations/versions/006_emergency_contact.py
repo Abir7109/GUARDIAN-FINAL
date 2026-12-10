@@ -42,13 +42,13 @@ def upgrade() -> None:
                 "is_primary_emergency",
                 sa.Boolean(),
                 nullable=False,
-                server_default=sa.text("0"),
+                server_default=sa.false(),
             ),
             sa.Column(
                 "emergency_consent",
                 sa.Boolean(),
                 nullable=False,
-                server_default=sa.text("0"),
+                server_default=sa.false(),
             ),
             sa.Column(
                 "preferred_language",
@@ -78,7 +78,7 @@ def upgrade() -> None:
                 "auto_emergency_contact",
                 sa.Boolean(),
                 nullable=False,
-                server_default=sa.text("0"),
+                server_default=sa.false(),
             ),
         ),
     )
@@ -165,6 +165,17 @@ def downgrade() -> None:
     op.drop_table("emergency_contact_alerts")
     with op.batch_alter_table("autopilot_config") as batch:
         batch.drop_column("auto_emergency_contact")
+    inspector = sa.inspect(op.get_bind())
+    existing_indexes = {
+        index["name"] for index in inspector.get_indexes("trusted_contacts")
+    }
+    for index_name in (
+        "ix_trusted_contacts_client_contact_id",
+        "ix_trusted_contacts_is_primary_emergency",
+        "ux_trusted_contacts_user_client_contact",
+    ):
+        if index_name in existing_indexes:
+            op.drop_index(index_name, table_name="trusted_contacts")
     with op.batch_alter_table("trusted_contacts") as batch:
         batch.drop_column("preferred_language")
         batch.drop_column("emergency_consent")
