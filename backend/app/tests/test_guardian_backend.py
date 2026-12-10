@@ -2476,3 +2476,80 @@ def test_emergency_contact_sync_mock_escalation_and_secure_pdf(client: TestClien
         )
         db.commit()
         db.close()
+
+
+def test_textbee_provider_status_and_sms_send():
+    from types import SimpleNamespace
+
+    from app.core.config import Settings
+    from app.services import emergency_contact as ec
+
+    settings = Settings(
+        _env_file=None,
+        emergency_provider="textbee",
+        textbee_api_key="test-textbee-key",
+        textbee_device_id="device-123",
+    )
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "data": {
+                    "success": True,
+                    "message": "queued",
+                    "smsBatchId": "batch-001",
+                }
+            }
+
+    captured: dict[str, object] = {}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            captured["url"] = url
+            captured["json"] = json
+            captured["headers"] = headers
+            return FakeResponse()
+
+    contact = SimpleNamespace(preferred_language="en")
+    incident = SimpleNamespace(id="incident-textbee-0001")
+
+    with patch.object(ec, "get_settings", return_value=settings):
+        status = ec.provider_status()
+        assert status["provider"] == "textbee"
+        assert status["configured"] is True
+        assert status["voice_sender_configured"] is False
+
+        provider = ec.TextBeeEmergencyProvider()
+        with patch.object(ec.httpx, "AsyncClient", FakeAsyncClient):
+            result = asyncio.run(
+                provider.sms(contact, incident, "+8801712345678", "Guardian AI test")
+            )
+        assert result.ok is True
+        assert result.sid == "batch-001"
+        assert str(captured["url"]).endswith("/api/v1/gateway/send-sms")
+        assert captured["json"] == {
+            "recipients": ["+8801712345678"],
+            "message": "Guardian AI test",
+            "deviceId": "device-123",
+        }
+        assert captured["headers"] == {"x-api-key": "test-textbee-key"}
+
+        voice = asyncio.run(provider.call(contact, incident, "+8801712345678"))
+        assert voice.ok is False
+        assert voice.error_code == "textbee_voice_unsupported"
+        assert voice.error_ignored is True
+
+    unconfigured = Settings(_env_file=None, emergency_provider="textbee", textbee_api_key="")
+    with patch.object(ec, "get_settings", return_value=unconfigured):
+        assert ec.provider_status()["configured"] is False

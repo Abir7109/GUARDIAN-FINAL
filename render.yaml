@@ -38,6 +38,10 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
+      - key: EMERGENCY_PROVIDER
+        value: textbee
+      - key: TEXTBEE_API_KEY
+        sync: false
       - key: GUARD_LOG_INGEST_KEY
         value: guardian-tester-logs
       - key: DEVICE_LOG_DIR

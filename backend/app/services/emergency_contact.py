@@ -32,8 +32,9 @@ logger = logging.getLogger(__name__)
 
 DRAFT_PREFIX = "DRAFT ONLY - NOT AN OFFICIAL GENERAL DIARY"
 MOCK_PROVIDER = "mock"
+TEXTBEE_PROVIDER = "textbee"
 TWILIO_PROVIDER = "twilio"
-VALID_PROVIDERS = {MOCK_PROVIDER, TWILIO_PROVIDER}
+VALID_PROVIDERS = {MOCK_PROVIDER, TEXTBEE_PROVIDER, TWILIO_PROVIDER}
 
 
 class EmergencyContactError(RuntimeError):
@@ -48,6 +49,9 @@ class ProviderResult:
     sid: Optional[str] = None
     error_code: Optional[str] = None
     error_detail: Optional[str] = None
+    # True when the channel itself is unsupported (e.g. SMS-only provider),
+    # so the missing voice call must not be surfaced as an escalation error.
+    error_ignored: bool = False
 
     @property
     def ok(self) -> bool:
@@ -126,7 +130,7 @@ def contact_phone(contact: TrustedContact) -> Optional[str]:
 
 def _provider_name() -> str:
     provider = get_settings().emergency_provider.strip().lower()
-    return provider if provider in VALID_PROVIDERS else TWILIO_PROVIDER
+    return provider if provider in VALID_PROVIDERS else TEXTBEE_PROVIDER
 
 
 def provider_status() -> dict[str, Any]:
@@ -138,6 +142,17 @@ def provider_status() -> dict[str, Any]:
             "configured": True,
             "live": False,
             "detail": "Mock escalation; calls and SMS are not sent.",
+        }
+    if provider == TEXTBEE_PROVIDER:
+        configured = bool(settings.textbee_api_key)
+        return {
+            "provider": TEXTBEE_PROVIDER,
+            "configured": configured,
+            "live": True,
+            "account_configured": configured,
+            "voice_sender_configured": False,
+            "sms_sender_configured": configured,
+            "detail": "Live TextBee SMS through your Android gateway; no voice call is placed.",
         }
     configured = bool(settings.twilio_account_sid and settings.twilio_auth_token)
     voice_ready = bool(settings.twilio_voice_from)
@@ -237,6 +252,76 @@ class MockEmergencyProvider:
         return ProviderResult(sid=f"MOCKSMS{secrets.token_hex(6).upper()}")
 
 
+class TextBeeEmergencyProvider:
+    name = TEXTBEE_PROVIDER
+
+    async def call(
+        self, contact: TrustedContact, incident: Incident, phone: str
+    ) -> ProviderResult:
+        return ProviderResult(
+            error_code="textbee_voice_unsupported",
+            error_detail="TextBee is SMS-only; no voice call was placed.",
+            error_ignored=True,
+        )
+
+    async def sms(
+        self, contact: TrustedContact, incident: Incident, phone: str, body: str
+    ) -> ProviderResult:
+        settings = get_settings()
+        if not settings.textbee_api_key:
+            return ProviderResult(
+                error_code="textbee_not_configured",
+                error_detail="TEXTBEE_API_KEY is not configured.",
+            )
+        url = settings.textbee_base_url.rstrip("/") + "/api/v1/gateway/send-sms"
+        payload: dict[str, Any] = {"recipients": [phone], "message": body}
+        if settings.textbee_device_id:
+            payload["deviceId"] = settings.textbee_device_id
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.post(
+                    url,
+                    json=payload,
+                    headers={"x-api-key": settings.textbee_api_key},
+                )
+        except httpx.HTTPError as exc:
+            return ProviderResult(
+                error_code="textbee_network_error",
+                error_detail=f"TextBee request failed: {type(exc).__name__}",
+            )
+        if response.status_code >= 400:
+            code = "textbee_http_error"
+            detail = f"TextBee returned HTTP {response.status_code}."
+            try:
+                error_payload = response.json()
+                if isinstance(error_payload, dict):
+                    code = str(
+                        error_payload.get("code")
+                        or error_payload.get("error")
+                        or code
+                    )
+                    detail = str(error_payload.get("message") or detail)[:500]
+            except ValueError:
+                detail = response.text[:300] or detail
+            return ProviderResult(error_code=code, error_detail=detail)
+        try:
+            payload = response.json()
+        except ValueError:
+            return ProviderResult(error_code="textbee_invalid_response")
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict):
+            return ProviderResult(error_code="textbee_invalid_response")
+        if data.get("success") is False:
+            return ProviderResult(
+                error_code="textbee_send_rejected",
+                error_detail=str(
+                    data.get("message") or "TextBee rejected the SMS send."
+                )[:500],
+            )
+        sid = data.get("smsBatchId") or data.get("messageId") or data.get("_id")
+        return ProviderResult(sid=str(sid) if sid else None)
+
+
 class TwilioEmergencyProvider:
     name = TWILIO_PROVIDER
 
@@ -323,7 +408,12 @@ class TwilioEmergencyProvider:
 
 
 def _provider():
-    return MockEmergencyProvider() if _provider_name() == MOCK_PROVIDER else TwilioEmergencyProvider()
+    name = _provider_name()
+    if name == MOCK_PROVIDER:
+        return MockEmergencyProvider()
+    if name == TEXTBEE_PROVIDER:
+        return TextBeeEmergencyProvider()
+    return TwilioEmergencyProvider()
 
 
 def _alert_payload(alert: EmergencyContactAlert) -> dict[str, Any]:
@@ -452,8 +542,9 @@ async def dispatch_emergency_contact(
     call_result = await provider.call(contact, incident, phone)
     alert.voice_call_sid = call_result.sid
     if not call_result.ok:
-        alert.error_code = call_result.error_code
-        alert.error_detail = call_result.error_detail
+        if not call_result.error_ignored:
+            alert.error_code = call_result.error_code
+            alert.error_detail = call_result.error_detail
         alert.status = "call_failed"
     else:
         alert.status = "draft_ready"

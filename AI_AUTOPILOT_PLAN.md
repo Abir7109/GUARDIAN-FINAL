@@ -410,7 +410,8 @@ Services:
 
 Configuration (`core/config.py`, `.env.example`):
 
-- `EMERGENCY_PROVIDER=mock|twilio`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
+- `EMERGENCY_PROVIDER=mock|textbee|twilio`, `TEXTBEE_API_KEY`, optional
+  `TEXTBEE_DEVICE_ID`/`TEXTBEE_BASE_URL`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`,
   voice caller ID, SMS sender/Messaging Service SID, Bengali/English voice name,
   `PUBLIC_BASE_URL`, link TTL. No real credentials in examples or tests.
 - Add safe status text for "provider not configured", "sender ID pending", and mock mode.
@@ -567,12 +568,13 @@ DTOs (`schemas/dto.py`):
 | 2026-12-10 | Live-map contact serialization smoke. | Temporary critical event returned one emergency with primary contact, masked phone, consent; temporary event removed afterward. |
 | 2026-12-10 | Dev artifact cleanup. | Removed the expired autopilot test `request_checkin` command; stale test events remain outside the live-map window. |
 | 2026-12-10 | Plan status update. | Status marked implementation complete; deviations and remaining live/manual checks documented in section 12.9. |
+| 2026-12-10 | `services/emergency_contact.py` + config: added the default `textbee` provider (Android SIM SMS gateway, `x-api-key` send, SMS-only voice skip), ignored the unsupported-voice result so successful SMS alerts stay clean, and updated env/render docs. | 29 backend tests pass; live TextBee send pending gateway credentials. |
 
 ### 12.9 Final verification summary
 
 **Verified**
 
-- Backend: `python -m pytest backend/app/tests -q` → **28 passed**; `compileall` clean.
+- Backend: `python -m pytest backend/app/tests -q` → **29 passed**; `compileall` clean.
 - Dashboard: `npx tsc --noEmit` clean; `npm run build` succeeds; production `/` served HTTP 200.
 - Android: `compileDebugKotlin`, `testDebugUnitTest`, and `assembleDebug` all succeed.
 - Manual API smoke: contact upsert, admin call-intent + audit row, reviewer masking, and live-map
@@ -592,8 +594,9 @@ DTOs (`schemas/dto.py`):
 
 **Outstanding**
 
-- Live Twilio call/SMS remains unverified until credentials, caller/sender IDs, Bangladesh geo
-  permissions, and `PUBLIC_BASE_URL` are supplied. Mock-provider coverage is complete.
+- Live TextBee SMS (default provider) stays unverified until `TEXTBEE_API_KEY` and a paired
+  Android gateway are supplied; Twilio voice/SMS remains available but is not deployed.
+  Mock-provider coverage is complete.
 - Physical Android setup-flow/manual verification and a browser visual pass of the new emergency
   popup/contact card are still pending.
 - The dev DB now contains a consented demo primary contact (`Rafiq Ahmed`, masked `5678`) for

@@ -66,10 +66,15 @@ class Settings(BaseSettings):
     autopilot_fallback_model: str = "openai/gpt-oss-20b"
     autopilot_allow_paid_fallback: bool = False
 
-    # Emergency-contact escalation. Twilio is the live provider; tests must
-    # explicitly select "mock". A live provider with missing credentials
-    # records a visible failure instead of pretending the escalation succeeded.
-    emergency_provider: str = "twilio"
+    # Emergency-contact escalation. TextBee (SMS through an Android SIM
+    # gateway) is the default live provider; Twilio remains available for
+    # voice + SMS. Tests must explicitly select "mock". A live provider with
+    # missing credentials records a visible failure instead of pretending the
+    # escalation succeeded.
+    emergency_provider: str = "textbee"
+    textbee_api_key: str = ""
+    textbee_device_id: str = ""
+    textbee_base_url: str = "https://api.textbee.dev"
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_voice_from: str = ""
