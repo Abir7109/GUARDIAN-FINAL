@@ -448,7 +448,11 @@ async def _triage_events(
         db,
         kind="triage",
         title=f"Triaged {len(events)} critical event(s)",
-        detail=str(triage.get("summary") or fallback["summary"]),
+        detail=(
+            f"{triage.get('summary') or fallback['summary']} "
+            f"Recommended: {triage.get('recommended_action') or fallback['recommended_action']}. "
+            f"Model: {result.provider}/{result.model}."
+        ),
         status="warning" if str(triage.get("urgency")) == "high" else "info",
         device_id=events[0].device_id if events else None,
         incident_id=events[0].incident_id if events else None,

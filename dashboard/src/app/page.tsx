@@ -1389,6 +1389,7 @@ export default function AdminDashboardPage() {
 
         {isAdmin && autopilotStatus?.armed && (
           <AutopilotHUD
+            token={token}
             status={autopilotStatus}
             focus={navItems.find((n) => n.id === tab)?.label ?? "Overview"}
             paused={autopilotPaused}

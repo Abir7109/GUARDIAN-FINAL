@@ -57,7 +57,7 @@ class GuardPreferencesRepository(private val context: Context) {
             safeZoneRadiusMeters = p[Keys.SAFE_ZONE_RADIUS] ?: 100f,
             autoStart = p[Keys.AUTO_START] ?: true,
             locationReplyEnabled = p[Keys.LOCATION_REPLY] ?: true,
-            photoCaptureEnabled = p[Keys.PHOTO_CAPTURE] ?: false,
+            photoCaptureEnabled = p[Keys.PHOTO_CAPTURE] ?: true,
             lastTriggerSender = p[Keys.LAST_TRIGGER_SENDER] ?: "",
             lastArmedAtMillis = p[Keys.LAST_ARMED_AT] ?: 0L,
             testerName = p[Keys.TESTER_NAME] ?: "",

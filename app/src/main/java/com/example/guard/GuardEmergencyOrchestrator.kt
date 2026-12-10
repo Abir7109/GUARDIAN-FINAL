@@ -218,51 +218,10 @@ object GuardEmergencyOrchestrator {
             )
         }
 
-        var contactsAlerted = 0
-        if (!incidentId.isNullOrBlank() && !store.contactsWereAlerted(incidentId)) {
-            contactsAlerted = try {
-                GuardContactAlerter.alertConsentingContacts(
-                    context,
-                    incidentId,
-                    source,
-                    device,
-                    location,
-                    excludePhone = validSender,
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "Trusted contact alerts failed", e)
-                0
-            }
-            store.markContactsAlerted(incidentId)
-            if (contactsAlerted > 0) {
-                GuardEventLogger.log(
-                    context,
-                    GuardEventLogger.Types.CONTACTS_ALERTED,
-                    "Alerted $contactsAlerted consenting trusted contact(s)",
-                    actorRole = source.label,
-                    location = location,
-                )
-                GuardTelemetryQueue(context).record(
-                    eventType = "contacts_alerted",
-                    severity = "info",
-                    source = source.label,
-                    note = "Alerted $contactsAlerted consenting trusted contact(s)",
-                    incidentId = incidentId,
-                    latitude = location?.latitude,
-                    longitude = location?.longitude,
-                    metadata = mapOf("count" to contactsAlerted.toString()),
-                )
-                try {
-                    app?.repository?.addTimelineObservation(
-                        incidentId,
-                        "Alerted $contactsAlerted consenting trusted contact(s)",
-                        "contact_alert_sent",
-                    )
-                } catch (e: Exception) {
-                    Log.w(TAG, "Unable to add contact alert timeline entry", e)
-                }
-            }
-        }
+        // Emergency-contact SMS is owned by the backend autopilot (TextBee via
+        // the paired gateway phone). The triggered device must never message
+        // the emergency contact directly.
+        val contactsAlerted = 0
 
         if (!incidentId.isNullOrBlank()) {
             try {
@@ -270,15 +229,16 @@ object GuardEmergencyOrchestrator {
                     incidentId,
                     buildString {
                         append("Emergency response: ")
-                        append(if (autoReplySent) "app auto-reply, " else "")
+                        append(if (autoReplySent) "app auto-reply" else "")
                         append(
                             when {
-                                smsSent -> "SMS reply, "
-                                smsAccepted -> "SMS reply queued, "
-                                else -> ""
+                                smsSent -> if (autoReplySent) ", SMS reply" else "SMS reply"
+                                smsAccepted ->
+                                    if (autoReplySent) ", SMS reply queued" else "SMS reply queued"
+                                autoReplySent -> ""
+                                else -> "no reply sent"
                             },
                         )
-                        append("$contactsAlerted contact alert(s)")
                     },
                     "guard_response",
                 )

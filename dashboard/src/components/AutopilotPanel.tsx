@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Activity, FileText, Send, Shield, Sparkles } from "lucide-react";
+import { Activity, FileText, PhoneCall, Send, Shield, Sparkles } from "lucide-react";
 import {
   apiFetch,
   type AutopilotActivity,
@@ -43,6 +43,17 @@ function duration(seconds?: number | null): string {
   return `${mins}m`;
 }
 
+function ago(iso?: string | null): string {
+  if (!iso) return "—";
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (seconds < 5) return "just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  const mins = Math.round(seconds / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  return `${hours}h ago`;
+}
+
 function formFromConfig(config: AutopilotConfig): FormState {
   return {
     autonomy: config.autonomy,
@@ -71,10 +82,14 @@ function activityDot(status: AutopilotActivity["status"]): string {
 
 function activityIcon(kind: string) {
   switch (kind) {
+    case "triage":
+      return <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />;
     case "gd_draft":
       return <FileText className="h-3.5 w-3.5" strokeWidth={1.75} />;
     case "checkin":
       return <Send className="h-3.5 w-3.5" strokeWidth={1.75} />;
+    case "emergency_contact":
+      return <PhoneCall className="h-3.5 w-3.5" strokeWidth={1.75} />;
     case "notification":
       return <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />;
     case "handover":
@@ -159,7 +174,7 @@ export default function AutopilotPanel({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const newestActivityId = status?.activity?.[0]?.id;
+  const armed = status?.armed ?? false;
 
   useEffect(() => {
     if (status) setForm(formFromConfig(status.config));
@@ -169,17 +184,22 @@ export default function AutopilotPanel({
   useEffect(() => {
     if (!isAdmin || !token) return;
     let cancelled = false;
-    apiFetch<AutopilotActivity[]>("/admin/autopilot/activity?limit=30", {}, token)
-      .then((rows) => {
-        if (!cancelled) setHistory(rows);
-      })
-      .catch(() => {
-        // The activity feed is best-effort; the status poll still drives the HUD.
-      });
+    const load = () => {
+      apiFetch<AutopilotActivity[]>("/admin/autopilot/activity?limit=40", {}, token)
+        .then((rows) => {
+          if (!cancelled) setHistory(rows);
+        })
+        .catch(() => {
+          // The activity feed is best-effort; the status poll still drives the HUD.
+        });
+    };
+    load();
+    const timer = window.setInterval(load, armed ? 4000 : 15000);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
-  }, [isAdmin, token, newestActivityId]);
+  }, [isAdmin, token, armed]);
 
   const feed = useMemo(
     () => (history.length > 0 ? history : status?.activity ?? []),
@@ -299,15 +319,33 @@ export default function AutopilotPanel({
       <div className="mt-5 grid gap-5 xl:grid-cols-[1.05fr_1fr]">
         <div className="space-y-3">
           <div>
-            <p className="text-[10px] uppercase tracking-[0.12em] text-[#78817B]">Recent activity</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[10px] uppercase tracking-[0.12em] text-[#78817B]">
+                Live activity
+              </p>
+              <span className="inline-flex items-center gap-1 font-mono text-[9px] uppercase tracking-[0.08em] text-[#5F7562]">
+                <span className="relative flex h-1.5 w-1.5">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#5F7562]/50" />
+                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-[#5F7562]" />
+                </span>
+                live · {armed ? "4s" : "15s"} refresh
+              </span>
+            </div>
             {feed.length === 0 ? (
               <p className="mt-2 text-[11px] text-[#78817B]">
                 No autopilot activity yet. Arm it before leaving the panel.
               </p>
             ) : (
-              <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto pr-1">
-                {feed.slice(0, 14).map((entry) => (
-                  <li key={entry.id} className="flex items-start gap-2">
+              <ul className="mt-2 max-h-80 space-y-2 overflow-y-auto pr-1">
+                {feed.slice(0, 20).map((entry, index) => (
+                  <li
+                    key={entry.id}
+                    className={`flex items-start gap-2 ${
+                      index === 0
+                        ? "-mx-2 rounded-lg border border-[#5F7562]/20 bg-[#5F7562]/[0.06] px-2 py-1.5"
+                        : ""
+                    }`}
+                  >
                     <span className={`mt-1 h-1.5 w-1.5 rounded-full ${activityDot(entry.status)}`} />
                     <span className="mt-0.5 text-[#5F6862]">{activityIcon(entry.kind)}</span>
                     <div className="min-w-0">
@@ -318,13 +356,9 @@ export default function AutopilotPanel({
                         <p className="line-clamp-2 text-[10px] text-[#78817B]">{entry.detail}</p>
                       )}
                       <p className="font-mono text-[9px] tabular-nums text-[#A9AFA9]">
-                        {new Date(entry.created_at).toLocaleString([], {
-                          month: "short",
-                          day: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                        {ago(entry.created_at)}
                         {entry.tokens_used > 0 ? ` · ${compact(entry.tokens_used)} tok` : ""}
+                        {index === 0 ? " · latest" : ""}
                       </p>
                     </div>
                   </li>

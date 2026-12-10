@@ -569,6 +569,8 @@ DTOs (`schemas/dto.py`):
 | 2026-12-10 | Dev artifact cleanup. | Removed the expired autopilot test `request_checkin` command; stale test events remain outside the live-map window. |
 | 2026-12-10 | Plan status update. | Status marked implementation complete; deviations and remaining live/manual checks documented in section 12.9. |
 | 2026-12-10 | `services/emergency_contact.py` + config: added the default `textbee` provider (Android SIM SMS gateway, `x-api-key` send, SMS-only voice skip), ignored the unsupported-voice result so successful SMS alerts stay clean, and updated env/render docs. | 29 backend tests pass; live TextBee send pending gateway credentials. |
+| 2026-12-10 | Live TextBee verification: configured `EMERGENCY_PROVIDER=textbee` with the paired gateway device, live autopilot set to `groq/openai/gpt-oss-120b` + `gemini-3.5-flash-lite` fallback, `auto_emergency_contact` on. A real trigger delivered the autopilot SMS to the consented contact through the TextBee gateway. | End-to-end SMS confirmed; alert status `sms_sent` (no voice). |
+| 2026-12-10 | Device-side safety + visibility pass: removed the triggered phone's direct SMS to consented contacts (backend autopilot/TextBee owns contact messaging; device only auto-replies to the trigger sender), defaulted intruder-photo capture to on, and made the dashboard activity feed live (4s polling in HUD and panel, relative times, latest highlight, triage detail with recommended action + model). | Backend 29 tests pass; `tsc --noEmit` and `next build` clean; debug APK rebuilt with live URL. |
 
 ### 12.9 Final verification summary
 
@@ -594,13 +596,12 @@ DTOs (`schemas/dto.py`):
 
 **Outstanding**
 
-- Live TextBee SMS (default provider) stays unverified until `TEXTBEE_API_KEY` and a paired
-  Android gateway are supplied; Twilio voice/SMS remains available but is not deployed.
-  Mock-provider coverage is complete.
-- Physical Android setup-flow/manual verification and a browser visual pass of the new emergency
-  popup/contact card are still pending.
+- Live TextBee SMS is verified end-to-end with the paired gateway device; keep the gateway
+  phone online/charging. Twilio code remains but is not deployed.
+- Physical Android setup-flow/manual verification is complete; a browser visual pass of the
+  emergency popup/contact card and the new live activity feed is still pending.
 - The dev DB now contains a consented demo primary contact (`Rafiq Ahmed`, masked `5678`) for
-  the seeded Nusrat incident; no live call/SMS or escalation alert was created.
+  the seeded Nusrat incident; no live call/SMS or escalation alert was created from that seed.
 
 
 
