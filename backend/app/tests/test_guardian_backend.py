@@ -2553,3 +2553,102 @@ def test_textbee_provider_status_and_sms_send():
     unconfigured = Settings(_env_file=None, emergency_provider="textbee", textbee_api_key="")
     with patch.object(ec, "get_settings", return_value=unconfigured):
         assert ec.provider_status()["configured"] is False
+
+def test_admin_can_permanently_delete_user(client: TestClient):
+    from app.models.entities import (
+        Incident as IncidentModel,
+        Notification,
+        TrustedContact,
+        User,
+    )
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_id = admin_login.json()["user_id"]
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "delete-forever@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Delete Forever",
+        },
+    )
+    assert reg.status_code == 201
+    user_id = reg.json()["user_id"]
+    user_headers = _auth_header(reg.json()["access_token"])
+
+    incident_resp = client.post(
+        "/api/v1/incidents",
+        headers=user_headers,
+        json={
+            "client_incident_id": "delete-forever-incident-001",
+            "category": "snatching",
+            "status": "active",
+            "title": "Delete forever incident",
+            "description": "Temporary incident owned by an account that will be purged.",
+        },
+    )
+    assert incident_resp.status_code == 201, incident_resp.text
+
+    contact_resp = client.put(
+        "/api/v1/contacts/delete-forever-contact-001",
+        headers=user_headers,
+        json={
+            "client_contact_id": "delete-forever-contact-001",
+            "name": "Temporary Contact",
+            "relationship_label": "Friend",
+            "phone": "01712345678",
+            "preferred_language": "en",
+            "emergency_consent": True,
+            "notify_sms_consent": True,
+        },
+    )
+    assert contact_resp.status_code == 200, contact_resp.text
+
+    db = SessionLocal()
+    try:
+        db.add(Notification(user_id=user_id, title="Temp", body="Temporary notification"))
+        db.commit()
+    finally:
+        db.close()
+
+    forbidden = client.delete(f"/api/v1/admin/users/{admin_id}", headers=user_headers)
+    assert forbidden.status_code == 403
+
+    self_delete = client.delete(f"/api/v1/admin/users/{admin_id}", headers=admin_headers)
+    assert self_delete.status_code == 400
+
+    missing = client.delete(
+        "/api/v1/admin/users/00000000-0000-0000-0000-000000000000",
+        headers=admin_headers,
+    )
+    assert missing.status_code == 404
+
+    deleted = client.delete(f"/api/v1/admin/users/{user_id}", headers=admin_headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["status"] == "deleted"
+    assert deleted.json()["user_id"] == user_id
+
+    relogin = client.post(
+        "/api/v1/auth/login",
+        json={"email": "delete-forever@example.com", "password": "StrongPassword!2026"},
+    )
+    assert relogin.status_code == 401
+
+    listed = client.get("/api/v1/admin/users", headers=admin_headers)
+    assert listed.status_code == 200
+    assert all(item["id"] != user_id for item in listed.json())
+
+    db = SessionLocal()
+    try:
+        assert db.get(User, user_id) is None
+        assert db.query(TrustedContact).filter(TrustedContact.user_id == user_id).count() == 0
+        assert db.query(IncidentModel).filter(IncidentModel.user_id == user_id).count() == 0
+        assert db.query(Notification).filter(Notification.user_id == user_id).count() == 0
+    finally:
+        db.close()

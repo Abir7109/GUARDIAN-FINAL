@@ -213,6 +213,8 @@ export default function AdminDashboardPage() {
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
   const [incidents, setIncidents] = useState<AdminIncident[]>([]);
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [userActionBusy, setUserActionBusy] = useState<string>("");
+  const [userNotice, setUserNotice] = useState<string>("");
   const [knowledge, setKnowledge] = useState<KnowledgeDoc[]>([]);
   const [monitoring, setMonitoring] = useState<AIMonitoring | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -722,6 +724,33 @@ export default function AdminDashboardPage() {
       await loadAllData(token);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update user role");
+    }
+  }
+
+  async function deleteUser(user: AdminUser) {
+    if (!isAdmin || userActionBusy) return;
+    if (
+      !window.confirm(
+        `Permanently delete "${user.full_name}" (${user.email})?\n\n` +
+          "This removes the account and all of their incidents, contacts, devices, " +
+          "guard events, captured photos, alerts, and notifications from the server. " +
+          "This cannot be undone."
+      )
+    ) {
+      return;
+    }
+    setError("");
+    setUserNotice("");
+    setUserActionBusy(user.id);
+    try {
+      await apiFetch(`/admin/users/${user.id}`, { method: "DELETE" }, token);
+      setUsers((current) => current.filter((item) => item.id !== user.id));
+      setUserNotice(`Permanently deleted ${user.email}.`);
+      await loadAllData(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete user");
+    } finally {
+      setUserActionBusy("");
     }
   }
 
@@ -1784,6 +1813,11 @@ export default function AdminDashboardPage() {
 
         {tab === "users" && (
           <div className="panel p-5">
+            {userNotice && (
+              <p className="mb-3 rounded-lg border border-[#5F7562]/25 bg-[#5F7562]/[0.06] px-3 py-2 text-xs text-[#4E6351]">
+                {userNotice}
+              </p>
+            )}
             {users.length === 0 ? (
               <p className="text-sm text-[#5F6862]">Admin role required to view user directory.</p>
             ) : (
@@ -1810,17 +1844,30 @@ export default function AdminDashboardPage() {
                         </td>
                         <td className="py-3 uppercase">{u.preferred_language}</td>
                         <td className="py-3">
-                          <select
-                            value={u.role}
-                            onChange={(e) =>
-                              updateUserRole(u.id, e.target.value as "user" | "reviewer" | "admin")
-                            }
-                            className="rounded-lg border border-[#1F2421]/[0.08] bg-white/65 px-2 py-1 text-xs"
-                          >
-                            <option value="user">user</option>
-                            <option value="reviewer">reviewer</option>
-                            <option value="admin">admin</option>
-                          </select>
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={u.role}
+                              onChange={(e) =>
+                                updateUserRole(u.id, e.target.value as "user" | "reviewer" | "admin")
+                              }
+                              className="rounded-lg border border-[#1F2421]/[0.08] bg-white/65 px-2 py-1 text-xs"
+                            >
+                              <option value="user">user</option>
+                              <option value="reviewer">reviewer</option>
+                              <option value="admin">admin</option>
+                            </select>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => deleteUser(u)}
+                                disabled={userActionBusy === u.id}
+                                title="Delete user permanently"
+                                className="grid h-7 w-7 place-items-center rounded-lg text-[#9E3B3B] transition hover:bg-[#B94444]/10 disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}

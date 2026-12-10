@@ -21,14 +21,23 @@ from app.models.entities import (
     AuditLog,
     AutopilotActivity,
     AutopilotConfig,
+    ChecklistItem,
+    ContactShare,
+    Device,
     EmergencyContactAlert,
+    GuardCaptureMedia,
+    GuardCaptureSession,
     GuardCommand,
     GuardDevice,
     GuardEvent,
     Incident,
     IncidentEvent,
+    IncidentEvidence,
+    IncidentLocation,
     KnowledgeDocument,
     ModelPrediction,
+    Notification,
+    ProtectionChecklist,
     ReportDraft,
     ReportReview,
     SyncEvent,
@@ -403,6 +412,177 @@ def update_user_role(
     )
     db.commit()
     return {"user_id": target.id, "role": target.role, "is_active": target.is_active}
+
+
+@router.delete("/users/{user_id}")
+def delete_user_permanently(
+    user_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account")
+    if target.role == "admin" and target.is_active and target.deleted_at is None:
+        other_active_admins = (
+            db.query(User)
+            .filter(
+                User.role == "admin",
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+                User.id != target.id,
+            )
+            .count()
+        )
+        if other_active_admins == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot delete the last active admin account",
+            )
+
+    incident_ids = [
+        row[0] for row in db.query(Incident.id).filter(Incident.user_id == target.id).all()
+    ]
+    contact_ids = [
+        row[0] for row in db.query(TrustedContact.id).filter(TrustedContact.user_id == target.id).all()
+    ]
+    checklist_ids = [
+        row[0]
+        for row in db.query(ProtectionChecklist.id)
+        .filter(ProtectionChecklist.user_id == target.id)
+        .all()
+    ]
+    guard_device_ids = [
+        row[0] for row in db.query(GuardDevice.id).filter(GuardDevice.user_id == target.id).all()
+    ]
+    capture_session_ids = [
+        row[0]
+        for row in db.query(GuardCaptureSession.id)
+        .filter(GuardCaptureSession.user_id == target.id)
+        .all()
+    ]
+
+    deleted: dict[str, int] = {}
+
+    def purge(name: str, query) -> None:
+        count = query.delete(synchronize_session=False)
+        if count:
+            deleted[name] = deleted.get(name, 0) + int(count)
+
+    if capture_session_ids:
+        purge(
+            "guard_capture_media",
+            db.query(GuardCaptureMedia).filter(
+                GuardCaptureMedia.session_id.in_(capture_session_ids)
+            ),
+        )
+    purge(
+        "guard_capture_sessions",
+        db.query(GuardCaptureSession).filter(GuardCaptureSession.user_id == target.id),
+    )
+    purge(
+        "emergency_contact_alerts",
+        db.query(EmergencyContactAlert).filter(EmergencyContactAlert.user_id == target.id),
+    )
+    if contact_ids:
+        purge(
+            "contact_shares",
+            db.query(ContactShare).filter(ContactShare.contact_id.in_(contact_ids)),
+        )
+    if incident_ids:
+        purge(
+            "contact_shares",
+            db.query(ContactShare).filter(ContactShare.incident_id.in_(incident_ids)),
+        )
+        purge(
+            "report_reviews",
+            db.query(ReportReview).filter(ReportReview.incident_id.in_(incident_ids)),
+        )
+        purge(
+            "report_drafts",
+            db.query(ReportDraft).filter(ReportDraft.incident_id.in_(incident_ids)),
+        )
+        purge(
+            "incident_events",
+            db.query(IncidentEvent).filter(IncidentEvent.incident_id.in_(incident_ids)),
+        )
+        purge(
+            "incident_locations",
+            db.query(IncidentLocation).filter(IncidentLocation.incident_id.in_(incident_ids)),
+        )
+        purge(
+            "incident_evidence",
+            db.query(IncidentEvidence).filter(IncidentEvidence.incident_id.in_(incident_ids)),
+        )
+        db.query(ModelPrediction).filter(ModelPrediction.incident_id.in_(incident_ids)).update(
+            {ModelPrediction.incident_id: None}, synchronize_session=False
+        )
+        db.query(GuardEvent).filter(GuardEvent.incident_id.in_(incident_ids)).update(
+            {GuardEvent.incident_id: None}, synchronize_session=False
+        )
+        db.query(GuardCaptureSession).filter(
+            GuardCaptureSession.incident_id.in_(incident_ids)
+        ).update({GuardCaptureSession.incident_id: None}, synchronize_session=False)
+    purge(
+        "report_reviews",
+        db.query(ReportReview).filter(ReportReview.reviewer_id == target.id),
+    )
+    if checklist_ids:
+        purge(
+            "checklist_items",
+            db.query(ChecklistItem).filter(ChecklistItem.checklist_id.in_(checklist_ids)),
+        )
+    purge(
+        "protection_checklists",
+        db.query(ProtectionChecklist).filter(ProtectionChecklist.user_id == target.id),
+    )
+    purge(
+        "trusted_contacts",
+        db.query(TrustedContact).filter(TrustedContact.user_id == target.id),
+    )
+    purge("guard_events", db.query(GuardEvent).filter(GuardEvent.user_id == target.id))
+    if guard_device_ids:
+        purge(
+            "guard_commands",
+            db.query(GuardCommand).filter(GuardCommand.device_id.in_(guard_device_ids)),
+        )
+    purge("guard_commands", db.query(GuardCommand).filter(GuardCommand.user_id == target.id))
+    db.query(GuardCommand).filter(GuardCommand.requested_by_user_id == target.id).update(
+        {GuardCommand.requested_by_user_id: None}, synchronize_session=False
+    )
+    purge("guard_devices", db.query(GuardDevice).filter(GuardDevice.user_id == target.id))
+    purge("notifications", db.query(Notification).filter(Notification.user_id == target.id))
+    purge("sync_events", db.query(SyncEvent).filter(SyncEvent.user_id == target.id))
+    db.query(AIInteraction).filter(AIInteraction.user_id == target.id).update(
+        {AIInteraction.user_id: None}, synchronize_session=False
+    )
+    purge("incidents", db.query(Incident).filter(Incident.user_id == target.id))
+    purge("devices", db.query(Device).filter(Device.user_id == target.id))
+    purge("user_profiles", db.query(UserProfile).filter(UserProfile.user_id == target.id))
+    db.delete(target)
+
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.user_permanently_deleted",
+        resource_type="user",
+        resource_id=user_id,
+        details={
+            "email": target.email,
+            "role": target.role,
+            "purged": deleted,
+        },
+    )
+    db.commit()
+    return {
+        "status": "deleted",
+        "user_id": user_id,
+        "email": target.email,
+        "purged": deleted,
+    }
 
 
 @router.get("/knowledge")
