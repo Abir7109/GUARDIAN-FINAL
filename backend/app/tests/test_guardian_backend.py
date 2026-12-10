@@ -1153,6 +1153,20 @@ def test_guard_location_registers_device_and_admin_can_delete(client: TestClient
     assert deleted_body["status"] == "deleted"
     assert deleted_body["device_id"] == device_id
     assert deleted_body["events_deleted"] == 1
+    assert deleted_body["user_deleted"] is True
+    assert deleted_body["user_email"] == "guard-auto-register@example.com"
+
+    owner_relogin = client.post(
+        "/api/v1/auth/login",
+        json={"email": "guard-auto-register@example.com", "password": "StrongPassword!2026"},
+    )
+    assert owner_relogin.status_code == 401
+
+    users_after = client.get("/api/v1/admin/users", headers=_auth_header(admin_token))
+    assert users_after.status_code == 200
+    assert all(
+        item["email"] != "guard-auto-register@example.com" for item in users_after.json()
+    )
 
     devices_after = client.get(
         "/api/v1/admin/guard/devices", headers=_auth_header(admin_token)

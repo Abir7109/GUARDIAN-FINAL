@@ -757,10 +757,13 @@ export default function AdminDashboardPage() {
   async function deleteGuardDevice(device: AdminGuardDevice) {
     if (!isAdmin || guardDeviceActionBusy) return;
     const label = device.label || device.device_fingerprint.slice(0, 12);
+    const owner = device.user_email || device.user_id;
     if (
       !window.confirm(
-        `Remove "${label}" and its Guard events/commands from the server? ` +
-          "The phone will re-register the next time it sends telemetry."
+        `Remove "${label}" AND permanently delete its owner account (${owner})?\n\n` +
+          "This removes the device plus the owner's incidents, contacts, captured photos, " +
+          "alerts, commands, and all other account data from the server. " +
+          "This cannot be undone."
       )
     ) {
       return;
@@ -769,11 +772,12 @@ export default function AdminDashboardPage() {
     setGuardDeviceNotice("");
     setGuardDeviceActionBusy(device.id);
     try {
-      await apiFetch(
-        `/admin/guard/devices/${device.id}`,
-        { method: "DELETE" },
-        token
-      );
+      const result = await apiFetch<{
+        status: string;
+        user_deleted?: boolean;
+        user_email?: string | null;
+        user_id?: string;
+      }>(`/admin/guard/devices/${device.id}`, { method: "DELETE" }, token);
       setGuardDevices((current) => current.filter((item) => item.id !== device.id));
       setGuardEvents((current) => current.filter((item) => item.device_id !== device.id));
       setCommands((current) => current.filter((item) => item.device_id !== device.id));
@@ -786,7 +790,15 @@ export default function AdminDashboardPage() {
           : current
       );
       setCommandDeviceId((current) => (current === device.id ? "" : current));
-      setGuardDeviceNotice(`Removed Guard device "${label}".`);
+      setUsers((current) => current.filter((item) => item.id !== device.user_id));
+      setGuardDeviceNotice(
+        result.user_deleted
+          ? `Removed Guard device "${label}" and permanently deleted owner account ${
+              result.user_email || owner
+            }.`
+          : `Removed Guard device "${label}".`
+      );
+      await loadAllData(token);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete Guard device");
     } finally {

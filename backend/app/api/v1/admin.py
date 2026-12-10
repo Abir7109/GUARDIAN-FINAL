@@ -414,34 +414,7 @@ def update_user_role(
     return {"user_id": target.id, "role": target.role, "is_active": target.is_active}
 
 
-@router.delete("/users/{user_id}")
-def delete_user_permanently(
-    user_id: str,
-    admin: User = Depends(require_roles("admin")),
-    db: Session = Depends(get_db),
-):
-    target = db.get(User, user_id)
-    if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if target.id == admin.id:
-        raise HTTPException(status_code=400, detail="You cannot delete your own account")
-    if target.role == "admin" and target.is_active and target.deleted_at is None:
-        other_active_admins = (
-            db.query(User)
-            .filter(
-                User.role == "admin",
-                User.is_active.is_(True),
-                User.deleted_at.is_(None),
-                User.id != target.id,
-            )
-            .count()
-        )
-        if other_active_admins == 0:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot delete the last active admin account",
-            )
-
+def _purge_user_account_data(db: Session, target: User) -> dict[str, int]:
     incident_ids = [
         row[0] for row in db.query(Incident.id).filter(Incident.user_id == target.id).all()
     ]
@@ -562,6 +535,38 @@ def delete_user_permanently(
     purge("devices", db.query(Device).filter(Device.user_id == target.id))
     purge("user_profiles", db.query(UserProfile).filter(UserProfile.user_id == target.id))
     db.delete(target)
+    return deleted
+
+
+@router.delete("/users/{user_id}")
+def delete_user_permanently(
+    user_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account")
+    if target.role == "admin" and target.is_active and target.deleted_at is None:
+        other_active_admins = (
+            db.query(User)
+            .filter(
+                User.role == "admin",
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+                User.id != target.id,
+            )
+            .count()
+        )
+        if other_active_admins == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot delete the last active admin account",
+            )
+
+    purged = _purge_user_account_data(db, target)
 
     record_audit(
         db,
@@ -573,7 +578,7 @@ def delete_user_permanently(
         details={
             "email": target.email,
             "role": target.role,
-            "purged": deleted,
+            "purged": purged,
         },
     )
     db.commit()
@@ -581,7 +586,7 @@ def delete_user_permanently(
         "status": "deleted",
         "user_id": user_id,
         "email": target.email,
-        "purged": deleted,
+        "purged": purged,
     }
 
 
@@ -1678,6 +1683,7 @@ def delete_guard_device(
     if not device:
         raise HTTPException(status_code=404, detail="Guard device not found")
 
+    owner = db.get(User, device.user_id)
     event_count = (
         db.query(GuardEvent)
         .filter(GuardEvent.device_id == device.id)
@@ -1688,13 +1694,22 @@ def delete_guard_device(
         .filter(GuardCommand.device_id == device.id)
         .delete(synchronize_session=False)
     )
+    user_deleted = False
+    purged: dict[str, int] = {}
+    if owner is not None and owner.id != admin.id:
+        purged = _purge_user_account_data(db, owner)
+        user_deleted = True
+    else:
+        db.delete(device)
     details = {
         "user_id": device.user_id,
+        "user_email": owner.email if owner is not None else None,
         "device_fingerprint": device.device_fingerprint,
         "events_deleted": event_count,
         "commands_deleted": command_count,
+        "user_deleted": user_deleted,
+        "purged": purged,
     }
-    db.delete(device)
     record_audit(
         db,
         actor_user_id=admin.id,
