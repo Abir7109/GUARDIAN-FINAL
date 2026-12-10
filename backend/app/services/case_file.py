@@ -255,6 +255,9 @@ async def enhance_case_file(
     requested_by_user_id: Optional[str] = None,
     actor_role: str = "system",
     force: bool = False,
+    feature: str = "case_file_enhancement",
+    preferred_provider: str = "gemini",
+    model_overrides: Optional[dict[str, str]] = None,
 ) -> Optional[str]:
     """Build the AI-enhanced draft in its own session so it can run as a background task."""
     db = SessionLocal()
@@ -289,7 +292,8 @@ async def enhance_case_file(
             user_prompt=prompt,
             deterministic_fallback_text=deterministic,
             contains_sensitive_incident_data=True,
-            preferred_provider="gemini",
+            preferred_provider=preferred_provider,
+            model_overrides=model_overrides,
         )
 
         payload_with_ai = dict(payload)
@@ -310,7 +314,7 @@ async def enhance_case_file(
             AIInteraction(
                 user_id=requested_by_user_id,
                 incident_id=incident.id,
-                feature="case_file_enhancement",
+                feature=feature,
                 provider=result.provider,
                 model_name=result.model,
                 used_fallback=result.used_fallback,

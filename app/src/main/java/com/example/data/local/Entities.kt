@@ -1,5 +1,6 @@
 package com.example.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import java.util.UUID
@@ -81,6 +82,11 @@ data class TrustedContactEntity(
     val isVerified: Boolean = false,
     val notifySmsConsent: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "") val clientContactId: String = UUID.randomUUID().toString(),
+    @ColumnInfo(defaultValue = "0") val isPrimaryEmergency: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val emergencyConsent: Boolean = false,
+    @ColumnInfo(defaultValue = "'en'") val preferredLanguage: String = "en",
+    @ColumnInfo(defaultValue = "'local_only'") val syncStatus: String = "local_only", // local_only, pending, synced, failed, delete_pending
 )
 
 @Entity(tableName = "contact_share_logs")

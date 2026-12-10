@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GuardEventEntity::class,
         GuardMediaQueueEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class GuardianDatabase : RoomDatabase() {
@@ -84,6 +84,30 @@ abstract class GuardianDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `trusted_contacts` ADD COLUMN `clientContactId` TEXT NOT NULL DEFAULT ''",
+                )
+                db.execSQL(
+                    "ALTER TABLE `trusted_contacts` ADD COLUMN `isPrimaryEmergency` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE `trusted_contacts` ADD COLUMN `emergencyConsent` INTEGER NOT NULL DEFAULT 0",
+                )
+                db.execSQL(
+                    "ALTER TABLE `trusted_contacts` ADD COLUMN `preferredLanguage` TEXT NOT NULL DEFAULT 'en'",
+                )
+                db.execSQL(
+                    "ALTER TABLE `trusted_contacts` ADD COLUMN `syncStatus` TEXT NOT NULL DEFAULT 'local_only'",
+                )
+                db.execSQL(
+                    "UPDATE `trusted_contacts` SET `clientContactId` = 'legacy-' || `id` " +
+                        "WHERE `clientContactId` = ''",
+                )
+            }
+        }
+
         fun getInstance(context: Context): GuardianDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -91,7 +115,7 @@ abstract class GuardianDatabase : RoomDatabase() {
                     GuardianDatabase::class.java,
                     "guardian_ai_offline.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -39,16 +39,47 @@ class Settings(BaseSettings):
     bootstrap_admin_email: str = "admin@guardianai.app"
     bootstrap_admin_password: str = ""
 
-    # LLM Provider Configuration
+    # LLM Provider Configuration. Free-tier model defaults only; the legacy
+    # llama-3.3 models are enterprise-only on Groq and gemini-2.5-flash now
+    # routes to Flash-Lite, so both defaults were refreshed.
     groq_api_key: str = ""
     gemini_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
-    gemini_model: str = "gemini-2.5-flash"
+    groq_model: str = "openai/gpt-oss-120b"
+    gemini_model: str = "gemini-3.5-flash-lite"
     llm_primary_provider: str = "groq"
     llm_fallback_provider: str = "gemini"
     llm_allow_sensitive_fallback: bool = False
     llm_timeout_seconds: float = 20.0
     sentinel_brief_cache_ttl_seconds: int = 45
+
+    # Admin Autopilot (manual arm; free-tier LLM budget guard)
+    autopilot_tick_seconds: int = 60
+    autopilot_takeover_cycle_seconds: int = 15
+    autopilot_daily_token_budget: int = 120_000
+    autopilot_daily_call_budget: int = 60
+    autopilot_min_llm_interval_seconds: int = 90
+    autopilot_max_actions_per_hour: int = 6
+    autopilot_device_cooldown_minutes: int = 10
+    autopilot_offline_threshold_minutes: int = 30
+    autopilot_provider: str = "gemini"
+    autopilot_model: str = "gemini-3.5-flash-lite"
+    autopilot_fallback_model: str = "openai/gpt-oss-20b"
+    autopilot_allow_paid_fallback: bool = False
+
+    # Emergency-contact escalation. Twilio is the live provider; tests must
+    # explicitly select "mock". A live provider with missing credentials
+    # records a visible failure instead of pretending the escalation succeeded.
+    emergency_provider: str = "twilio"
+    twilio_account_sid: str = ""
+    twilio_auth_token: str = ""
+    twilio_voice_from: str = ""
+    twilio_messaging_service_sid: str = ""
+    twilio_sms_from: str = ""
+    twilio_validate_signature: bool = True
+    emergency_voice_language: str = "bn-IN"
+    emergency_voice_name: str = "Google.bn-IN-Wavenet-A"
+    emergency_link_ttl_hours: int = 72
+    emergency_pdf_font_path: str = ""
 
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     # Canonical public origin used to build expiring photo-link URLs (e.g.

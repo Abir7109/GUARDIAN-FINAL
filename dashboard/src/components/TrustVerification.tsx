@@ -19,13 +19,13 @@ export default function TrustVerification({ verification, className = "" }: Prop
     <div
       className={`rounded-lg border px-3 py-2 text-[10px] ${
         verifiedTone
-          ? "border-[#34D399]/25 bg-[#34D399]/[0.06]"
-          : "border-[#FB7185]/25 bg-[#FB7185]/[0.06]"
+          ? "border-[#5F7562]/25 bg-[#5F7562]/10"
+          : "border-[#B55858]/25 bg-[#B55858]/[0.06]"
       } ${className}`}
     >
       <div
         className={`flex items-center gap-1.5 font-semibold uppercase tracking-[0.12em] ${
-          verifiedTone ? "text-[#34D399]" : "text-[#FB7185]"
+          verifiedTone ? "text-[#4E6351]" : "text-[#9E3B3B]"
         }`}
       >
         {verifiedTone ? (
@@ -41,7 +41,7 @@ export default function TrustVerification({ verification, className = "" }: Prop
       </div>
 
       {hasEntities && (
-        <p className="mt-1 text-[#94A3B8]">
+        <p className="mt-1 text-[#5F6862]">
           Coverage {Math.round(verification.coverage * 100)}% ·{" "}
           {verification.verified_claims.length} verified · {unsupported} unsupported claim
           {unsupported === 1 ? "" : "s"}
@@ -51,9 +51,9 @@ export default function TrustVerification({ verification, className = "" }: Prop
       {unsupported > 0 && (
         <ul className="mt-1.5 space-y-1">
           {verification.unsupported_claims.map((claim) => (
-            <li key={claim.claim} className="text-[#FDA4AF]">
+            <li key={claim.claim} className="text-[#8C2F2F]">
               <span className="font-medium">{claim.reason}</span>
-              <span className="text-[#64748B]"> — {claim.claim}</span>
+              <span className="text-[#78817B]"> — {claim.claim}</span>
             </li>
           ))}
         </ul>
@@ -61,14 +61,14 @@ export default function TrustVerification({ verification, className = "" }: Prop
 
       {verification.citations_used.length > 0 && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-[#64748B]">Verified sources:</span>
+          <span className="text-[#78817B]">Verified sources:</span>
           {verification.citations_used.map((citation) => (
             <a
               key={citation.doc_id}
               href={citation.source_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[#34D399] hover:underline"
+              className="inline-flex items-center gap-1 text-[#4E6351] hover:underline"
             >
               <ExternalLink className="h-2.5 w-2.5" />
               {citation.publisher || citation.title}
@@ -78,7 +78,7 @@ export default function TrustVerification({ verification, className = "" }: Prop
       )}
 
       {hasEntities && (
-        <p className="mt-1 text-[#64748B]">{verification.disclaimer}</p>
+        <p className="mt-1 text-[#78817B]">{verification.disclaimer}</p>
       )}
     </div>
   );

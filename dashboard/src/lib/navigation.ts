@@ -4,6 +4,7 @@ export type TabId =
   | "incidents"
   | "guard"
   | "live"
+  | "logs"
   | "casefiles"
   | "users"
   | "knowledge"

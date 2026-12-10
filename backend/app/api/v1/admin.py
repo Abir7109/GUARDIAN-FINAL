@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
+from typing import Any
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -17,6 +19,9 @@ from app.ml.inference import MLInferenceService
 from app.models.entities import (
     AIInteraction,
     AuditLog,
+    AutopilotActivity,
+    AutopilotConfig,
+    EmergencyContactAlert,
     GuardCommand,
     GuardDevice,
     GuardEvent,
@@ -27,6 +32,7 @@ from app.models.entities import (
     ReportDraft,
     ReportReview,
     SyncEvent,
+    TrustedContact,
     User,
     UserProfile,
 )
@@ -34,14 +40,17 @@ from app.rag.pipeline import HybridRAGPipeline
 from app.schemas.dto import (
     AdminGuardCommandCreate,
     AdminReviewRequest,
+    AutopilotSettingsUpdate,
     CitationItem,
     EmergencyBriefAction,
     EmergencyBriefEvidence,
     EmergencyBriefFreshness,
     EmergencyBriefResponse,
+    EmergencyContactCallIntentResponse,
     KnowledgeDocCreate,
     RoleUpdateRequest,
 )
+from app.services import autopilot as autopilot_service
 from app.services.audit import record_audit
 from app.services.case_file import (
     build_structured_payload,
@@ -49,6 +58,15 @@ from app.services.case_file import (
     decrypt_incident_coordinates,
     enhance_case_file,
     latest_case_file,
+)
+from app.services.emergency_contact import (
+    EmergencyContactError,
+    alert_for_incident,
+    contact_summary,
+    incident_contact_summary,
+    primary_contact,
+    provider_status,
+    reveal_phone,
 )
 
 router = APIRouter(prefix="/admin", tags=["Administration & Reviewer"])
@@ -521,6 +539,30 @@ def get_ai_monitoring(
         .limit(20)
         .all()
     )
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    today_calls, today_tokens = (
+        db.query(
+            func.count(AIInteraction.id),
+            func.coalesce(
+                func.sum(AIInteraction.prompt_tokens + AIInteraction.completion_tokens), 0
+            ),
+        )
+        .filter(AIInteraction.created_at >= today_start)
+        .one()
+    )
+    autopilot_calls, autopilot_tokens = (
+        db.query(
+            func.count(AIInteraction.id),
+            func.coalesce(
+                func.sum(AIInteraction.prompt_tokens + AIInteraction.completion_tokens), 0
+            ),
+        )
+        .filter(
+            AIInteraction.feature.like("autopilot_%"),
+            AIInteraction.created_at >= today_start,
+        )
+        .one()
+    )
 
     return {
         "llm_config": {
@@ -536,6 +578,14 @@ def get_ai_monitoring(
             "fallback_requests": fallback_count,
             "avg_latency_ms": avg_latency,
             "total_tokens": total_tokens,
+        },
+        "ai_stats_today": {
+            "requests": int(today_calls or 0),
+            "tokens": int(today_tokens or 0),
+        },
+        "autopilot_stats_today": {
+            "requests": int(autopilot_calls or 0),
+            "tokens": int(autopilot_tokens or 0),
         },
         "ml_stats": {
             "models_loaded": ml_service.is_ready,
@@ -562,6 +612,167 @@ def get_ai_monitoring(
             for i in recent
         ],
     }
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
+def _serialize_autopilot_config(cfg: AutopilotConfig) -> dict[str, Any]:
+    return {
+        "enabled": cfg.enabled,
+        "autonomy": cfg.autonomy,
+        "auto_gd_draft": cfg.auto_gd_draft,
+        "auto_checkin": cfg.auto_checkin,
+        "auto_emergency_contact": cfg.auto_emergency_contact,
+        "notify_admins": cfg.notify_admins,
+        "auto_location_ping": False,
+        "allow_paid_fallback": False,
+        "daily_token_budget": cfg.daily_token_budget,
+        "daily_call_budget": cfg.daily_call_budget,
+        "min_llm_interval_seconds": cfg.min_llm_interval_seconds,
+        "max_actions_per_hour": cfg.max_actions_per_hour,
+        "device_cooldown_minutes": cfg.device_cooldown_minutes,
+        "offline_threshold_minutes": cfg.offline_threshold_minutes,
+        "takeover_cycle_seconds": cfg.takeover_cycle_seconds,
+        "provider": cfg.provider,
+        "model": cfg.model,
+        "fallback_model": cfg.fallback_model,
+        "last_engaged_at": _iso(cfg.last_engaged_at),
+        "last_disengaged_at": _iso(cfg.last_disengaged_at),
+        "last_tick_at": _iso(cfg.last_tick_at),
+        "updated_at": _iso(cfg.updated_at),
+    }
+
+
+def _serialize_autopilot_activity(entry: AutopilotActivity) -> dict[str, Any]:
+    return {
+        "id": entry.id,
+        "kind": entry.kind,
+        "title": entry.title,
+        "detail": entry.detail,
+        "status": entry.status,
+        "incident_id": entry.incident_id,
+        "device_id": entry.device_id,
+        "tokens_used": entry.tokens_used,
+        "created_at": _iso(entry.created_at),
+    }
+
+
+def _autopilot_status_payload(db: Session, cfg: AutopilotConfig) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    engaged_at = cfg.last_engaged_at
+    if engaged_at is not None and engaged_at.tzinfo is None:
+        engaged_at = engaged_at.replace(tzinfo=timezone.utc)
+    elapsed = int((now - engaged_at).total_seconds()) if cfg.enabled and engaged_at else 0
+    recent = (
+        db.query(AutopilotActivity)
+        .order_by(AutopilotActivity.created_at.desc())
+        .limit(12)
+        .all()
+    )
+    return {
+        "config": _serialize_autopilot_config(cfg),
+        "armed": cfg.enabled,
+        "engaged_at": _iso(cfg.last_engaged_at),
+        "last_disengaged_at": _iso(cfg.last_disengaged_at),
+        "last_tick_at": _iso(cfg.last_tick_at),
+        "elapsed_seconds": elapsed,
+        "usage": autopilot_service.usage_snapshot(db, cfg, now),
+        "counts_since_engage": autopilot_service.activity_counts_since(db, cfg, now),
+        "activity": [_serialize_autopilot_activity(entry) for entry in recent],
+        "emergency_contact_provider": provider_status(),
+    }
+
+
+@router.get("/autopilot/settings")
+def get_autopilot_settings(
+    _: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    cfg = autopilot_service.get_autopilot_config(db)
+    return _serialize_autopilot_config(cfg)
+
+
+@router.put("/autopilot/settings")
+def update_autopilot_settings(
+    body: AutopilotSettingsUpdate,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    cfg = autopilot_service.get_autopilot_config(db)
+    updates = body.model_dump(exclude_unset=True)
+    changed: dict[str, Any] = {}
+    for field, value in updates.items():
+        if value is None:
+            continue
+        previous = getattr(cfg, field, None)
+        if previous != value:
+            setattr(cfg, field, value)
+            changed[field] = value
+    # Locked-off guardrails: autopilot never uses paid overflow or location pings.
+    cfg.allow_paid_fallback = False
+    cfg.auto_location_ping = False
+    if changed:
+        record_audit(
+            db,
+            actor_user_id=admin.id,
+            actor_role=admin.role,
+            action="admin.autopilot_settings_updated",
+            resource_type="autopilot",
+            resource_id=str(cfg.id),
+            details=changed,
+        )
+    db.commit()
+    db.refresh(cfg)
+    return _serialize_autopilot_config(cfg)
+
+
+@router.post("/autopilot/engage")
+def engage_autopilot(
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    cfg = autopilot_service.engage(db, admin)
+    autopilot_service.wake_engine()
+    return _autopilot_status_payload(db, cfg)
+
+
+@router.post("/autopilot/disengage")
+async def disengage_autopilot(
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    cfg = await autopilot_service.disengage(db, admin)
+    return _autopilot_status_payload(db, cfg)
+
+
+@router.get("/autopilot/status")
+def get_autopilot_status(
+    _: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    cfg = autopilot_service.get_autopilot_config(db)
+    return _autopilot_status_payload(db, cfg)
+
+
+@router.get("/autopilot/activity")
+def get_autopilot_activity(
+    limit: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    entries = (
+        db.query(AutopilotActivity)
+        .order_by(AutopilotActivity.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [_serialize_autopilot_activity(entry) for entry in entries]
 
 
 @router.get("/ai/briefing")
@@ -1176,6 +1387,7 @@ async def get_emergency_brief(
         model_used=model_used,
         grounded=grounded,
         generated_at=datetime.now(timezone.utc),
+        emergency_contact=incident_contact_summary(db, incident),
         disclaimer=(
             "Operations brief only. No external action was taken; confirm with the owner "
             "and verify before filing or sharing location."
@@ -1320,6 +1532,61 @@ def delete_guard_device(
     }
 
 
+@router.get("/incidents/{incident_id}/emergency-contact")
+def get_incident_emergency_contact(
+    incident_id: str,
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if incident is None or incident.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    contact = primary_contact(db, incident.user_id)
+    if contact is None:
+        alert = alert_for_incident(db, incident.id)
+        contact = db.get(TrustedContact, alert.contact_id) if alert else None
+    return {
+        "contact": contact_summary(db, contact, incident.id) if contact else None,
+        "provider": provider_status(),
+        "reviewer_masked": admin.role != "admin",
+    }
+
+
+@router.post(
+    "/incidents/{incident_id}/emergency-contact/call-intent",
+    response_model=EmergencyContactCallIntentResponse,
+)
+def emergency_contact_call_intent(
+    incident_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    incident = db.get(Incident, incident_id)
+    if incident is None or incident.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    if incident.status not in SENTINEL_INCIDENT_STATUSES:
+        raise HTTPException(status_code=409, detail="Incident is no longer an active emergency")
+    contact = primary_contact(db, incident.user_id)
+    if contact is None:
+        alert = alert_for_incident(db, incident.id)
+        contact = db.get(TrustedContact, alert.contact_id) if alert else None
+    if contact is None:
+        raise HTTPException(status_code=404, detail="No consented emergency contact")
+    alert = alert_for_incident(db, incident.id, contact.id)
+    try:
+        phone = reveal_phone(db, contact, admin, incident.id, alert)
+    except EmergencyContactError as exc:
+        raise HTTPException(status_code=422, detail=exc.detail) from exc
+    return EmergencyContactCallIntentResponse(
+        contact_id=contact.id,
+        incident_id=incident.id,
+        name=contact.name,
+        phone_e164=phone,
+        preferred_language=contact.preferred_language if contact.preferred_language in {"en", "bn"} else "en",
+        alert_status=alert.status if alert else None,
+    )
+
+
 @router.get("/guard/live-map")
 def get_guard_live_map(
     admin: User = Depends(require_roles("reviewer", "admin")),
@@ -1415,6 +1682,7 @@ def get_guard_live_map(
             "longitude": longitude,
             "occurred_at": event.occurred_at.isoformat(),
             "case_file_status": case_file_status(db, incident.id),
+            "emergency_contact": incident_contact_summary(db, incident),
         }
 
     return {

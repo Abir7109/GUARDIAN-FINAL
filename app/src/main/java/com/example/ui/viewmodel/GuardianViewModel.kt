@@ -14,6 +14,7 @@ import com.example.data.local.IncidentEvidenceEntity
 import com.example.data.local.SyncOutboxEntity
 import com.example.data.local.TrustedContactEntity
 import com.example.data.local.UserSessionPrefs
+import com.example.data.repository.EmergencyContactSaveResult
 import com.example.domain.ExplainableAssessment
 import com.example.domain.IncidentDossier
 import com.example.domain.LocalActionPlan
@@ -265,8 +266,42 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun savePrimaryEmergencyContact(
+        name: String,
+        relation: String,
+        phone: String,
+        preferredLanguage: String,
+        consent: Boolean,
+        existing: TrustedContactEntity?,
+        onSaved: (EmergencyContactSaveResult) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repo.savePrimaryEmergencyContact(
+                name = name,
+                relation = relation,
+                rawPhone = phone,
+                preferredLanguage = preferredLanguage,
+                consent = consent,
+                existing = existing,
+            )
+            _statusBanner.value = result.message
+            onSaved(result)
+        }
+    }
+
+    fun retryEmergencyContactSync() {
+        viewModelScope.launch {
+            val synced = repo.retryPendingEmergencyContactSync()
+            _statusBanner.value = if (synced > 0) {
+                "Emergency contact sync completed."
+            } else {
+                "No emergency-contact changes were ready to sync."
+            }
+        }
+    }
+
     fun deleteTrustedContact(id: String) {
-        viewModelScope.launch { repo.deleteTrustedContact(id) }
+        viewModelScope.launch { _statusBanner.value = repo.deleteTrustedContact(id) }
     }
 
     fun shareIncidentWithContact(incidentId: String, contact: TrustedContactEntity, includeLoc: Boolean) {

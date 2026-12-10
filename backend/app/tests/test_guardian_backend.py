@@ -18,6 +18,7 @@ os.environ["DATABASE_URL"] = "sqlite:///./backend/test_guardian.db"
 os.environ["GUARD_LOG_INGEST_KEY"] = "test-guard-log-key"
 os.environ["DEVICE_LOG_INGEST_ENABLED"] = "true"
 os.environ["DEVICE_LOG_DIR"] = "backend/test_device_logs"
+os.environ["EMERGENCY_PROVIDER"] = "mock"
 
 from app.ai.provider import LLMResult, redact_sensitive_fields  # noqa: E402
 from app.api.v1.ai import _agent_output_is_safe  # noqa: E402
@@ -1554,3 +1555,924 @@ def test_guard_capture_view_url_prefers_public_base_url(client: TestClient):
         assert "Guardian intruder photos" in page.text
     finally:
         settings.public_base_url = original
+
+
+def test_autopilot_admin_lifecycle_and_guardrails(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    headers = _auth_header(admin_login.json()["access_token"])
+
+    # The autopilot must start disarmed and the safety rails must be locked off.
+    settings = client.get("/api/v1/admin/autopilot/settings", headers=headers)
+    assert settings.status_code == 200, settings.text
+    config = settings.json()
+    assert config["autonomy"] == "draft"
+    assert config["allow_paid_fallback"] is False
+    assert config["auto_location_ping"] is False
+    assert config["provider"] == "gemini"
+    assert config["takeover_cycle_seconds"] == 15
+
+    original_cycle = config["takeover_cycle_seconds"]
+    original_calls = config["daily_call_budget"]
+    updated = client.put(
+        "/api/v1/admin/autopilot/settings",
+        headers=headers,
+        json={"takeover_cycle_seconds": 20, "daily_call_budget": 55},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["takeover_cycle_seconds"] == 20
+    assert updated.json()["daily_call_budget"] == 55
+    # The DTO rejects values outside the safe range.
+    assert (
+        client.put(
+            "/api/v1/admin/autopilot/settings",
+            headers=headers,
+            json={"takeover_cycle_seconds": 1},
+        ).status_code
+        == 422
+    )
+    client.put(
+        "/api/v1/admin/autopilot/settings",
+        headers=headers,
+        json={
+            "takeover_cycle_seconds": original_cycle,
+            "daily_call_budget": original_calls,
+        },
+    )
+
+    status = client.get("/api/v1/admin/autopilot/status", headers=headers)
+    assert status.status_code == 200, status.text
+    body = status.json()
+    assert body["armed"] is False
+    assert body["usage"]["free_requests_per_day"] == 500
+    assert body["usage"]["free_requests_per_minute"] == 15
+
+    engaged = client.post("/api/v1/admin/autopilot/engage", headers=headers)
+    assert engaged.status_code == 200, engaged.text
+    assert engaged.json()["armed"] is True
+    assert engaged.json()["engaged_at"]
+    assert any(entry["kind"] == "engaged" for entry in engaged.json()["activity"])
+
+    armed_status = client.get("/api/v1/admin/autopilot/status", headers=headers)
+    assert armed_status.status_code == 200
+    assert armed_status.json()["armed"] is True
+
+    disengaged = client.post("/api/v1/admin/autopilot/disengage", headers=headers)
+    assert disengaged.status_code == 200, disengaged.text
+    assert disengaged.json()["armed"] is False
+    assert any(entry["kind"] == "handover" for entry in disengaged.json()["activity"])
+
+    # Non-admins cannot read or arm the autopilot.
+    reviewer = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "autopilot-guard-user@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Autopilot Guard User",
+        },
+    )
+    assert reviewer.status_code == 201
+    reviewer_headers = _auth_header(reviewer.json()["access_token"])
+    assert client.get("/api/v1/admin/autopilot/status", headers=reviewer_headers).status_code == 403
+    assert client.post("/api/v1/admin/autopilot/engage", headers=reviewer_headers).status_code == 403
+
+
+def test_autopilot_budget_guard_and_provider_pricing():
+    from app.ai.provider import estimate_cost_usd
+    from app.models.entities import AIInteraction
+    from app.services import autopilot as autopilot_service
+
+    # Free-tier defaults must still produce informational paid-tier costs.
+    assert estimate_cost_usd("gemini-3.5-flash-lite", 1_000_000, 0) == pytest.approx(0.30)
+    assert estimate_cost_usd("gemini-3.5-flash-lite", 0, 1_000_000) == pytest.approx(2.50)
+    assert estimate_cost_usd("openai/gpt-oss-20b", 1_000_000, 0) == pytest.approx(0.075)
+    assert estimate_cost_usd("not-a-real-model", 1_000, 1_000) == 0.0
+
+    db = SessionLocal()
+    started = datetime.now(timezone.utc)
+    try:
+        cfg = autopilot_service.get_autopilot_config(db)
+        original_calls = cfg.daily_call_budget
+        original_tokens = cfg.daily_token_budget
+        original_interval = cfg.min_llm_interval_seconds
+        calls_before, _ = autopilot_service._autopilot_usage(
+            db, datetime.now(timezone.utc)
+        )
+        expected_calls = calls_before + 1
+
+        cfg.daily_call_budget = expected_calls
+        cfg.daily_token_budget = 1000
+        cfg.min_llm_interval_seconds = 0
+        db.add(
+            AIInteraction(
+                user_id=None,
+                feature="autopilot_test_budget",
+                provider="gemini",
+                model_name="gemini-3.5-flash-lite",
+                used_fallback=False,
+                latency_ms=1.0,
+                prompt_tokens=700,
+                completion_tokens=400,
+                status="success",
+            )
+        )
+        db.commit()
+
+        assert (
+            autopilot_service.budget_block_reason(db, cfg, datetime.now(timezone.utc))
+            == f"daily call budget reached ({expected_calls}/{expected_calls})"
+        )
+        cfg.daily_call_budget = 50
+        db.commit()
+        reason = autopilot_service.budget_block_reason(db, cfg, datetime.now(timezone.utc))
+        assert reason is not None and "token budget" in reason
+    finally:
+        from app.models.entities import AIInteraction as InteractionModel
+
+        db.query(InteractionModel).filter(
+            InteractionModel.feature == "autopilot_test_budget",
+            InteractionModel.created_at >= started,
+        ).delete(synchronize_session=False)
+        cfg = autopilot_service.get_autopilot_config(db)
+        cfg.daily_call_budget = original_calls
+        cfg.daily_token_budget = original_tokens
+        cfg.min_llm_interval_seconds = original_interval
+        db.commit()
+        db.close()
+
+
+def test_autopilot_cursor_skips_old_events_and_disarms_cleanly():
+    from app.models.entities import (
+        AIInteraction,
+        AuditLog,
+        AutopilotActivity,
+        GuardDevice,
+        GuardEvent,
+        User,
+    )
+    from app.services import autopilot as autopilot_service
+
+    db = SessionLocal()
+    started = datetime.now(timezone.utc)
+    admin = db.query(User).filter(User.role == "admin").first()
+    assert admin is not None
+    device = GuardDevice(
+        user_id=admin.id,
+        device_fingerprint=f"autopilot-test-{int(started.timestamp())}",
+        label="Autopilot test device",
+        armed=False,
+        last_seen_at=started,
+    )
+    db.add(device)
+    db.commit()
+    cfg = autopilot_service.get_autopilot_config(db)
+    originals = {
+        "enabled": cfg.enabled,
+        "autonomy": cfg.autonomy,
+        "notify_admins": cfg.notify_admins,
+        "min_llm_interval_seconds": cfg.min_llm_interval_seconds,
+        "daily_call_budget": cfg.daily_call_budget,
+        "daily_token_budget": cfg.daily_token_budget,
+        "event_cursor_at": cfg.event_cursor_at,
+        "incident_scan_at": cfg.incident_scan_at,
+    }
+    try:
+        cfg.enabled = True
+        cfg.autonomy = "observe"
+        cfg.notify_admins = False
+        cfg.min_llm_interval_seconds = 0
+        cfg.daily_call_budget = 1000
+        cfg.daily_token_budget = 2_000_000
+        now = datetime.now(timezone.utc)
+        cfg.event_cursor_at = now - timedelta(seconds=10)
+        cfg.incident_scan_at = now
+        db.add(
+            GuardEvent(
+                device_id=device.id,
+                user_id=admin.id,
+                client_event_id="autopilot-old-event",
+                event_type="guard_trigger",
+                severity="critical",
+                note="Old event that predates the engage cursor",
+                occurred_at=now - timedelta(minutes=5),
+            )
+        )
+        db.commit()
+
+        before = db.query(AutopilotActivity).count()
+        asyncio.run(autopilot_service.run_tick(db))
+        assert db.query(AutopilotActivity).count() == before
+
+        new_event = GuardEvent(
+            device_id=device.id,
+            user_id=admin.id,
+            client_event_id="autopilot-new-event",
+            event_type="guard_trigger",
+            severity="critical",
+            note="New critical event after the engage cursor",
+            occurred_at=datetime.now(timezone.utc),
+        )
+        db.add(new_event)
+        db.commit()
+
+        asyncio.run(autopilot_service.run_tick(db))
+        triage_count = (
+            db.query(AutopilotActivity)
+            .filter(
+                AutopilotActivity.kind == "triage",
+                AutopilotActivity.created_at >= started,
+            )
+            .count()
+        )
+        assert triage_count == 1
+        db.refresh(cfg)
+        assert cfg.last_tick_at is not None
+
+        # A second tick with no new events must not duplicate the triage entry.
+        asyncio.run(autopilot_service.run_tick(db))
+        triage_count = (
+            db.query(AutopilotActivity)
+            .filter(
+                AutopilotActivity.kind == "triage",
+                AutopilotActivity.created_at >= started,
+            )
+            .count()
+        )
+        assert triage_count == 1
+    finally:
+        db.query(AutopilotActivity).filter(AutopilotActivity.created_at >= started).delete(
+            synchronize_session=False
+        )
+        db.query(AIInteraction).filter(
+            AIInteraction.feature.like("autopilot_%"),
+            AIInteraction.created_at >= started,
+        ).delete(synchronize_session=False)
+        db.query(AuditLog).filter(
+            AuditLog.action.like("autopilot.%"),
+            AuditLog.created_at >= started,
+        ).delete(synchronize_session=False)
+        db.query(GuardEvent).filter(GuardEvent.device_id == device.id).delete(
+            synchronize_session=False
+        )
+        db.query(GuardDevice).filter(GuardDevice.id == device.id).delete(synchronize_session=False)
+        cfg = autopilot_service.get_autopilot_config(db)
+        cfg.enabled = originals["enabled"]
+        cfg.autonomy = originals["autonomy"]
+        cfg.notify_admins = originals["notify_admins"]
+        cfg.min_llm_interval_seconds = originals["min_llm_interval_seconds"]
+        cfg.daily_call_budget = originals["daily_call_budget"]
+        cfg.daily_token_budget = originals["daily_token_budget"]
+        cfg.event_cursor_at = originals["event_cursor_at"]
+        cfg.incident_scan_at = originals["incident_scan_at"]
+        db.commit()
+        db.close()
+
+def test_llm_router_orders_providers_and_parses_fenced_json():
+    from app.ai.provider import LLMRouter, _parse_json_object
+    from app.core.config import Settings
+
+    settings = Settings(
+        groq_api_key="test-groq",
+        gemini_api_key="test-gemini",
+        llm_primary_provider="gemini",
+        llm_fallback_provider="gemini",
+    )
+    router = LLMRouter(settings)
+    assert [provider.name for provider in router._ordered_providers()] == ["gemini", "groq"]
+    assert [provider.name for provider in router._ordered_providers("groq")] == ["groq", "gemini"]
+    assert _parse_json_object('```json\n{"urgency": "high"}\n```') == {"urgency": "high"}
+    with pytest.raises(ValueError):
+        _parse_json_object("not json at all")
+
+
+def test_llm_router_survives_malformed_provider_payloads():
+    from app.ai.provider import LLMResult, LLMRouter
+    from app.core.config import Settings
+
+    class _MalformedProvider:
+        name = "gemini"
+
+        async def generate_text(self, **_: object) -> LLMResult:
+            raise TypeError("response payload shape changed")
+
+    class _HealthyProvider:
+        name = "groq"
+
+        async def generate_text(self, **_: object) -> LLMResult:
+            return LLMResult(text="ok", provider="groq", model="openai/gpt-oss-20b")
+
+    settings = Settings(
+        groq_api_key="test-groq",
+        gemini_api_key="test-gemini",
+        llm_primary_provider="gemini",
+        llm_fallback_provider="groq",
+    )
+    router = LLMRouter(settings)
+    router.providers = {"gemini": _MalformedProvider(), "groq": _HealthyProvider()}
+    result = asyncio.run(
+        router.generate(
+            user_prompt="digest",
+            deterministic_fallback_text="fallback",
+        )
+    )
+    assert result.provider == "groq"
+    assert result.used_fallback is True
+    assert result.text == "ok"
+
+
+def test_autopilot_provider_defaults_and_utc_iso():
+    from types import SimpleNamespace
+
+    from app.api.v1.admin import _iso
+    from app.services import autopilot as autopilot_service
+
+    assert _iso(datetime(2026, 12, 10, 12, 0, 0)).endswith("+00:00")
+
+    groq_cfg = SimpleNamespace(
+        provider="groq",
+        model="openai/gpt-oss-120b",
+        fallback_model="openai/gpt-oss-20b",
+    )
+    overrides = autopilot_service._model_overrides(groq_cfg)
+    assert overrides["groq"] == "openai/gpt-oss-120b"
+    assert overrides["gemini"].startswith("gemini-")
+
+
+def test_autopilot_disengage_is_idempotent_and_handover_times_out():
+    from app.models.entities import AuditLog, AutopilotActivity, User
+    from app.services import autopilot as autopilot_service
+
+    db = SessionLocal()
+    started = datetime.now(timezone.utc)
+    admin = db.query(User).filter(User.role == "admin").first()
+    assert admin is not None
+    cfg = autopilot_service.get_autopilot_config(db)
+    originals = {
+        "enabled": cfg.enabled,
+        "last_engaged_at": cfg.last_engaged_at,
+        "last_disengaged_at": cfg.last_disengaged_at,
+    }
+    try:
+        cfg.enabled = True
+        cfg.last_engaged_at = started
+        cfg.last_disengaged_at = None
+        db.commit()
+        handovers_before = (
+            db.query(AutopilotActivity)
+            .filter(AutopilotActivity.kind == "handover")
+            .count()
+        )
+
+        async def _slow_handover(*_: object, **__: object) -> str:
+            raise asyncio.TimeoutError()
+
+        with patch.object(autopilot_service, "build_handover", new=_slow_handover):
+            asyncio.run(autopilot_service.disengage(db, admin))
+        assert cfg.enabled is False
+        handovers_after = (
+            db.query(AutopilotActivity)
+            .filter(AutopilotActivity.kind == "handover")
+            .count()
+        )
+        assert handovers_after == handovers_before + 1
+
+        # A second disarm is a no-op, not a duplicate handover.
+        asyncio.run(autopilot_service.disengage(db, admin))
+        assert (
+            db.query(AutopilotActivity)
+            .filter(AutopilotActivity.kind == "handover")
+            .count()
+            == handovers_after
+        )
+    finally:
+        db.query(AutopilotActivity).filter(AutopilotActivity.created_at >= started).delete(
+            synchronize_session=False
+        )
+        db.query(AuditLog).filter(
+            AuditLog.action.like("autopilot.%"),
+            AuditLog.created_at >= started,
+        ).delete(synchronize_session=False)
+        cfg = autopilot_service.get_autopilot_config(db)
+        cfg.enabled = originals["enabled"]
+        cfg.last_engaged_at = originals["last_engaged_at"]
+        cfg.last_disengaged_at = originals["last_disengaged_at"]
+        db.commit()
+        db.close()
+
+
+def test_autopilot_gd_draft_respects_budget_and_action_cap_counts_successes():
+    from types import SimpleNamespace
+
+    from app.models.entities import AutopilotActivity
+    from app.services import autopilot as autopilot_service
+
+    db = SessionLocal()
+    started = datetime.now(timezone.utc)
+    cfg = autopilot_service.get_autopilot_config(db)
+    originals = {
+        "enabled": cfg.enabled,
+        "autonomy": cfg.autonomy,
+        "auto_gd_draft": cfg.auto_gd_draft,
+        "daily_call_budget": cfg.daily_call_budget,
+        "max_actions_per_hour": cfg.max_actions_per_hour,
+    }
+    incident = SimpleNamespace(id="autopilot-budget-missing-incident")
+    try:
+
+        cfg.enabled = True
+        cfg.autonomy = "draft"
+        cfg.auto_gd_draft = True
+        cfg.daily_call_budget = 0
+        cfg.max_actions_per_hour = 10
+        db.add(
+            AutopilotActivity(
+                kind="gd_draft",
+                title="warning action",
+                status="warning",
+                incident_id=incident.id,
+            )
+        )
+        db.add(
+            AutopilotActivity(
+                kind="checkin",
+                title="successful action",
+                status="success",
+                incident_id=incident.id,
+            )
+        )
+        db.commit()
+
+        with patch.object(
+            autopilot_service, "enhance_case_file", new=AsyncMock()
+        ) as mocked_enhance:
+            draft = asyncio.run(
+                autopilot_service._draft_gd(
+                    db,
+                    cfg,
+                    incident,
+                    datetime.now(timezone.utc),
+                    "budget test",
+                )
+            )
+        assert draft is None
+        mocked_enhance.assert_not_awaited()
+        assert autopilot_service._actions_last_hour(db, datetime.now(timezone.utc)) == 1
+
+        db.query(AutopilotActivity).filter(
+            AutopilotActivity.title == "successful action"
+        ).delete(synchronize_session=False)
+        db.commit()
+        assert autopilot_service._actions_last_hour(db, datetime.now(timezone.utc)) == 0
+    finally:
+        db.query(AutopilotActivity).filter(AutopilotActivity.created_at >= started).delete(
+            synchronize_session=False
+        )
+        cfg = autopilot_service.get_autopilot_config(db)
+        cfg.enabled = originals["enabled"]
+        cfg.autonomy = originals["autonomy"]
+        cfg.auto_gd_draft = originals["auto_gd_draft"]
+        cfg.daily_call_budget = originals["daily_call_budget"]
+        cfg.max_actions_per_hour = originals["max_actions_per_hour"]
+        db.commit()
+        db.close()
+
+
+def test_autopilot_cursor_survives_scan_failure():
+    from app.models.entities import (
+        AIInteraction,
+        AutopilotActivity,
+        GuardDevice,
+        GuardEvent,
+        User,
+    )
+    from app.services import autopilot as autopilot_service
+
+    db = SessionLocal()
+    started = datetime.now(timezone.utc)
+    admin = db.query(User).filter(User.role == "admin").first()
+    assert admin is not None
+    device = GuardDevice(
+        user_id=admin.id,
+        device_fingerprint=f"autopilot-scan-failure-{int(started.timestamp())}",
+        label="Scan failure device",
+        armed=False,
+        last_seen_at=started,
+    )
+    db.add(device)
+    db.commit()
+    cfg = autopilot_service.get_autopilot_config(db)
+    originals = {
+        "enabled": cfg.enabled,
+        "autonomy": cfg.autonomy,
+        "notify_admins": cfg.notify_admins,
+        "min_llm_interval_seconds": cfg.min_llm_interval_seconds,
+        "daily_call_budget": cfg.daily_call_budget,
+        "daily_token_budget": cfg.daily_token_budget,
+        "event_cursor_at": cfg.event_cursor_at,
+        "incident_scan_at": cfg.incident_scan_at,
+    }
+    try:
+        now = datetime.now(timezone.utc)
+        cfg.enabled = True
+        cfg.autonomy = "observe"
+        cfg.notify_admins = False
+        cfg.min_llm_interval_seconds = 0
+        cfg.daily_call_budget = 1000
+        cfg.daily_token_budget = 2_000_000
+        cfg.event_cursor_at = now - timedelta(seconds=5)
+        cfg.incident_scan_at = now - timedelta(minutes=15)
+        event = GuardEvent(
+            device_id=device.id,
+            user_id=admin.id,
+            client_event_id="autopilot-scan-failure-event",
+            event_type="guard_trigger",
+            severity="critical",
+            note="Cursor must advance even when a scan fails",
+            occurred_at=now,
+        )
+        db.add(event)
+        db.commit()
+
+        with patch.object(
+            autopilot_service,
+            "_scan_active_incidents",
+            new=AsyncMock(side_effect=RuntimeError("scan exploded")),
+        ):
+            asyncio.run(autopilot_service.run_tick(db))
+
+        triage_count = (
+            db.query(AutopilotActivity)
+            .filter(
+                AutopilotActivity.kind == "triage",
+                AutopilotActivity.created_at >= started,
+            )
+            .count()
+        )
+        assert triage_count == 1
+        db.refresh(cfg)
+        assert cfg.last_tick_at is not None
+        assert cfg.incident_scan_at is not None
+        assert autopilot_service._as_utc(cfg.event_cursor_at) >= event.occurred_at
+
+        # The persisted cursor prevents a replay on the next tick.
+        with patch.object(
+            autopilot_service,
+            "_scan_active_incidents",
+            new=AsyncMock(side_effect=RuntimeError("scan exploded")),
+        ):
+            asyncio.run(autopilot_service.run_tick(db))
+        triage_after = (
+            db.query(AutopilotActivity)
+            .filter(
+                AutopilotActivity.kind == "triage",
+                AutopilotActivity.created_at >= started,
+            )
+            .count()
+        )
+        assert triage_after == 1
+    finally:
+        db.query(AutopilotActivity).filter(AutopilotActivity.created_at >= started).delete(
+            synchronize_session=False
+        )
+        db.query(AIInteraction).filter(
+            AIInteraction.feature.like("autopilot_%"),
+            AIInteraction.created_at >= started,
+        ).delete(synchronize_session=False)
+        db.query(GuardEvent).filter(GuardEvent.device_id == device.id).delete(
+            synchronize_session=False
+        )
+        db.query(GuardDevice).filter(GuardDevice.id == device.id).delete(synchronize_session=False)
+        cfg = autopilot_service.get_autopilot_config(db)
+        cfg.enabled = originals["enabled"]
+        cfg.autonomy = originals["autonomy"]
+        cfg.notify_admins = originals["notify_admins"]
+        cfg.min_llm_interval_seconds = originals["min_llm_interval_seconds"]
+        cfg.daily_call_budget = originals["daily_call_budget"]
+        cfg.daily_token_budget = originals["daily_token_budget"]
+        cfg.event_cursor_at = originals["event_cursor_at"]
+        cfg.incident_scan_at = originals["incident_scan_at"]
+        db.commit()
+        db.close()
+
+
+def test_llm_router_429_cooldown_skips_provider_then_falls_back():
+    import httpx
+
+    from app.ai import provider as provider_module
+    from app.ai.provider import LLMResult, LLMRouter
+    from app.core.config import Settings
+
+    class _RateLimitedProvider:
+        name = "gemini"
+        calls = 0
+
+        async def generate_text(self, **_: object) -> LLMResult:
+            self.calls += 1
+            request = httpx.Request("POST", "https://example.test/gemini")
+            response = httpx.Response(429, request=request, headers={"retry-after": "30"})
+            raise httpx.HTTPStatusError("429 Too Many Requests", request=request, response=response)
+
+    class _HealthyProvider:
+        name = "groq"
+
+        async def generate_text(self, **_: object) -> LLMResult:
+            return LLMResult(text="ok", provider="groq", model="openai/gpt-oss-20b")
+
+    settings = Settings(
+        groq_api_key="test-groq",
+        gemini_api_key="test-gemini",
+        llm_primary_provider="gemini",
+        llm_fallback_provider="groq",
+    )
+    rate_limited = _RateLimitedProvider()
+    router = LLMRouter(settings)
+    router.providers = {"gemini": rate_limited, "groq": _HealthyProvider()}
+    try:
+        result = asyncio.run(
+            router.generate(
+                user_prompt="digest",
+                deterministic_fallback_text="fallback",
+                preferred_provider="gemini",
+            )
+        )
+        assert result.provider == "groq"
+        assert result.used_fallback is True
+        assert rate_limited.calls == 1
+        assert provider_module.provider_is_cooling_down("gemini")
+
+        # Cooldown skips the rate-limited provider entirely on the next call.
+        second = asyncio.run(
+            router.generate(
+                user_prompt="digest",
+                deterministic_fallback_text="fallback",
+                preferred_provider="gemini",
+            )
+        )
+        assert second.provider == "groq"
+        assert rate_limited.calls == 1
+    finally:
+        provider_module._PROVIDER_COOLDOWN_UNTIL.pop("gemini", None)
+def test_emergency_contact_sync_mock_escalation_and_secure_pdf(client: TestClient):
+    from app.models.entities import (
+        AuditLog,
+        AutopilotConfig,
+        EmergencyContactAlert,
+        Incident,
+        ReportDraft,
+        TrustedContact,
+        User,
+    )
+    from app.services import autopilot as autopilot_service
+    from app.services import emergency_contact as emergency_service
+    from app.services.case_file import build_structured_payload
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "emergency-contact-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Emergency Contact Owner",
+        },
+    )
+    assert reg.status_code == 201
+    owner_headers = _auth_header(reg.json()["access_token"])
+
+    incident_resp = client.post(
+        "/api/v1/incidents",
+        headers=owner_headers,
+        json={
+            "client_incident_id": "emergency-contact-incident-001",
+            "category": "snatching",
+            "status": "active",
+            "title": "Emergency contact test incident",
+            "description": "Phone was taken near the emergency contact test location.",
+            "device_brand": "Samsung",
+            "device_model": "Galaxy A54",
+            "imei": "356938035643809",
+        },
+    )
+    assert incident_resp.status_code == 201, incident_resp.text
+    incident_id = incident_resp.json()["id"]
+
+    first = client.put(
+        "/api/v1/contacts/emergency-contact-001",
+        headers=owner_headers,
+        json={
+            "client_contact_id": "emergency-contact-001",
+            "name": "Ayesha Rahman",
+            "relationship_label": "Sister",
+            "phone": "01712345678",
+            "preferred_language": "bn",
+            "emergency_consent": True,
+            "notify_sms_consent": True,
+        },
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["is_primary_emergency"] is True
+    assert first.json()["phone_masked"].endswith("5678")
+
+    second = client.put(
+        "/api/v1/contacts/emergency-contact-002",
+        headers=owner_headers,
+        json={
+            "client_contact_id": "emergency-contact-002",
+            "name": "Rahim Uddin",
+            "relationship_label": "Brother",
+            "phone": "01812345678",
+            "preferred_language": "bn",
+            "emergency_consent": True,
+            "notify_sms_consent": True,
+        },
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["is_primary_emergency"] is True
+
+    contacts = client.get("/api/v1/contacts", headers=owner_headers)
+    assert contacts.status_code == 200
+    by_name = {item["name"]: item for item in contacts.json()}
+    assert by_name["Ayesha Rahman"]["is_primary_emergency"] is False
+    assert by_name["Rahim Uddin"]["is_primary_emergency"] is True
+    assert by_name["Rahim Uddin"]["preferred_language"] == "bn"
+
+    reviewer_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "emergency-contact-reviewer@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Emergency Contact Reviewer",
+        },
+    )
+    assert reviewer_reg.status_code == 201
+    reviewer_id = reviewer_reg.json()["user_id"]
+    reviewer_headers = _auth_header(reviewer_reg.json()["access_token"])
+    role_update = client.patch(
+        f"/api/v1/admin/users/{reviewer_id}/role",
+        headers=admin_headers,
+        json={"role": "reviewer"},
+    )
+    assert role_update.status_code == 200
+
+    db = SessionLocal()
+    started = datetime.now(timezone.utc)
+    cfg = None
+    originals = {}
+    try:
+        owner = db.query(User).filter(User.email == "emergency-contact-owner@example.com").first()
+        incident = db.get(Incident, incident_id)
+        contact = (
+            db.query(TrustedContact)
+            .filter(
+                TrustedContact.user_id == owner.id,
+                TrustedContact.client_contact_id == "emergency-contact-002",
+            )
+            .first()
+        )
+        assert owner is not None and incident is not None and contact is not None
+        draft = ReportDraft(
+            incident_id=incident.id,
+            version=1,
+            is_official_gd=False,
+            structured_payload=build_structured_payload(db, incident),
+            draft_text="DRAFT ONLY - test case file. Call 999 if the owner is in danger.",
+            source="backend_ai",
+            user_verified=False,
+        )
+        db.add(draft)
+        db.commit()
+        db.refresh(draft)
+
+        cfg = autopilot_service.get_autopilot_config(db)
+        originals = {
+            "enabled": cfg.enabled,
+            "autonomy": cfg.autonomy,
+            "auto_emergency_contact": cfg.auto_emergency_contact,
+            "max_actions_per_hour": cfg.max_actions_per_hour,
+        }
+        cfg.enabled = True
+        cfg.autonomy = "draft"
+        cfg.auto_emergency_contact = True
+        cfg.max_actions_per_hour = 100
+        db.commit()
+
+        asyncio.run(
+            autopilot_service._escalate_emergency_contact(
+                db,
+                cfg,
+                incident,
+                datetime.now(timezone.utc),
+                "Emergency contact test escalation",
+            )
+        )
+        alert = (
+            db.query(EmergencyContactAlert)
+            .filter(EmergencyContactAlert.incident_id == incident.id)
+            .one()
+        )
+        assert alert.status == "ready"
+        assert alert.provider == "mock"
+        assert alert.voice_call_sid.startswith("MOCKCALL")
+        assert alert.sms_message_sid.startswith("MOCKSMS")
+
+        asyncio.run(
+            autopilot_service._escalate_emergency_contact(
+                db,
+                cfg,
+                incident,
+                datetime.now(timezone.utc),
+                "Duplicate escalation must be suppressed",
+            )
+        )
+        assert (
+            db.query(EmergencyContactAlert)
+            .filter(EmergencyContactAlert.incident_id == incident.id)
+            .count()
+            == 1
+        )
+
+        masked = client.get(
+            f"/api/v1/admin/incidents/{incident.id}/emergency-contact",
+            headers=reviewer_headers,
+        )
+        assert masked.status_code == 200, masked.text
+        assert masked.json()["contact"]["phone_masked"].endswith("5678")
+        assert "phone_e164" not in masked.json()["contact"]
+        reviewer_call = client.post(
+            f"/api/v1/admin/incidents/{incident.id}/emergency-contact/call-intent",
+            headers=reviewer_headers,
+        )
+        assert reviewer_call.status_code == 403
+
+        admin_view = client.get(
+            f"/api/v1/admin/incidents/{incident.id}/emergency-contact",
+            headers=admin_headers,
+        )
+        assert admin_view.status_code == 200
+        assert admin_view.json()["contact"]["alert"]["status"] == "ready"
+        call_intent = client.post(
+            f"/api/v1/admin/incidents/{incident.id}/emergency-contact/call-intent",
+            headers=admin_headers,
+        )
+        assert call_intent.status_code == 200, call_intent.text
+        assert call_intent.json()["phone_e164"] == "+8801812345678"
+        assert (
+            db.query(AuditLog)
+            .filter(
+                AuditLog.action == "admin.emergency_contact_revealed",
+                AuditLog.created_at >= started,
+            )
+            .count()
+            >= 1
+        )
+
+        token, token_hash = emergency_service._new_token()
+        alert.link_token_hash = token_hash
+        alert.link_expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
+        db.commit()
+        pdf_response = client.get(f"/api/v1/e/{token}")
+        assert pdf_response.status_code == 200, pdf_response.text
+        assert pdf_response.content.startswith(b"%PDF")
+        assert "no-store" in pdf_response.headers["cache-control"]
+        assert "356938035643809" not in pdf_response.text
+
+        db.refresh(alert)
+        assert alert.download_count >= 1
+        alert.link_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+        expired = client.get(f"/api/v1/e/{token}")
+        assert expired.status_code == 410
+    finally:
+        if cfg is not None:
+            cfg.enabled = originals.get("enabled", False)
+            cfg.autonomy = originals.get("autonomy", "draft")
+            cfg.auto_emergency_contact = originals.get("auto_emergency_contact", False)
+            cfg.max_actions_per_hour = originals.get("max_actions_per_hour", 6)
+            db.commit()
+        db.query(EmergencyContactAlert).filter(
+            EmergencyContactAlert.incident_id == incident_id
+        ).delete(synchronize_session=False)
+        db.query(ReportDraft).filter(ReportDraft.incident_id == incident_id).delete(
+            synchronize_session=False
+        )
+        db.query(TrustedContact).filter(
+            TrustedContact.client_contact_id.in_(
+                ["emergency-contact-001", "emergency-contact-002"]
+            )
+        ).delete(synchronize_session=False)
+        db.query(Incident).filter(Incident.id == incident_id).delete(
+            synchronize_session=False
+        )
+        db.query(AuditLog).filter(AuditLog.created_at >= started).delete(
+            synchronize_session=False
+        )
+        db.commit()
+        db.close()

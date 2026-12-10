@@ -18,6 +18,7 @@ import com.example.data.remote.ActionPlanReq
 import com.example.data.remote.AiChatReq
 import com.example.data.remote.AuthLoginReq
 import com.example.data.remote.AuthRegisterReq
+import com.example.data.remote.EmergencyContactUpsertReq
 import com.example.data.remote.GuardianApiService
 import com.example.data.remote.IncidentAgentReq
 import com.example.data.remote.ReportDraftReq
@@ -45,6 +46,16 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
+enum class EmergencyContactSyncState { SYNCED, PENDING, INVALID }
+
+data class EmergencyContactSaveResult(
+    val state: EmergencyContactSyncState,
+    val message: String,
+) {
+    val saved: Boolean get() = state != EmergencyContactSyncState.INVALID
+    val synced: Boolean get() = state == EmergencyContactSyncState.SYNCED
+}
+
 class GuardianRepository(
     private val context: Context,
     private val db: GuardianDatabase,
@@ -58,6 +69,8 @@ class GuardianRepository(
     val recentEventsFlow: Flow<List<IncidentEventEntity>> = db.incidentDao().observeRecentEvents()
     val checklistFlow: Flow<List<ChecklistItemEntity>> = db.checklistDao().observeAllItems()
     val contactsFlow: Flow<List<TrustedContactEntity>> = db.trustedContactDao().observeContacts()
+    val primaryEmergencyContactFlow: Flow<TrustedContactEntity?> =
+        db.trustedContactDao().observePrimaryEmergencyContact()
     val shareLogsFlow: Flow<List<ContactShareLogEntity>> = db.trustedContactDao().observeShareLogs()
     val resourcesFlow: Flow<List<EmergencyResourceEntity>> = db.resourceDao().observeResources()
     val outboxFlow: Flow<List<SyncOutboxEntity>> = db.syncOutboxDao().observeOutbox()
@@ -82,6 +95,7 @@ class GuardianRepository(
             if (resp.isSuccessful && resp.body() != null) {
                 val b = resp.body()!!
                 prefsRepo.setSession(b.fullName, b.email, b.accessToken, b.refreshToken, offlineOnly = false)
+                runCatching { retryPendingEmergencyContactSync() }
                 Result.success(Unit)
             } else {
                 Result.failure(Exception("Server login failed (${resp.code()}) — verify credentials or continue Offline Mode."))
@@ -105,6 +119,7 @@ class GuardianRepository(
             if (resp.isSuccessful && resp.body() != null) {
                 val b = resp.body()!!
                 prefsRepo.setSession(b.fullName, b.email, b.accessToken, b.refreshToken, offlineOnly = false)
+                runCatching { retryPendingEmergencyContactSync() }
                 Result.success("Registered with backend")
             } else {
                 Result.failure(Exception("Registration error (${resp.code()})"))
@@ -473,11 +488,187 @@ class GuardianRepository(
                 phoneEncrypted = encryptedPhone,
                 phoneMasked = masked,
                 notifySmsConsent = smsConsent,
+                syncStatus = "local_only",
             )
         )
     }
 
-    suspend fun deleteTrustedContact(id: String) = db.trustedContactDao().deleteContact(id)
+    suspend fun getPrimaryEmergencyContact(): TrustedContactEntity? =
+        db.trustedContactDao().getPrimaryEmergencyContact()
+
+    suspend fun savePrimaryEmergencyContact(
+        name: String,
+        relation: String,
+        rawPhone: String,
+        preferredLanguage: String,
+        consent: Boolean,
+        existing: TrustedContactEntity? = null,
+    ): EmergencyContactSaveResult {
+        val cleanName = name.trim()
+        val cleanRelation = relation.trim().ifBlank { "Family" }
+        if (cleanName.length < 2) {
+            return EmergencyContactSaveResult(
+                EmergencyContactSyncState.INVALID,
+                "Enter the contact's full name.",
+            )
+        }
+        if (!consent) {
+            return EmergencyContactSaveResult(
+                EmergencyContactSyncState.INVALID,
+                "Explicit consent is required for automated calls, SMS, and the draft case file.",
+            )
+        }
+        val phone = normalizeLocalPhone(rawPhone)
+            ?: return EmergencyContactSaveResult(
+                EmergencyContactSyncState.INVALID,
+                "Use a Bangladesh number like 01712345678 or full E.164.",
+            )
+        val encryptedPhone = runCatching { KeystoreCryptoManager.encrypt(phone) }.getOrElse {
+            return EmergencyContactSaveResult(
+                EmergencyContactSyncState.INVALID,
+                "Secure storage is unavailable; the contact was not saved.",
+            )
+        }
+        val id = existing?.id ?: UUID.randomUUID().toString()
+        val clientContactId = existing?.clientContactId?.takeIf { it.isNotBlank() }
+            ?: UUID.randomUUID().toString()
+        val contact = TrustedContactEntity(
+            id = id,
+            name = cleanName,
+            relationshipLabel = cleanRelation,
+            phoneEncrypted = encryptedPhone,
+            phoneMasked = maskLocalPhone(phone),
+            notifySmsConsent = true,
+            createdAtMillis = existing?.createdAtMillis ?: System.currentTimeMillis(),
+            clientContactId = clientContactId,
+            isPrimaryEmergency = true,
+            emergencyConsent = true,
+            preferredLanguage = if (preferredLanguage == "bn") "bn" else "en",
+            syncStatus = "pending",
+        )
+        db.trustedContactDao().clearOtherPrimaryContacts(id)
+        db.trustedContactDao().insertContact(contact)
+        return syncEmergencyContact(contact)
+    }
+
+    suspend fun retryPendingEmergencyContactSync(): Int {
+        val prefs = prefsFlow.first()
+        if (prefs.offlineModeOnly || prefs.accessToken.isBlank()) return 0
+        var synced = 0
+        db.trustedContactDao().getPendingSyncContacts().forEach { contact ->
+            if (contact.syncStatus == "delete_pending") {
+                if (contact.clientContactId.isBlank()) {
+                    db.trustedContactDao().deleteContact(contact.id)
+                    synced += 1
+                } else {
+                    val deleted = runCatching {
+                        val resp = api.deleteEmergencyContact(
+                            "Bearer ${prefs.accessToken}",
+                            contact.clientContactId,
+                        )
+                        resp.isSuccessful || resp.code() == 404
+                    }.getOrDefault(false)
+                    if (deleted) {
+                        db.trustedContactDao().deleteContact(contact.id)
+                        synced += 1
+                    }
+                }
+            } else if (contact.isPrimaryEmergency && contact.emergencyConsent &&
+                contact.clientContactId.isNotBlank()
+            ) {
+                if (syncEmergencyContact(contact).synced) synced += 1
+            }
+        }
+        return synced
+    }
+
+    suspend fun deleteTrustedContact(id: String): String {
+        val prefs = prefsFlow.first()
+        val contact = db.trustedContactDao().getContactById(id)
+            ?: return "Contact was already removed."
+        val clientId = contact.clientContactId
+        val needsRemoteDelete = contact.syncStatus == "synced" && clientId.isNotBlank()
+        if (!needsRemoteDelete) {
+            db.trustedContactDao().deleteContact(id)
+            return "Contact removed."
+        }
+        if (prefs.offlineModeOnly || prefs.accessToken.isBlank()) {
+            db.trustedContactDao().updateSyncStatus(id, "delete_pending")
+            return "Contact removed locally; admin deletion is pending sync."
+        }
+        return try {
+            val resp = api.deleteEmergencyContact("Bearer ${prefs.accessToken}", clientId)
+            if (resp.isSuccessful || resp.code() == 404) {
+                db.trustedContactDao().deleteContact(id)
+                "Contact removed."
+            } else {
+                db.trustedContactDao().updateSyncStatus(id, "delete_pending")
+                "Contact removed locally; admin deletion is pending sync (HTTP ${resp.code()})."
+            }
+        } catch (_: Exception) {
+            db.trustedContactDao().updateSyncStatus(id, "delete_pending")
+            "Contact removed locally; admin deletion is pending sync."
+        }
+    }
+
+    private suspend fun syncEmergencyContact(contact: TrustedContactEntity): EmergencyContactSaveResult {
+        val prefs = prefsFlow.first()
+        if (contact.clientContactId.isBlank() || !contact.emergencyConsent) {
+            return EmergencyContactSaveResult(
+                EmergencyContactSyncState.INVALID,
+                "Emergency contact consent or client id is missing.",
+            )
+        }
+        if (prefs.offlineModeOnly || prefs.accessToken.isBlank()) {
+            db.trustedContactDao().updateSyncStatus(contact.id, "pending")
+            return EmergencyContactSaveResult(
+                EmergencyContactSyncState.PENDING,
+                "Emergency contact saved locally; admin sync pending until you sign in.",
+            )
+        }
+        val phone = runCatching { KeystoreCryptoManager.decrypt(contact.phoneEncrypted) }.getOrDefault("")
+        if (phone.isBlank()) {
+            db.trustedContactDao().updateSyncStatus(contact.id, "failed")
+            return EmergencyContactSaveResult(
+                EmergencyContactSyncState.PENDING,
+                "Emergency contact saved locally, but its phone could not be decrypted for admin sync.",
+            )
+        }
+        return try {
+            val resp = api.upsertEmergencyContact(
+                "Bearer ${prefs.accessToken}",
+                contact.clientContactId,
+                EmergencyContactUpsertReq(
+                    clientContactId = contact.clientContactId,
+                    name = contact.name,
+                    relationshipLabel = contact.relationshipLabel,
+                    phone = phone,
+                    preferredLanguage = contact.preferredLanguage,
+                    emergencyConsent = contact.emergencyConsent,
+                    notifySmsConsent = contact.notifySmsConsent,
+                ),
+            )
+            if (resp.isSuccessful) {
+                db.trustedContactDao().updateSyncStatus(contact.id, "synced")
+                EmergencyContactSaveResult(
+                    EmergencyContactSyncState.SYNCED,
+                    "Emergency contact saved and synced to the admin dashboard.",
+                )
+            } else {
+                db.trustedContactDao().updateSyncStatus(contact.id, "failed")
+                EmergencyContactSaveResult(
+                    EmergencyContactSyncState.PENDING,
+                    "Emergency contact saved locally; admin sync failed (HTTP ${resp.code()}).",
+                )
+            }
+        } catch (error: Exception) {
+            db.trustedContactDao().updateSyncStatus(contact.id, "failed")
+            EmergencyContactSaveResult(
+                EmergencyContactSyncState.PENDING,
+                "Emergency contact saved locally; admin sync pending (${error.javaClass.simpleName}).",
+            )
+        }
+    }
 
     suspend fun logContactShare(incidentId: String, contact: TrustedContactEntity, includeLocation: Boolean) {
         db.trustedContactDao().insertShareLog(
@@ -777,8 +968,15 @@ class GuardianRepository(
     }
 
     suspend fun triggerManualSyncNow(): String {
+        val contactSynced = retryPendingEmergencyContactSync()
         val pending = db.syncOutboxDao().getPendingItems()
-        if (pending.isEmpty()) return "All local records are already synchronized."
+        if (pending.isEmpty()) {
+            return if (contactSynced > 0) {
+                "Emergency contact sync completed."
+            } else {
+                "All local records are already synchronized."
+            }
+        }
         IncidentSyncWorker.enqueue(context)
         val prefs = prefsFlow.first()
         return if (prefs.accessToken.isBlank()) {
@@ -789,4 +987,24 @@ class GuardianRepository(
     }
 
     suspend fun clearChatHistory() = db.chatDao().clearMessages()
+}
+
+private fun normalizeLocalPhone(value: String): String? {
+    val raw = value.trim()
+    if (raw.isBlank()) return null
+    val digits = raw.filter(Char::isDigit)
+    return when {
+        raw.startsWith("+") && digits.length in 8..15 -> "+$digits"
+        digits.length == 11 && digits.startsWith("0") -> "+880${digits.drop(1)}"
+        digits.length == 10 && digits.startsWith("1") -> "+880$digits"
+        digits.length == 13 && digits.startsWith("880") -> "+$digits"
+        digits.length in 8..15 -> "+$digits"
+        else -> null
+    }
+}
+
+private fun maskLocalPhone(value: String): String {
+    val digits = value.filter(Char::isDigit)
+    if (digits.length < 4) return "****"
+    return "*".repeat(digits.length - 4) + digits.takeLast(4)
 }

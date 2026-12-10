@@ -77,6 +77,14 @@ class GuardianApplication : Application() {
         }
         appScope.launch {
             repository.ensureSeeded()
+            runCatching { repository.retryPendingEmergencyContactSync() }
+                .onFailure {
+                    GuardRemoteLogger.logWarn(
+                        this@GuardianApplication,
+                        "contacts",
+                        "Emergency contact retry failed: ${it.javaClass.simpleName}",
+                    )
+                }
         }
         appScope.launch {
             preferencesRepository.migrateLegacySecrets()

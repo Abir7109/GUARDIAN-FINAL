@@ -1,13 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
   ArrowRight,
   Bot,
   BrainCircuit,
+  Check,
   CheckCircle2,
   Clock3,
+  Copy,
   FileText,
   Gauge,
   RefreshCw,
@@ -80,25 +81,25 @@ const LEVEL_STYLE: Record<
   { color: string; background: string; border: string; label: string }
 > = {
   critical: {
-    color: "#FB7185",
+    color: "#B55858",
     background: "rgba(251,113,133,0.12)",
     border: "rgba(251,113,133,0.32)",
     label: "Critical",
   },
   high: {
-    color: "#FB923C",
+    color: "#B8764C",
     background: "rgba(251,146,60,0.12)",
     border: "rgba(251,146,60,0.30)",
     label: "High",
   },
   medium: {
-    color: "#FBBF24",
+    color: "#B58A42",
     background: "rgba(251,191,36,0.12)",
     border: "rgba(251,191,36,0.28)",
     label: "Medium",
   },
   low: {
-    color: "#34D399",
+    color: "#5F7562",
     background: "rgba(52,211,153,0.10)",
     border: "rgba(52,211,153,0.24)",
     label: "Low",
@@ -304,7 +305,7 @@ function ScoreRing({
       }}
     >
       <div
-        className="grid place-items-center rounded-full bg-[#0B1220] font-bold"
+        className="grid place-items-center rounded-full bg-white/65 font-bold"
         style={{ width: size - 8, height: size - 8, color, fontSize: size * 0.3 }}
       >
         {Math.round(score)}
@@ -313,32 +314,46 @@ function ScoreRing({
   );
 }
 
-function Metric({
+function StatChip({
   label,
   value,
   sub,
   color,
   icon,
+  onClick,
+  title,
 }: {
   label: string;
   value: React.ReactNode;
   sub: string;
   color: string;
   icon: React.ReactNode;
+  onClick: () => void;
+  title: string;
 }) {
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-[#0B1220]/70 p-3.5">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#64748B]">
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className="flex w-full items-center gap-2.5 rounded-xl border border-[#1F2421]/[0.08] bg-white/55 px-3 py-2 text-left transition hover:border-[#5F7562]/35 hover:bg-white/80"
+    >
+      <span
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border"
+        style={{ color, background: `${color}14`, borderColor: `${color}2e` }}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[9px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
           {label}
-        </p>
-        <span style={{ color }}>{icon}</span>
-      </div>
-      <p className="mt-1.5 text-2xl font-bold" style={{ color }}>
+        </span>
+        <span className="block truncate text-[10px] text-[#78817B]">{sub}</span>
+      </span>
+      <span className="text-lg font-bold tabular-nums" style={{ color }}>
         {value}
-      </p>
-      <p className="mt-0.5 truncate text-[10px] text-[#64748B]">{sub}</p>
-    </div>
+      </span>
+    </button>
   );
 }
 
@@ -363,6 +378,8 @@ export default function CommandCenter({
   const [briefing, setBriefing] = useState<AIBriefing | null>(null);
   const [briefingLoading, setBriefingLoading] = useState(false);
   const [briefingError, setBriefingError] = useState("");
+  const [copied, setCopied] = useState(false);
+  const briefingRef = useRef<HTMLElement>(null);
 
   const triage = useMemo(() => buildTriage(incidents, caseFiles), [incidents, caseFiles]);
   const fleetRisk = useMemo(() => buildFleetRisk(guardDevices), [guardDevices]);
@@ -397,14 +414,14 @@ export default function CommandCenter({
   );
   const readiness = 100 - opsRisk;
   const readinessColor =
-    readiness >= 75 ? "#34D399" : readiness >= 50 ? "#FBBF24" : readiness >= 30 ? "#FB923C" : "#FB7185";
+    readiness >= 75 ? "#5F7562" : readiness >= 50 ? "#B58A42" : readiness >= 30 ? "#B8764C" : "#B55858";
 
   const aging = useMemo(() => {
     const buckets = [
-      { label: "< 6h", count: 0, color: "#34D399" },
-      { label: "6–24h", count: 0, color: "#22D3EE" },
-      { label: "24–48h", count: 0, color: "#FBBF24" },
-      { label: "48h+", count: 0, color: "#FB7185" },
+      { label: "< 6h", count: 0, color: "#5F7562" },
+      { label: "6–24h", count: 0, color: "#7A8569" },
+      { label: "24–48h", count: 0, color: "#B58A42" },
+      { label: "48h+", count: 0, color: "#B55858" },
     ];
     for (const incident of reviewQueue) {
       const age = hoursSince(incident.updated_at);
@@ -513,6 +530,9 @@ export default function CommandCenter({
     try {
       const data = await apiFetch<AIBriefing>("/admin/ai/briefing", {}, token);
       setBriefing(data);
+      window.requestAnimationFrame(() =>
+        briefingRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+      );
     } catch (err) {
       setBriefingError(
         err instanceof Error
@@ -527,6 +547,23 @@ export default function CommandCenter({
   useEffect(() => {
     setBriefing(null);
   }, [token]);
+
+  const copyBriefing = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(briefing?.briefing || localBriefing);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard unavailable (e.g., non-secure context).
+    }
+  }, [briefing, localBriefing]);
+
+  const focusQueue = useCallback((filter: "all" | "critical" | "review" | "missing_gd") => {
+    setQueueFilter(filter);
+    window.requestAnimationFrame(() =>
+      document.getElementById("cc-queue")?.scrollIntoView({ behavior: "smooth", block: "start" })
+    );
+  }, []);
 
   const filteredTriage = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -551,23 +588,22 @@ export default function CommandCenter({
 
   return (
     <div className="space-y-5">
-      <section className="panel ai-glow overflow-hidden p-5 md:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="max-w-2xl">
-            <div className="flex items-center gap-2">
-              <span className="badge border-[#34D399]/30 bg-[#34D399]/10 text-[#A7F3D0]">
-                <BrainCircuit className="h-3 w-3" /> AI operations intelligence
+      <section className="panel ai-glow overflow-hidden p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="badge border-[#5F7562]/30 bg-[#5F7562]/12 text-[#4E6351]">
+                <BrainCircuit className="h-3 w-3" /> AI command center
               </span>
               <span className="badge">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" /> live
+                <span className="h-1.5 w-1.5 rounded-full bg-[#5F7562]" /> live
               </span>
             </div>
-            <h2 className="mt-3 text-xl font-bold tracking-tight">
-              Mission control for incidents, fleet risk, and AI health
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#94A3B8]">
-              Risk-ranked triage, fleet anomaly detection, SLA aging, and deterministic guidance —
-              computed from the live dashboard data on every refresh.
+            <h2 className="mt-2 text-lg font-bold tracking-tight">What needs attention now</h2>
+            <p className="mt-0.5 max-w-3xl text-xs leading-relaxed text-[#5F6862]">
+              {critical.length > 0 || overdue.length > 0 || armedOffline.length > 0
+                ? `${critical.length} critical item(s), ${overdue.length} aged review(s), and ${armedOffline.length} armed-offline device(s) top the board. Work the queue, then generate a briefing for the narrative.`
+                : `All clear — ${reviewQueue.length} item(s) in review, ${fleetRisk.length} fleet flag(s), and ${pendingCommands.length} pending command(s).`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -581,66 +617,76 @@ export default function CommandCenter({
               ) : (
                 <Sparkles className="h-3.5 w-3.5" />
               )}
-              Generate AI briefing
+              {briefingLoading ? "Generating…" : "Generate briefing"}
             </button>
             <button onClick={onRefresh} className="btn-ghost px-4 py-2 text-xs">
-              <RefreshCw className="h-3.5 w-3.5" /> Refresh data
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
           </div>
         </div>
 
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <Metric
+        <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+          <StatChip
             label="Critical triage"
             value={critical.length}
-            sub={`${high.length} high-risk item(s)`}
-            color="#FB7185"
+            sub={`${high.length} high risk`}
+            color="#B55858"
             icon={<Siren className="h-4 w-4" />}
+            onClick={() => focusQueue("critical")}
+            title="Show critical items in the priority queue"
           />
-          <Metric
+          <StatChip
             label="SLA breaches"
             value={overdue.length}
             sub={`${reviewQueue.length} awaiting review`}
-            color="#FBBF24"
+            color="#B58A42"
             icon={<Clock3 className="h-4 w-4" />}
+            onClick={() => onNavigate("incidents")}
+            title="Open the review queue"
           />
-          <Metric
+          <StatChip
             label="Fleet at risk"
             value={fleetCritical.length}
-            sub={`${armedOffline.length} armed but offline`}
-            color="#FB923C"
+            sub={`${armedOffline.length} armed offline`}
+            color="#B8764C"
             icon={<Smartphone className="h-4 w-4" />}
+            onClick={() => onNavigate("guard")}
+            title="Open fleet command"
           />
-          <Metric
+          <StatChip
             label="Missing GD draft"
             value={missingDraft.length}
-            sub={`${caseFiles.length} case file(s) available`}
-            color="#22D3EE"
+            sub={`${caseFiles.length} file(s) ready`}
+            color="#7A8569"
             icon={<FileText className="h-4 w-4" />}
+            onClick={() => focusQueue("missing_gd")}
+            title="Show incidents without a GD draft"
           />
-          <Metric
+          <StatChip
             label="AI fallback"
             value={`${fallbackRate.toFixed(0)}%`}
-            sub={`${Math.round(avgLatency)}ms avg latency`}
-            color={fallbackRate > 40 ? "#FB7185" : "#34D399"}
+            sub={`${Math.round(avgLatency)}ms latency`}
+            color={fallbackRate > 40 ? "#B55858" : "#5F7562"}
             icon={<Bot className="h-4 w-4" />}
+            onClick={() => onNavigate("monitoring")}
+            title="Open AI monitoring"
           />
         </div>
       </section>
 
       {emergencies.length > 0 && (
-        <section className="rounded-2xl border border-red-500/40 bg-red-500/[0.07] p-4">
+        <section className="rounded-2xl border border-[#B94444]/35 bg-[#FDF3F3]/85 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <span className="relative flex h-2.5 w-2.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-500" />
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#B94444]/60" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#B94444]" />
               </span>
               <div>
-                <p className="text-sm font-semibold text-red-100">
+                <p className="text-sm font-semibold text-[#7A2727]">
                   {emergencies.length} live emergency signal(s)
                 </p>
-                <p className="text-[11px] text-red-200/70">
+                <p className="text-[11px] text-[#8C4A4A]">
                   {emergencies
                     .slice(0, 3)
                     .map((emergency) => `${emergency.title} (${emergency.device_label || "device"})`)
@@ -650,7 +696,7 @@ export default function CommandCenter({
             </div>
             <button
               onClick={() => onNavigate("live")}
-              className="rounded-lg border border-red-400/40 bg-red-500/20 px-3 py-1.5 text-xs font-semibold text-red-100 hover:bg-red-500/30"
+              className="rounded-lg border border-[#B94444]/40 bg-[#B94444]/10 px-3 py-1.5 text-xs font-semibold text-[#7A2727] transition hover:bg-[#B94444]/20"
             >
               Open live map
             </button>
@@ -658,23 +704,23 @@ export default function CommandCenter({
         </section>
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[1.55fr_1fr]">
-        <section className="panel p-5">
+      <div className="grid items-start gap-5 xl:grid-cols-[1.55fr_1fr]">
+        <section id="cc-queue" className="panel scroll-mt-24 p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="flex items-center gap-2 text-sm font-semibold">
-                <Zap className="h-4 w-4 text-[#34D399]" /> Smart triage queue
+                <Zap className="h-4 w-4 text-[#4E6351]" /> Priority queue
               </h3>
-              <p className="mt-0.5 text-[11px] text-[#64748B]">
+              <p className="mt-0.5 text-[11px] text-[#78817B]">
                 Ranked by status, category, age, GD readiness, and missing information.
               </p>
             </div>
-            <span className="badge">{filteredTriage.length} item(s)</span>
+            <span className="badge">{filteredTriage.length} open</span>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <div className="relative min-w-[180px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#78817B]" />
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -682,31 +728,33 @@ export default function CommandCenter({
                 className="field w-full py-2 pl-9 pr-3 text-xs"
               />
             </div>
-            {(
-              [
-                ["all", "All"],
-                ["critical", "Critical"],
-                ["review", "Review"],
-                ["missing_gd", "No GD"],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                onClick={() => setQueueFilter(value)}
-                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
-                  queueFilter === value
-                    ? "bg-[#34D399]/15 text-[#34D399]"
-                    : "bg-white/[0.04] text-[#94A3B8] hover:bg-white/[0.07]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            <div className="flex rounded-lg border border-[#1F2421]/[0.08] bg-white/55 p-0.5">
+              {(
+                [
+                  ["all", "All"],
+                  ["critical", "Critical"],
+                  ["review", "Review"],
+                  ["missing_gd", "No GD"],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  onClick={() => setQueueFilter(value)}
+                  className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition ${
+                    queueFilter === value
+                      ? "bg-[#5F7562] text-white shadow-sm"
+                      : "text-[#5F6862] hover:bg-white/80"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="mt-4 space-y-2.5">
+          <div className="mt-3 space-y-2">
             {filteredTriage.length === 0 ? (
-              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6 text-center text-xs text-[#64748B]">
+              <div className="rounded-xl border border-[#1F2421]/[0.08] bg-white/45 p-6 text-center text-xs text-[#78817B]">
                 No incidents match this triage filter.
               </div>
             ) : (
@@ -715,13 +763,13 @@ export default function CommandCenter({
                 return (
                   <div
                     key={item.incident.id}
-                    className="rounded-xl border border-white/[0.06] bg-[#0B1220]/70 p-3.5 transition hover:border-[#34D399]/25"
+                    className="rounded-xl border border-[#1F2421]/[0.08] bg-white/60 p-3.5 transition hover:border-[#5F7562]/25"
                   >
                     <div className="flex items-start gap-3">
                       <ScoreRing score={item.score} color={tone.color} />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="truncate text-sm font-semibold text-[#F8FAFC]">
+                          <p className="truncate text-sm font-semibold text-[#1F2421]">
                             {item.incident.title}
                           </p>
                           <span
@@ -736,7 +784,7 @@ export default function CommandCenter({
                           </span>
                           <span className="badge">{pretty(item.incident.status)}</span>
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#64748B]">
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#78817B]">
                           <span>{pretty(item.incident.category)}</span>
                           {item.incident.device_name && <span>{item.incident.device_name}</span>}
                           <span>{item.ageHours >= 1 ? `${Math.floor(item.ageHours)}h old` : "new"}</span>
@@ -746,27 +794,27 @@ export default function CommandCenter({
                           {item.reasons.map((reason) => (
                             <span
                               key={reason}
-                              className="rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-[#94A3B8]"
+                              className="rounded-md bg-white/60 px-1.5 py-0.5 text-[10px] text-[#5F6862]"
                             >
                               {reason}
                             </span>
                           ))}
                         </div>
                         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-[11px] text-[#A7F3D0]">
+                          <p className="text-[11px] text-[#4E6351]">
                             <ArrowRight className="mr-1 inline h-3 w-3" />
                             {item.action}
                           </p>
                           <div className="flex gap-1.5">
                             <button
                               onClick={() => onOpenIncident(item.incident)}
-                              className="rounded-lg border border-white/[0.08] px-2.5 py-1 text-[11px] text-[#F8FAFC] hover:border-[#34D399]/40"
+                              className="rounded-lg border border-[#1F2421]/[0.09] px-2.5 py-1 text-[11px] text-[#1F2421] hover:border-[#5F7562]/40"
                             >
                               Review
                             </button>
                             <button
                               onClick={() => onOpenCaseFile(item.incident.id)}
-                              className="rounded-lg border border-[#34D399]/30 bg-[#34D399]/10 px-2.5 py-1 text-[11px] font-medium text-[#34D399] hover:bg-[#34D399]/15"
+                              className="rounded-lg border border-[#5F7562]/30 bg-[#5F7562]/12 px-2.5 py-1 text-[11px] font-medium text-[#4E6351] hover:bg-[#5F7562]/15"
                             >
                               Case file
                             </button>
@@ -779,135 +827,166 @@ export default function CommandCenter({
               })
             )}
           </div>
+          <button
+            onClick={() => onNavigate("incidents")}
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#1F2421]/[0.08] bg-white/55 py-2 text-[11px] font-medium text-[#5F6862] transition hover:border-[#5F7562]/30 hover:text-[#1F2421]"
+          >
+            Open full review queue <ArrowRight className="h-3 w-3" />
+          </button>
         </section>
 
         <div className="space-y-5">
+          <section ref={briefingRef} className="panel scroll-mt-24 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                <Sparkles className="h-4 w-4 text-[#4E6351]" /> AI briefing
+              </h3>
+              <div className="flex items-center gap-1.5">
+                {briefing && (
+                  <span className="badge">
+                    {briefing.used_fallback ? "deterministic" : `${briefing.provider_used} live`}
+                  </span>
+                )}
+                <button
+                  onClick={copyBriefing}
+                  title="Copy briefing"
+                  className="grid h-7 w-7 place-items-center rounded-lg border border-[#1F2421]/[0.08] bg-white/55 text-[#5F6862] transition hover:border-[#5F7562]/30 hover:text-[#1F2421]"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-[#4E6351]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+            {briefingError && (
+              <p className="mt-2.5 rounded-lg border border-[#B58A42]/25 bg-[#B58A42]/[0.08] p-2.5 text-[11px] text-[#8C6226]">
+                {briefingError}
+              </p>
+            )}
+            <p className="mt-2.5 max-h-64 overflow-y-auto whitespace-pre-wrap pr-1 text-[13px] leading-relaxed text-[#2C322E]">
+              {briefing?.briefing || localBriefing}
+            </p>
+            <p className="mt-2 text-[10px] text-[#78817B]">
+              {briefing
+                ? `Model: ${briefing.model_used} • ${new Date(briefing.generated_at).toLocaleString()}`
+                : "Deterministic preview — generate for an LLM narrative."}
+            </p>
+            <div className="mt-3 border-t border-[#1F2421]/[0.07] pt-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                Next actions
+              </p>
+              <div className="mt-2 space-y-1.5">
+                {insights.slice(0, 4).map((insight) => {
+                  const tone = LEVEL_STYLE[insight.tone];
+                  return (
+                    <div
+                      key={insight.text}
+                      className="flex items-start gap-2 rounded-lg border border-[#1F2421]/[0.06] bg-white/55 px-2.5 py-2"
+                    >
+                      <span
+                        className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ background: tone.color }}
+                      />
+                      <p className="min-w-0 flex-1 text-[11px] leading-snug text-[#2C322E]">
+                        {insight.text}
+                      </p>
+                      {insight.tab && (
+                        <button
+                          onClick={() => onNavigate(insight.tab!)}
+                          className="shrink-0 text-[10px] font-medium text-[#4E6351] hover:underline"
+                        >
+                          {insight.action || "Open"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
           <section className="panel p-5">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="flex items-center gap-2 text-sm font-semibold">
-                  <Gauge className="h-4 w-4 text-[#22D3EE]" /> Operational readiness
+                  <Gauge className="h-4 w-4 text-[#6A7058]" /> Operational health
                 </h3>
-                <p className="mt-0.5 text-[11px] text-[#64748B]">
-                  Composite of triage, SLA, fleet, and AI signals.
+                <p className="mt-0.5 text-[11px] text-[#78817B]">
+                  {readiness >= 75
+                    ? "Stable — keep the review cadence."
+                    : readiness >= 50
+                      ? "Watch — clear aged reviews and fleet flags."
+                      : "Pressured — prioritize critical items and offline devices."}
                 </p>
               </div>
-              <ScoreRing score={readiness} color={readinessColor} size={62} />
+              <ScoreRing score={readiness} color={readinessColor} size={56} />
             </div>
-            <div className="mt-4 space-y-2.5">
-              {[
-                {
-                  label: "Incident pressure",
-                  value: clamp(critical.length * 12 + high.length * 5, 0, 100),
-                  color: "#FB7185",
-                },
-                {
-                  label: "SLA aging",
-                  value: clamp(overdue.length * 12, 0, 100),
-                  color: "#FBBF24",
-                },
-                {
-                  label: "Fleet risk",
-                  value: clamp(fleetCritical.length * 14, 0, 100),
-                  color: "#FB923C",
-                },
-                {
-                  label: "AI fallback load",
-                  value: clamp(fallbackRate, 0, 100),
-                  color: "#22D3EE",
-                },
-              ].map((row) => (
-                <div key={row.label}>
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span className="text-[#94A3B8]">{row.label}</span>
-                    <span style={{ color: row.color }}>{Math.round(row.value)}%</span>
+            <div className="mt-4 border-t border-[#1F2421]/[0.07] pt-3">
+              <div className="flex items-center justify-between">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                  Review SLA aging
+                </p>
+                <button
+                  onClick={() => onNavigate("incidents")}
+                  className="text-[10px] font-medium text-[#4E6351] hover:underline"
+                >
+                  Open queue
+                </button>
+              </div>
+              <div className="mt-2 grid grid-cols-4 gap-2">
+                {aging.map((bucket) => (
+                  <div
+                    key={bucket.label}
+                    className="rounded-lg border border-[#1F2421]/[0.06] bg-white/55 px-2 py-1.5 text-center"
+                  >
+                    <p className="text-sm font-bold" style={{ color: bucket.color }}>
+                      {bucket.count}
+                    </p>
+                    <p className="text-[9px] text-[#78817B]">{bucket.label}</p>
                   </div>
-                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/[0.05]">
-                    <div
-                      className="h-full rounded-full"
-                      style={{ width: `${row.value}%`, background: row.color }}
-                    />
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-            <div className="mt-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-[11px] text-[#94A3B8]">
-              <p className="font-medium text-[#F8FAFC]">AI layer</p>
-              <p className="mt-1">
-                {monitoring?.llm_config.groq_configured || monitoring?.llm_config.gemini_configured
-                  ? `Providers configured: ${[
-                      monitoring?.llm_config.groq_configured ? "Groq" : "",
-                      monitoring?.llm_config.gemini_configured ? "Gemini" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" + ")}`
-                  : "No live provider key detected — deterministic fallback is active."}
-              </p>
-              <p className="mt-1">
-                {aiTotal} request(s) • {aiFallbacks} fallback(s) • {criticalEvents24h} critical
-                guard event(s) in 24h
-              </p>
-            </div>
-          </section>
-
-          <section className="panel p-5">
-            <h3 className="flex items-center gap-2 text-sm font-semibold">
-              <Clock3 className="h-4 w-4 text-[#FBBF24]" /> Review SLA aging
-            </h3>
-            <div className="mt-4 space-y-3">
-              {aging.map((bucket) => {
-                const max = Math.max(1, ...aging.map((entry) => entry.count));
-                return (
-                  <div key={bucket.label}>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#94A3B8]">{bucket.label}</span>
-                      <span style={{ color: bucket.color }}>{bucket.count}</span>
-                    </div>
-                    <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/[0.05]">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${(bucket.count / max) * 100}%`,
-                          background: bucket.color,
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <button
-              onClick={() => onNavigate("incidents")}
-              className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.02] py-2 text-[11px] text-[#94A3B8] hover:border-[#34D399]/30 hover:text-[#F8FAFC]"
-            >
-              Open review queue <ArrowRight className="h-3 w-3" />
-            </button>
+            <p className="mt-3 rounded-lg border border-[#1F2421]/[0.06] bg-white/55 px-2.5 py-2 text-[10px] leading-relaxed text-[#5F6862]">
+              <span className="font-medium text-[#1F2421]">AI layer:</span>{" "}
+              {monitoring?.llm_config.groq_configured || monitoring?.llm_config.gemini_configured
+                ? `${[
+                    monitoring?.llm_config.groq_configured ? "Groq" : "",
+                    monitoring?.llm_config.gemini_configured ? "Gemini" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" + ")} configured`
+                : "no live provider key — deterministic fallback"}{" "}
+              • {aiTotal} request(s) • {aiFallbacks} fallback(s) • {criticalEvents24h} critical
+              guard event(s) 24h
+            </p>
           </section>
         </div>
       </div>
 
-      <div className="grid gap-5 xl:grid-cols-[1.55fr_1fr]">
-        <section className="panel p-5">
+      <section className="panel p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="flex items-center gap-2 text-sm font-semibold">
-                <ShieldAlert className="h-4 w-4 text-[#FB923C]" /> Fleet risk radar
+                <ShieldAlert className="h-4 w-4 text-[#B8764C]" /> Fleet risk radar
               </h3>
-              <p className="mt-0.5 text-[11px] text-[#64748B]">
+              <p className="mt-0.5 text-[11px] text-[#78817B]">
                 Armed-offline, degraded defence, stale location, battery, and command backlog.
               </p>
             </div>
             <button
               onClick={() => onNavigate("guard")}
-              className="text-[11px] text-[#34D399] hover:underline"
+              className="rounded-lg border border-[#1F2421]/[0.08] bg-white/55 px-3 py-1.5 text-[11px] font-medium text-[#5F6862] transition hover:border-[#5F7562]/30 hover:text-[#1F2421]"
             >
-              Open fleet
+              Open fleet <ArrowRight className="ml-1 inline h-3 w-3" />
             </button>
           </div>
 
-          <div className="mt-4 grid gap-2.5 md:grid-cols-2">
+          <div className="mt-4 grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
             {fleetRisk.length === 0 ? (
-              <div className="col-span-full rounded-xl border border-[#34D399]/20 bg-[#34D399]/[0.05] p-5 text-center text-xs text-[#A7F3D0]">
+              <div className="col-span-full rounded-xl border border-[#5F7562]/25 bg-[#5F7562]/[0.05] p-5 text-center text-xs text-[#4E6351]">
                 <CheckCircle2 className="mx-auto mb-1.5 h-5 w-5" />
                 No elevated fleet risk signals detected.
               </div>
@@ -917,14 +996,14 @@ export default function CommandCenter({
                 return (
                   <div
                     key={item.device.id}
-                    className="rounded-xl border border-white/[0.06] bg-[#0B1220]/70 p-3.5"
+                    className="rounded-xl border border-[#1F2421]/[0.08] bg-white/60 p-3.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-[#F8FAFC]">
+                        <p className="truncate text-xs font-semibold text-[#1F2421]">
                           {item.device.label || item.device.model || "Android device"}
                         </p>
-                        <p className="truncate text-[10px] text-[#64748B]">
+                        <p className="truncate text-[10px] text-[#78817B]">
                           {item.device.user_email || item.device.user_name || item.device.user_id}
                         </p>
                       </div>
@@ -943,13 +1022,13 @@ export default function CommandCenter({
                       {item.flags.map((flag) => (
                         <span
                           key={flag}
-                          className="rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-[#94A3B8]"
+                          className="rounded-md bg-white/60 px-1.5 py-0.5 text-[10px] text-[#5F6862]"
                         >
                           {flag}
                         </span>
                       ))}
                     </div>
-                    <div className="mt-2 flex items-center justify-between text-[10px] text-[#64748B]">
+                    <div className="mt-2 flex items-center justify-between text-[10px] text-[#78817B]">
                       <span>{item.device.online ? "Online" : "Offline"}</span>
                       <span>
                         {item.device.seconds_since_seen != null
@@ -963,83 +1042,6 @@ export default function CommandCenter({
             )}
           </div>
         </section>
-
-        <section className="panel p-5">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">
-            <Sparkles className="h-4 w-4 text-[#34D399]" /> AI ops insights
-          </h3>
-          <p className="mt-0.5 text-[11px] text-[#64748B]">
-            Deterministic recommendations from current operational signals.
-          </p>
-          <div className="mt-4 space-y-2">
-            {insights.map((insight) => {
-              const tone = LEVEL_STYLE[insight.tone];
-              return (
-                <div
-                  key={insight.text}
-                  className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3"
-                >
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: tone.color }} />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] leading-relaxed text-[#CBD5E1]">{insight.text}</p>
-                      {insight.tab && (
-                        <button
-                          onClick={() => onNavigate(insight.tab!)}
-                          className="mt-1.5 text-[10px] font-medium text-[#34D399] hover:underline"
-                        >
-                          {insight.action || "Open"} <ArrowRight className="inline h-2.5 w-2.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
-
-      <section className="panel p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-semibold">
-              <Bot className="h-4 w-4 text-[#22D3EE]" /> AI operations briefing
-            </h3>
-            <p className="mt-0.5 text-[11px] text-[#64748B]">
-              LLM narrative grounded in live counts; deterministic fallback is always available.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {briefing && (
-              <span className="badge">
-                {briefing.used_fallback ? "deterministic" : `${briefing.provider_used} live`}
-              </span>
-            )}
-            <button
-              onClick={loadBriefing}
-              disabled={briefingLoading}
-              className="btn-ghost px-3 py-1.5 text-[11px] disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3 w-3 ${briefingLoading ? "animate-spin" : ""}`} />
-              {briefing ? "Regenerate" : "Generate"}
-            </button>
-          </div>
-        </div>
-        {briefingError && (
-          <p className="mt-3 rounded-lg border border-amber-500/20 bg-amber-500/[0.06] p-2.5 text-[11px] text-amber-200/80">
-            {briefingError}
-          </p>
-        )}
-        <p className="mt-3 text-sm leading-relaxed text-[#CBD5E1]">
-          {briefing?.briefing || localBriefing}
-        </p>
-        {briefing && (
-          <p className="mt-2 text-[10px] text-[#64748B]">
-            Model: {briefing.model_used} • Generated {new Date(briefing.generated_at).toLocaleString()}
-          </p>
-        )}
-      </section>
     </div>
   );
 }

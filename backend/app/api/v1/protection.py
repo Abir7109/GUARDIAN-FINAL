@@ -20,10 +20,16 @@ from app.schemas.dto import (
     ChecklistItemResponse,
     ChecklistItemUpdate,
     ContactShareCreate,
+    EmergencyContactUpsert,
     TrustedContactCreate,
     TrustedContactResponse,
 )
 from app.services.audit import record_audit
+from app.services.emergency_contact import (
+    EmergencyContactError,
+    contact_by_client_id,
+    normalize_phone,
+)
 from app.services.seed import ensure_default_checklist_for_user
 
 router = APIRouter(tags=["Protection, Contacts & Resources"])
@@ -112,6 +118,10 @@ def list_contacts(user: User = Depends(get_current_user), db: Session = Depends(
             name=c.name,
             relationship_label=c.relationship_label,
             phone_masked=c.phone_masked,
+            client_contact_id=c.client_contact_id,
+            is_primary_emergency=c.is_primary_emergency,
+            emergency_consent=c.emergency_consent,
+            preferred_language=c.preferred_language if c.preferred_language in {"en", "bn"} else "en",
             is_verified=c.is_verified,
             notify_sms_consent=c.notify_sms_consent,
             created_at=c.created_at,
@@ -153,10 +163,109 @@ def add_contact(
         name=c.name,
         relationship_label=c.relationship_label,
         phone_masked=c.phone_masked,
+        client_contact_id=c.client_contact_id,
+        is_primary_emergency=c.is_primary_emergency,
+        emergency_consent=c.emergency_consent,
+        preferred_language=c.preferred_language if c.preferred_language in {"en", "bn"} else "en",
         is_verified=c.is_verified,
         notify_sms_consent=c.notify_sms_consent,
         created_at=c.created_at,
     )
+
+
+def _upsert_response(c: TrustedContact) -> TrustedContactResponse:
+    return TrustedContactResponse(
+        id=c.id,
+        name=c.name,
+        relationship_label=c.relationship_label,
+        phone_masked=c.phone_masked,
+        client_contact_id=c.client_contact_id,
+        is_primary_emergency=c.is_primary_emergency,
+        emergency_consent=c.emergency_consent,
+        preferred_language=c.preferred_language if c.preferred_language in {"en", "bn"} else "en",
+        is_verified=c.is_verified,
+        notify_sms_consent=c.notify_sms_consent,
+        created_at=c.created_at,
+    )
+
+
+@router.put(
+    "/contacts/{client_contact_id}",
+    response_model=TrustedContactResponse,
+    status_code=status.HTTP_200_OK,
+)
+def upsert_emergency_contact(
+    client_contact_id: str,
+    body: EmergencyContactUpsert,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if body.client_contact_id != client_contact_id:
+        raise HTTPException(status_code=422, detail="Client contact id mismatch")
+    if not body.emergency_consent or not body.notify_sms_consent:
+        raise HTTPException(
+            status_code=422,
+            detail="Emergency call, SMS, and case-file consent is required.",
+        )
+    try:
+        phone = normalize_phone(body.phone)
+    except EmergencyContactError as exc:
+        raise HTTPException(status_code=422, detail=exc.detail) from exc
+    c = contact_by_client_id(db, user.id, client_contact_id)
+    if c is None:
+        c = TrustedContact(user_id=user.id, client_contact_id=client_contact_id)
+        db.add(c)
+    db.query(TrustedContact).filter(
+        TrustedContact.user_id == user.id,
+        TrustedContact.is_primary_emergency.is_(True),
+    ).update({TrustedContact.is_primary_emergency: False}, synchronize_session=False)
+    c.name = body.name.strip()
+    c.relationship_label = body.relationship_label.strip() or "Family"
+    c.phone_masked = f"{'*' * max(0, len(phone) - 4)}{phone[-4:]}"
+    c.phone_encrypted = encrypt_sensitive(phone) or ""
+    c.is_primary_emergency = True
+    c.emergency_consent = True
+    c.preferred_language = body.preferred_language
+    c.notify_sms_consent = True
+    record_audit(
+        db,
+        actor_user_id=user.id,
+        actor_role=user.role,
+        action="contact.emergency_synced",
+        resource_type="trusted_contact",
+        resource_id=c.id,
+        details={
+            "client_contact_id": client_contact_id,
+            "preferred_language": body.preferred_language,
+        },
+    )
+    db.commit()
+    db.refresh(c)
+    return _upsert_response(c)
+
+
+@router.delete("/contacts/client/{client_contact_id}")
+def delete_emergency_contact_by_client_id(
+    client_contact_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    c = contact_by_client_id(db, user.id, client_contact_id)
+    if c is None:
+        raise HTTPException(status_code=404, detail="Trusted contact not found")
+    contact_id = c.id
+    db.delete(c)
+    record_audit(
+        db,
+        actor_user_id=user.id,
+        actor_role=user.role,
+        action="contact.removed",
+        resource_type="trusted_contact",
+        resource_id=contact_id,
+        details={"client_contact_id": client_contact_id},
+    )
+    db.commit()
+    return {"deleted": True}
 
 
 @router.delete("/contacts/{contact_id}")

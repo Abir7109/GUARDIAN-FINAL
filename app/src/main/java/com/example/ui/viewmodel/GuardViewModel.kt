@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.GuardianApplication
 import com.example.data.local.GuardEventEntity
+import com.example.data.local.TrustedContactEntity
+import com.example.data.repository.EmergencyContactSaveResult
 import com.example.guard.GuardConstants
 import com.example.guard.GuardController
 import com.example.guard.GuardEventLogger
@@ -20,6 +22,7 @@ import com.example.guard.GuardServiceController
 import com.example.guard.GuardSettings
 import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardTriggerManager
+import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,8 +42,16 @@ enum class GuardArmResult {
 class GuardViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as GuardianApplication
     private val repository = app.guardPreferencesRepository
+    private val appRepository = app.repository
     private val runtimeStore = GuardRuntimeStore(app)
     private val eventDao = app.database.guardEventDao()
+
+    val primaryEmergencyContact: StateFlow<TrustedContactEntity?> =
+        appRepository.primaryEmergencyContactFlow.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            null,
+        )
 
     val settings: StateFlow<GuardSettings> = repository.settingsFlow.stateIn(
         viewModelScope,
@@ -139,14 +150,42 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun saveEmergencyContact(
+        name: String,
+        relation: String,
+        phone: String,
+        preferredLanguage: String,
+        consent: Boolean,
+        onResult: (EmergencyContactSaveResult) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val result = appRepository.savePrimaryEmergencyContact(
+                name = name,
+                relation = relation,
+                rawPhone = phone,
+                preferredLanguage = preferredLanguage,
+                consent = consent,
+                existing = primaryEmergencyContact.value,
+            )
+            _message.value = result.message
+            onResult(result)
+        }
+    }
+
+    fun decryptContactPhone(encrypted: String): String = KeystoreCryptoManager.decrypt(encrypted)
+
     fun completeSetup(onDone: () -> Unit) {
         viewModelScope.launch {
             val current = repository.snapshot()
             val perms = GuardPermissions.snapshot(app)
+            val contact = appRepository.getPrimaryEmergencyContact()
             _permissions.value = perms
             when {
                 !current.hasPin -> {
                     _message.value = "Set a 4-digit Guard PIN before finishing setup"
+                }
+                contact == null || !contact.emergencyConsent -> {
+                    _message.value = "Add a consented emergency contact before finishing setup"
                 }
                 !perms.coreReady -> {
                     _message.value = "Grant all access before finishing setup. If Android denies SMS, allow restricted settings in App info."

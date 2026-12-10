@@ -289,9 +289,63 @@ class TrustedContactResponse(BaseModel):
     name: str
     relationship_label: str
     phone_masked: str
+    client_contact_id: Optional[str] = None
+    is_primary_emergency: bool = False
+    emergency_consent: bool = False
+    preferred_language: Literal["en", "bn"] = "en"
     is_verified: bool
     notify_sms_consent: bool
     created_at: datetime
+
+
+class EmergencyContactUpsert(BaseModel):
+    client_contact_id: str = Field(min_length=8, max_length=64)
+    name: str = Field(min_length=2, max_length=120)
+    relationship_label: str = Field(default="Family", max_length=60)
+    phone: str = Field(min_length=6, max_length=32)
+    preferred_language: Literal["en", "bn"] = "en"
+    emergency_consent: bool
+    notify_sms_consent: bool = True
+
+
+class EmergencyContactAlertResponse(BaseModel):
+    id: str
+    incident_id: str
+    contact_id: str
+    status: str
+    provider: str
+    to_masked: Optional[str] = None
+    voice_call_sid: Optional[str] = None
+    sms_message_sid: Optional[str] = None
+    link_expires_at: Optional[datetime] = None
+    download_count: int = 0
+    last_downloaded_at: Optional[datetime] = None
+    error_code: Optional[str] = None
+    error_detail: Optional[str] = None
+    triggered_by_role: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class EmergencyContactSummary(BaseModel):
+    id: str
+    name: str
+    relationship_label: str
+    phone_masked: str
+    preferred_language: Literal["en", "bn"] = "en"
+    emergency_consent: bool
+    is_primary_emergency: bool
+    alert: Optional[EmergencyContactAlertResponse] = None
+
+
+class EmergencyContactCallIntentResponse(BaseModel):
+    contact_id: str
+    incident_id: str
+    name: str
+    phone_e164: str
+    preferred_language: Literal["en", "bn"] = "en"
+    alert_status: Optional[str] = None
+    audit_recorded: bool = True
 
 
 class ContactShareCreate(BaseModel):
@@ -497,6 +551,7 @@ class EmergencyBriefResponse(BaseModel):
     grounded: bool
     generated_at: datetime
     disclaimer: str
+    emergency_contact: Optional[EmergencyContactSummary] = None
 
 
 class AIExtractRequest(BaseModel):
@@ -611,3 +666,21 @@ class AdminGuardCommandCreate(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(min_length=3, max_length=500)
     expires_in_minutes: int = Field(default=30, ge=1, le=1440)
+
+
+class AutopilotSettingsUpdate(BaseModel):
+    autonomy: Optional[Literal["observe", "draft"]] = None
+    auto_gd_draft: Optional[bool] = None
+    auto_checkin: Optional[bool] = None
+    auto_emergency_contact: Optional[bool] = None
+    notify_admins: Optional[bool] = None
+    daily_token_budget: Optional[int] = Field(default=None, ge=1000, le=2_000_000)
+    daily_call_budget: Optional[int] = Field(default=None, ge=1, le=1000)
+    min_llm_interval_seconds: Optional[int] = Field(default=None, ge=0, le=3600)
+    max_actions_per_hour: Optional[int] = Field(default=None, ge=1, le=100)
+    device_cooldown_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+    offline_threshold_minutes: Optional[int] = Field(default=None, ge=5, le=1440)
+    takeover_cycle_seconds: Optional[int] = Field(default=None, ge=5, le=120)
+    provider: Optional[Literal["gemini", "groq"]] = None
+    model: Optional[str] = Field(default=None, min_length=3, max_length=80)
+    fallback_model: Optional[str] = Field(default=None, min_length=3, max_length=80)

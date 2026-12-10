@@ -20,6 +20,70 @@ STRICT RULES:
 5. Clearly distinguish user-reported facts from AI suggestions.
 6. Reply in the requested language (English or Bangla / বাংলা) using clear, calm, actionable steps."""
 
+# Informational pay-as-you-go prices in USD per million tokens (input, output).
+# Free-tier calls still cost $0; these entries only keep monitoring estimates
+# honest for models whose paid pricing is known. Unknown models estimate $0.
+MODEL_PRICES_PER_MILLION: dict[str, tuple[float, float]] = {
+    "openai/gpt-oss-120b": (0.15, 0.60),
+    "openai/gpt-oss-20b": (0.075, 0.30),
+    "qwen/qwen3.8-27b": (0.80, 4.00),
+    "llama-3.3-70b-versatile": (0.59, 0.79),
+    "meta-llama/llama-3.3-70b-versatile": (0.59, 0.79),
+    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-3.1-flash-lite": (0.25, 1.50),
+}
+
+# Process-wide provider cooldowns so 429s are honored even though callers build
+# fresh LLMRouter instances. Keyed by provider name, value is time.monotonic().
+_PROVIDER_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
+def estimate_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
+    price = MODEL_PRICES_PER_MILLION.get(model)
+    if price is None:
+        return 0.0
+    return round((prompt_tokens * price[0] + completion_tokens * price[1]) / 1_000_000, 6)
+
+
+def provider_is_cooling_down(name: str) -> bool:
+    return time.monotonic() < _PROVIDER_COOLDOWN_UNTIL.get(name, 0.0)
+
+
+def mark_provider_cooldown(name: str, seconds: float = 60.0) -> None:
+    _PROVIDER_COOLDOWN_UNTIL[name] = time.monotonic() + max(1.0, seconds)
+
+
+def _parse_json_object(content: str) -> dict[str, Any]:
+    """Parse strict or fenced JSON objects; raise ValueError when unusable."""
+    cleaned = content.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+        if match is None:
+            raise ValueError("LLM response was not valid JSON") from None
+        parsed = json.loads(match.group(0))
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM JSON response was not an object")
+    return parsed
+
+
+def _sanitize_error(message: str) -> str:
+    """Keep API keys (Gemini puts them in the URL) out of stored error strings."""
+    return re.sub(r"(key=)[^&\s]+", r"\1***", message)
+
+
+def _clone_with_model(provider: "LLMProvider", model: str) -> "LLMProvider":
+    if provider.name == "groq":
+        return GroqProvider(provider.api_key, model, provider.timeout)  # type: ignore[attr-defined]
+    if provider.name == "gemini":
+        return GeminiProvider(provider.api_key, model, provider.timeout)  # type: ignore[attr-defined]
+    return provider
+
 
 def redact_sensitive_fields(text: str) -> str:
     """Mask IMEIs, BD phone numbers, and exact lat/lng decimals before external LLM calls."""
@@ -110,11 +174,26 @@ class GroqProvider(LLMProvider):
             data = resp.json()
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
-        content = data["choices"][0]["message"]["content"]
-        usage = data.get("usage", {})
-        pt = int(usage.get("prompt_tokens", 0))
-        ct = int(usage.get("completion_tokens", 0))
-        parsed = json.loads(content) if json_mode else None
+        if not isinstance(data, dict):
+            raise RuntimeError("Groq returned an unexpected response body")
+        choices = data.get("choices") or []
+        if not choices:
+            raise RuntimeError("Groq returned no choices")
+        first_choice = choices[0]
+        if not isinstance(first_choice, dict):
+            raise RuntimeError("Groq returned a malformed choice")
+        message = first_choice.get("message") or {}
+        if not isinstance(message, dict):
+            raise RuntimeError("Groq returned a malformed message")
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise RuntimeError("Groq returned empty content")
+        usage = data.get("usage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
+        pt = int(usage.get("prompt_tokens", 0) or 0)
+        ct = int(usage.get("completion_tokens", 0) or 0)
+        parsed = _parse_json_object(content) if json_mode else None
 
         return LLMResult(
             text=content,
@@ -123,7 +202,7 @@ class GroqProvider(LLMProvider):
             latency_ms=round(latency_ms, 2),
             prompt_tokens=pt,
             completion_tokens=ct,
-            estimated_cost_usd=round((pt * 0.59 + ct * 0.79) / 1_000_000, 6),
+            estimated_cost_usd=estimate_cost_usd(self.model, pt, ct),
             parsed_json=parsed,
         )
 
@@ -179,16 +258,27 @@ class GeminiProvider(LLMProvider):
             data = resp.json()
         latency_ms = (time.perf_counter() - t0) * 1000.0
 
-        candidates = data.get("candidates", [])
+        if not isinstance(data, dict):
+            raise RuntimeError("Gemini returned an unexpected response body")
+        candidates = data.get("candidates") or []
         if not candidates:
             raise RuntimeError("Gemini returned empty candidates")
+        candidate = candidates[0] if isinstance(candidates[0], dict) else {}
+        content_obj = candidate.get("content") or {}
+        if not isinstance(content_obj, dict):
+            raise RuntimeError("Gemini returned a malformed candidate")
+        parts = content_obj.get("parts") or []
         content = "".join(
-            part.get("text", "") for part in candidates[0].get("content", {}).get("parts", [])
+            part.get("text", "") for part in parts if isinstance(part, dict)
         )
-        usage = data.get("usageMetadata", {})
-        pt = int(usage.get("promptTokenCount", 0))
-        ct = int(usage.get("candidatesTokenCount", 0))
-        parsed = json.loads(content) if json_mode else None
+        if not content.strip():
+            raise RuntimeError("Gemini returned empty content")
+        usage = data.get("usageMetadata") or {}
+        if not isinstance(usage, dict):
+            usage = {}
+        pt = int(usage.get("promptTokenCount", 0) or 0)
+        ct = int(usage.get("candidatesTokenCount", 0) or 0)
+        parsed = _parse_json_object(content) if json_mode else None
 
         return LLMResult(
             text=content,
@@ -197,7 +287,7 @@ class GeminiProvider(LLMProvider):
             latency_ms=round(latency_ms, 2),
             prompt_tokens=pt,
             completion_tokens=ct,
-            estimated_cost_usd=round((pt * 0.15 + ct * 0.60) / 1_000_000, 6),
+            estimated_cost_usd=estimate_cost_usd(self.model, pt, ct),
             parsed_json=parsed,
         )
 
@@ -228,14 +318,17 @@ class LLMRouter:
         }
 
     def _ordered_providers(self, task_prefer: Optional[str] = None) -> list[LLMProvider]:
-        primary_key = task_prefer or self.settings.llm_primary_provider
-        fallback_key = self.settings.llm_fallback_provider
-        order: list[LLMProvider] = []
-        if primary_key in self.providers:
-            order.append(self.providers[primary_key])
-        if fallback_key in self.providers and fallback_key != primary_key:
-            order.append(self.providers[fallback_key])
-        return order
+        keys = [
+            task_prefer,
+            self.settings.llm_primary_provider,
+            self.settings.llm_fallback_provider,
+            *self.providers.keys(),
+        ]
+        ordered_keys: list[str] = []
+        for key in keys:
+            if key and key in self.providers and key not in ordered_keys:
+                ordered_keys.append(key)
+        return [self.providers[key] for key in ordered_keys]
 
     async def generate(
         self,
@@ -247,6 +340,9 @@ class LLMRouter:
         json_mode: bool = False,
         contains_sensitive_incident_data: bool = False,
         preferred_provider: Optional[str] = None,
+        model_overrides: Optional[dict[str, str]] = None,
+        temperature: float = 0.2,
+        max_tokens: int = 900,
     ) -> LLMResult:
         safe_prompt = redact_sensitive_fields(user_prompt)
         ordered = self._ordered_providers(preferred_provider)
@@ -256,17 +352,52 @@ class LLMRouter:
             if idx > 0 and contains_sensitive_incident_data and not self.settings.llm_allow_sensitive_fallback:
                 # Privacy guard: do not route sensitive incident payload to secondary provider unless explicitly permitted
                 continue
+            if provider_is_cooling_down(provider.name):
+                last_err = f"{provider.name}: cooling down after rate limit"
+                continue
+            active = provider
+            override = (model_overrides or {}).get(provider.name)
+            if override and override != getattr(provider, "model", None):
+                active = _clone_with_model(provider, override)
             for attempt in range(2):  # 1 retry for transient failures
                 try:
-                    res = await provider.generate_text(
+                    res = await active.generate_text(
                         system_prompt=system_prompt,
                         user_prompt=safe_prompt,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
                         json_mode=json_mode,
                     )
                     res.used_fallback = idx > 0
                     return res
-                except (httpx.TimeoutException, httpx.HTTPStatusError, httpx.RequestError, ValueError, RuntimeError) as exc:
-                    last_err = f"{provider.name}(attempt={attempt + 1}): {exc}"
+                except httpx.HTTPStatusError as exc:
+                    status_code = exc.response.status_code if exc.response is not None else None
+                    last_err = _sanitize_error(
+                        f"{provider.name}(attempt={attempt + 1}): {exc}"
+                    )
+                    if status_code == 429:
+                        retry_after = 60.0
+                        try:
+                            retry_after = float(exc.response.headers.get("retry-after", "60"))
+                        except (TypeError, ValueError):
+                            retry_after = 60.0
+                        mark_provider_cooldown(provider.name, retry_after)
+                        break
+                    if status_code in {400, 401, 403, 404}:
+                        break  # invalid model/key: fall back instead of retrying
+                except (
+                    httpx.TimeoutException,
+                    httpx.RequestError,
+                    ValueError,
+                    RuntimeError,
+                    KeyError,
+                    IndexError,
+                    TypeError,
+                    AttributeError,
+                ) as exc:
+                    last_err = _sanitize_error(
+                        f"{provider.name}(attempt={attempt + 1}): {exc}"
+                    )
                     if isinstance(exc, RuntimeError) and "not configured" in str(exc):
                         break  # Do not retry missing API key
 

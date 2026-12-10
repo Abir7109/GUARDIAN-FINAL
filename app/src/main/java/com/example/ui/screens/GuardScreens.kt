@@ -40,6 +40,8 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -796,7 +798,7 @@ fun GuardScreen(
     }
 }
 
-private enum class GuardSetupStage { ACCESS, PIN }
+private enum class GuardSetupStage { ACCESS, PIN, CONTACT }
 
 @Composable
 fun GuardSetupScreen(
@@ -808,17 +810,27 @@ fun GuardSetupScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val primaryContact by viewModel.primaryEmergencyContact.collectAsStateWithLifecycle()
     var stage by rememberSaveable { mutableStateOf(GuardSetupStage.ACCESS) }
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
     var pinSaved by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var editingPin by remember { mutableStateOf(false) }
+    var contactName by rememberSaveable { mutableStateOf("") }
+    var contactRelation by rememberSaveable { mutableStateOf("") }
+    var contactPhone by rememberSaveable { mutableStateOf("") }
+    var contactLanguage by rememberSaveable { mutableStateOf("en") }
+    var contactConsent by rememberSaveable { mutableStateOf(false) }
+    var contactEditing by rememberSaveable { mutableStateOf(false) }
+    var contactSaved by remember { mutableStateOf(false) }
+    var contactError by remember { mutableStateOf<String?>(null) }
     val accessReady = permissions.coreReady &&
         permissions.accessibility &&
         permissions.deviceLocationEnabled &&
         permissions.secureLock
     val pinReady = settings.hasPin || pinSaved
+    val contactReady = primaryContact?.emergencyConsent == true || contactSaved
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refreshPermissions() }
     LaunchedEffect(message) {
@@ -860,7 +872,7 @@ fun GuardSetupScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GuardStageChip(
                     label = if (bn) "১. অ্যাক্সেস" else "1. Access",
                     active = stage == GuardSetupStage.ACCESS,
@@ -874,6 +886,14 @@ fun GuardSetupScreen(
                     done = pinReady,
                     enabled = accessReady,
                     onClick = { if (accessReady) stage = GuardSetupStage.PIN },
+                    modifier = Modifier.weight(1f),
+                )
+                GuardStageChip(
+                    label = if (bn) "৩. পরিচিতি" else "3. Contact",
+                    active = stage == GuardSetupStage.CONTACT,
+                    done = contactReady,
+                    enabled = accessReady && pinReady,
+                    onClick = { if (accessReady && pinReady) stage = GuardSetupStage.CONTACT },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -975,6 +995,7 @@ fun GuardSetupScreen(
                                         if (ok) {
                                             pin = ""
                                             confirmPin = ""
+                                            stage = GuardSetupStage.CONTACT
                                         }
                                     }
                                 }
@@ -993,13 +1014,208 @@ fun GuardSetupScreen(
                     }
                 }
             }
+
+            GuardSetupStage.CONTACT -> item {
+                GuardianCard(containerColor = SoftCreamSurface) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Outlined.Sms, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = if (bn) "৩. ইমার্জেন্সি পরিচিতি" else "3. Emergency contact",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (bn) {
+                            "গার্ড ট্রিগার হলে এই ব্যক্তিকে স্বয়ংক্রিয় কল, এসএমএস ও খসড়া কেস ফাইল পাঠানো হবে। শুধু জিডি খসড়া, অফিসিয়াল জিডি নয়।"
+                        } else {
+                            "Guard can auto-call and SMS this person with an expiring draft case file. This is never an official GD."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    val savedContact = primaryContact
+                    if (savedContact != null && !contactEditing) {
+                        Text(savedContact.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = TextPrimary)
+                        Text(
+                            "${savedContact.relationshipLabel} • ${savedContact.phoneMasked}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (savedContact.preferredLanguage == "bn") "ভাষা: বাংলা" else "Language: English",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val syncText = when (savedContact.syncStatus) {
+                            "synced" -> if (bn) "অ্যাডমিনে সিঙ্ক হয়েছে" else "Admin synced"
+                            "pending" -> if (bn) "অ্যাডমিন সিঙ্ক বাকি" else "Admin sync pending"
+                            "failed" -> if (bn) "অ্যাডমিন সিঙ্ক ব্যর্থ" else "Admin sync failed; will retry"
+                            else -> if (bn) "শুধু ডিভাইসে সংরক্ষিত" else "Saved on device"
+                        }
+                        val syncColor = when (savedContact.syncStatus) {
+                            "synced" -> SageGreen
+                            "failed" -> WarmCoral
+                            else -> ButterYellow
+                        }
+                        StatusPill(text = syncText, color = syncColor)
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = if (savedContact.emergencyConsent) {
+                                    if (bn) "কল, এসএমএস ও খসড়া পিডিএফের সম্মতি সংরক্ষিত।" else "Call, SMS, and draft-PDF consent saved."
+                                } else {
+                                    if (bn) "সম্মতি প্রয়োজন।" else "Consent required."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    contactName = savedContact.name
+                                    contactRelation = savedContact.relationshipLabel
+                                    contactPhone = viewModel.decryptContactPhone(savedContact.phoneEncrypted)
+                                    contactLanguage = savedContact.preferredLanguage
+                                    contactConsent = true
+                                    contactError = null
+                                    contactEditing = true
+                                },
+                            ) {
+                                Text(if (bn) "পরিবর্তন" else "Change", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = contactName,
+                            onValueChange = { contactName = it; contactError = null },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(if (bn) "পূর্ণ নাম" else "Full name") },
+                            shape = RoundedCornerShape(18.dp),
+                            colors = guardFieldColors(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = contactRelation,
+                            onValueChange = { contactRelation = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(if (bn) "সম্পর্ক (যেমন বোন)" else "Relationship (e.g. Sister)") },
+                            shape = RoundedCornerShape(18.dp),
+                            colors = guardFieldColors(),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = contactPhone,
+                            onValueChange = {
+                                contactPhone = it
+                                contactError = null
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(if (bn) "মোবাইল (017... বা +880...)" else "Phone (017... or +880...)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = guardFieldColors(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = if (bn) "পছন্দের ভাষা" else "Preferred language",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = contactLanguage == "en",
+                                onClick = { contactLanguage = "en" },
+                                label = { Text("English") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SoftCharcoal,
+                                    selectedLabelColor = OnCharcoal,
+                                ),
+                            )
+                            FilterChip(
+                                selected = contactLanguage == "bn",
+                                onClick = { contactLanguage = "bn" },
+                                label = { Text("বাংলা") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = SoftCharcoal,
+                                    selectedLabelColor = OnCharcoal,
+                                ),
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.Top) {
+                            Checkbox(
+                                checked = contactConsent,
+                                onCheckedChange = {
+                                    contactConsent = it
+                                    contactError = null
+                                },
+                                colors = CheckboxDefaults.colors(checkedColor = SoftCharcoal, checkmarkColor = OnCharcoal),
+                            )
+                            Text(
+                                text = if (bn) {
+                                    "আমি সম্মতি দিচ্ছি যে গার্ড ট্রিগার হলে আমাকে স্বয়ংক্রিয় কল, এসএমএস ও খসড়া কেস পিডিএফ পাঠানো হবে।"
+                                } else {
+                                    "I consent to automated calls, SMS, and a draft case-file PDF if Guard triggers."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                modifier = Modifier.padding(top = 12.dp),
+                            )
+                        }
+                        if (!contactError.isNullOrBlank()) {
+                            Text(contactError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = WarmCoral)
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                viewModel.saveEmergencyContact(
+                                    name = contactName,
+                                    relation = contactRelation,
+                                    phone = contactPhone,
+                                    preferredLanguage = contactLanguage,
+                                    consent = contactConsent,
+                                ) { result ->
+                                    contactSaved = result.saved
+                                    contactError = if (result.saved) null else result.message
+                                    if (result.saved) contactEditing = false
+                                }
+                            },
+                            enabled = contactName.trim().length >= 2 && contactPhone.isNotBlank() && contactConsent,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                        ) {
+                            Text(if (bn) "পরিচিতি সংরক্ষণ" else "Save emergency contact", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (bn) {
+                                "অফলাইনে থাকলে পরিচিতি ডিভাইসে সংরক্ষিত হবে এবং অ্যাডমিন সিঙ্ক বাকি দেখাবে।"
+                            } else {
+                                "If offline, this saves on-device and shows admin sync pending until retry."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                        )
+                    }
+                }
+            }
         }
 
         item {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(
                     onClick = { viewModel.completeSetup(onDone) },
-                    enabled = pinReady && accessReady,
+                    enabled = pinReady && accessReady && contactReady,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("guard_setup_finish"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
@@ -1011,14 +1227,16 @@ fun GuardSetupScreen(
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
-                if (!pinReady || !accessReady) {
+                if (!pinReady || !accessReady || !contactReady) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = when {
                             !accessReady && bn -> "আগে ১. অ্যাক্সেস সম্পূর্ণ করুন।"
                             !accessReady -> "Finish 1. Access first."
-                            bn -> "২. পিন সংরক্ষণ করুন।"
-                            else -> "Save your PIN in 2."
+                            !pinReady && bn -> "২. পিন সংরক্ষণ করুন।"
+                            !pinReady -> "Save your PIN in 2."
+                            bn -> "৩. সম্মতিসহ ইমার্জেন্সি পরিচিতি যোগ করুন।"
+                            else -> "Add a consented emergency contact in 3."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,

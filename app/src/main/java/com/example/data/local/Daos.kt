@@ -63,14 +63,46 @@ interface ChecklistDao {
 
 @Dao
 interface TrustedContactDao {
-    @Query("SELECT * FROM trusted_contacts ORDER BY createdAtMillis DESC")
+    @Query(
+        "SELECT * FROM trusted_contacts WHERE syncStatus != 'delete_pending' " +
+            "ORDER BY isPrimaryEmergency DESC, createdAtMillis DESC",
+    )
     fun observeContacts(): Flow<List<TrustedContactEntity>>
+
+    @Query(
+        "SELECT * FROM trusted_contacts WHERE isPrimaryEmergency = 1 " +
+            "AND emergencyConsent = 1 AND syncStatus != 'delete_pending' " +
+            "ORDER BY createdAtMillis DESC LIMIT 1",
+    )
+    fun observePrimaryEmergencyContact(): Flow<TrustedContactEntity?>
+
+    @Query(
+        "SELECT * FROM trusted_contacts WHERE isPrimaryEmergency = 1 " +
+            "AND emergencyConsent = 1 AND syncStatus != 'delete_pending' " +
+            "ORDER BY createdAtMillis DESC LIMIT 1",
+    )
+    suspend fun getPrimaryEmergencyContact(): TrustedContactEntity?
+
+    @Query("SELECT * FROM trusted_contacts WHERE id = :id LIMIT 1")
+    suspend fun getContactById(id: String): TrustedContactEntity?
+
+    @Query("UPDATE trusted_contacts SET isPrimaryEmergency = 0 WHERE id != :keepId")
+    suspend fun clearOtherPrimaryContacts(keepId: String)
+
+    @Query("UPDATE trusted_contacts SET syncStatus = :status WHERE id = :id")
+    suspend fun updateSyncStatus(id: String, status: String)
+
+    @Query("SELECT * FROM trusted_contacts WHERE syncStatus IN ('pending', 'failed', 'delete_pending')")
+    suspend fun getPendingSyncContacts(): List<TrustedContactEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertContact(contact: TrustedContactEntity)
 
     @Query("DELETE FROM trusted_contacts WHERE id = :id")
     suspend fun deleteContact(id: String)
+
+    @Query("DELETE FROM trusted_contacts WHERE clientContactId = :clientContactId")
+    suspend fun deleteContactByClientId(clientContactId: String)
 
     @Query("SELECT * FROM contact_share_logs ORDER BY sharedAtMillis DESC")
     fun observeShareLogs(): Flow<List<ContactShareLogEntity>>

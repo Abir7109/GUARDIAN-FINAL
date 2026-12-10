@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -70,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.local.ChecklistItemEntity
@@ -773,7 +775,16 @@ fun TrustedContactsScreen(
 ) {
     BackHandler(onBack = onBack)
     val bn = state.prefs.language == "bn"
+    val primaryContact = state.contacts.firstOrNull { it.isPrimaryEmergency && it.emergencyConsent }
+    val additionalContacts = state.contacts.filterNot { it.isPrimaryEmergency }
     var showAddDialog by remember { mutableStateOf(false) }
+    var showEmergencyDialog by remember { mutableStateOf(false) }
+    var emergencyName by remember { mutableStateOf("") }
+    var emergencyRelation by remember { mutableStateOf("") }
+    var emergencyPhone by remember { mutableStateOf("") }
+    var emergencyLanguage by remember { mutableStateOf("en") }
+    var emergencyConsent by remember { mutableStateOf(false) }
+    var emergencyError by remember { mutableStateOf<String?>(null) }
     val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
 
     LazyColumn(
@@ -814,17 +825,116 @@ fun TrustedContactsScreen(
             }
         }
 
-        if (state.contacts.isEmpty()) {
+        item {
+            GuardianCard(containerColor = if (primaryContact == null) ButterYellowSoft else SageGreenSoft) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.Shield, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (bn) "প্রধান ইমার্জেন্সি পরিচিতি" else "Primary emergency contact",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        color = TextPrimary,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (bn) {
+                        "গার্ড ট্রিগার হলে অটোপাইলট এই ব্যক্তিকে কল, এসএমএস ও খসড়া পিডিএফ পাঠাতে পারে। অফিসিয়াল জিডি নয়।"
+                    } else {
+                        "Guard autopilot can call, SMS, and send an expiring draft PDF to this person. Never an official GD."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(10.dp))
+                val saved = primaryContact
+                if (saved == null) {
+                    Text(
+                        text = if (bn) "সেটআপ সম্পূর্ণ করতে একজন সম্মতিপ্রাপ্ত পরিচিতি যোগ করুন।" else "Add one consented contact to complete Guard setup.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            emergencyName = ""
+                            emergencyRelation = ""
+                            emergencyPhone = ""
+                            emergencyLanguage = "en"
+                            emergencyConsent = false
+                            emergencyError = null
+                            showEmergencyDialog = true
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                    ) {
+                        Text(if (bn) "ইমার্জেন্সি পরিচিতি যোগ করুন" else "Add emergency contact")
+                    }
+                } else {
+                    Text(saved.name, style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = TextPrimary)
+                    Text(
+                        "${saved.relationshipLabel} • ${saved.phoneMasked}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Text(
+                        text = if (saved.preferredLanguage == "bn") "ভাষা: বাংলা" else "Language: English",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    val syncText = when (saved.syncStatus) {
+                        "synced" -> if (bn) "অ্যাডমিনে সিঙ্ক হয়েছে" else "Admin synced"
+                        "pending" -> if (bn) "অ্যাডমিন সিঙ্ক বাকি" else "Admin sync pending"
+                        "failed" -> if (bn) "অ্যাডমিন সিঙ্ক ব্যর্থ" else "Admin sync failed; will retry"
+                        else -> if (bn) "শুধু ডিভাইসে সংরক্ষিত" else "Saved on device"
+                    }
+                    val syncColor = when (saved.syncStatus) {
+                        "synced" -> SageGreen
+                        "failed" -> WarmCoral
+                        else -> ButterYellow
+                    }
+                    StatusPill(text = syncText, color = syncColor)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (saved.syncStatus != "synced") {
+                            TextButton(onClick = { viewModel.retryEmergencyContactSync() }) {
+                                Text(if (bn) "সিঙ্ক" else "Retry sync", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                emergencyName = saved.name
+                                emergencyRelation = saved.relationshipLabel
+                                emergencyPhone = viewModel.decryptContactPhone(saved.phoneEncrypted)
+                                emergencyLanguage = saved.preferredLanguage
+                                emergencyConsent = true
+                                emergencyError = null
+                                showEmergencyDialog = true
+                            },
+                        ) {
+                            Text(if (bn) "পরিবর্তন" else "Edit", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (additionalContacts.isEmpty()) {
             item {
                 EmptyStateView(
                     icon = Icons.Outlined.Contacts,
-                    title = if (bn) "কোনো বিশ্বস্ত পরিচিতি নেই" else "No Trusted Contacts Added",
+                    title = if (bn) "অতিরিক্ত পরিচিতি নেই" else "No Additional Contacts",
                     description = if (bn) "পরিবারের সদস্য বা বিশ্বস্ত বন্ধুর নম্বর যোগ করুন (লোকাল এনক্রিপ্টেড)।"
                     else "Add a family member or trusted friend. Numbers are encrypted locally and shared ONLY when you explicitly confirm.",
                 )
             }
         } else {
-            items(state.contacts, key = { it.id }) { contact ->
+            items(additionalContacts, key = { it.id }) { contact ->
                 GuardianCard(containerColor = PowderBlueSoft) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -918,6 +1028,134 @@ fun TrustedContactsScreen(
                 ) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel", color = TextSecondary) } },
+        )
+    }
+
+    if (showEmergencyDialog) {
+        val fieldColors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = SoftCharcoal,
+            unfocusedBorderColor = SoftOutline,
+            focusedContainerColor = SoftCreamSurface,
+            unfocusedContainerColor = CreamFieldSurface,
+            focusedTextColor = TextPrimary,
+            unfocusedTextColor = TextPrimary,
+        )
+        AlertDialog(
+            onDismissRequest = { showEmergencyDialog = false },
+            containerColor = SoftCreamSurface,
+            shape = RoundedCornerShape(28.dp),
+            title = {
+                Text(
+                    text = if (primaryContact == null) {
+                        if (bn) "ইমার্জেন্সি পরিচিতি যোগ করুন" else "Add emergency contact"
+                    } else {
+                        if (bn) "ইমার্জেন্সি পরিচিতি সম্পাদনা" else "Edit emergency contact"
+                    },
+                    color = TextPrimary,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = emergencyName,
+                        onValueChange = { emergencyName = it; emergencyError = null },
+                        label = { Text(if (bn) "পূর্ণ নাম" else "Full name", color = TextMuted) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = fieldColors,
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = emergencyRelation,
+                        onValueChange = { emergencyRelation = it },
+                        label = { Text(if (bn) "সম্পর্ক" else "Relationship (e.g. Sister)", color = TextMuted) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = fieldColors,
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = emergencyPhone,
+                        onValueChange = { emergencyPhone = it; emergencyError = null },
+                        label = { Text("017... / +880...", color = TextMuted) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = fieldColors,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = emergencyLanguage == "en",
+                            onClick = { emergencyLanguage = "en" },
+                            label = { Text("English") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SoftCharcoal,
+                                selectedLabelColor = OnCharcoal,
+                            ),
+                        )
+                        FilterChip(
+                            selected = emergencyLanguage == "bn",
+                            onClick = { emergencyLanguage = "bn" },
+                            label = { Text("বাংলা") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SoftCharcoal,
+                                selectedLabelColor = OnCharcoal,
+                            ),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.Top) {
+                        Checkbox(
+                            checked = emergencyConsent,
+                            onCheckedChange = { emergencyConsent = it; emergencyError = null },
+                            colors = CheckboxDefaults.colors(checkedColor = SoftCharcoal, checkmarkColor = OnCharcoal),
+                        )
+                        Text(
+                            text = if (bn) {
+                                "গার্ড ট্রিগার হলে স্বয়ংক্রিয় কল, এসএমএস ও খসড়া কেস পিডিএফ পাঠাতে সম্মতি দিচ্ছি।"
+                            } else {
+                                "I consent to automated calls, SMS, and a draft case-file PDF if Guard triggers."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                    if (!emergencyError.isNullOrBlank()) {
+                        Text(emergencyError.orEmpty(), style = MaterialTheme.typography.labelSmall, color = WarmCoral)
+                    }
+                    Text(
+                        text = if (bn) "অফলাইনে সংরক্ষণ হলে অ্যাডমিন সিঙ্ক বাকি দেখাবে।" else "Offline saves show admin sync pending until retry.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.savePrimaryEmergencyContact(
+                            name = emergencyName,
+                            relation = emergencyRelation,
+                            phone = emergencyPhone,
+                            preferredLanguage = emergencyLanguage,
+                            consent = emergencyConsent,
+                            existing = primaryContact,
+                        ) { result ->
+                            if (result.saved) {
+                                showEmergencyDialog = false
+                            } else {
+                                emergencyError = result.message
+                            }
+                        }
+                    },
+                    enabled = emergencyName.trim().length >= 2 && emergencyPhone.isNotBlank() && emergencyConsent,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                ) { Text(if (bn) "সংরক্ষণ" else "Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmergencyDialog = false }) {
+                    Text(if (bn) "বাতিল" else "Cancel", color = TextSecondary)
+                }
+            },
         )
     }
 }

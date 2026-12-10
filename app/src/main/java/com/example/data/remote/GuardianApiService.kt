@@ -19,10 +19,12 @@ import retrofit2.Response
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -102,6 +104,32 @@ data class SyncBatchRes(
     @Json(name = "processed_ids") val processedIds: List<String>,
     @Json(name = "deduplicated_ids") val deduplicatedIds: List<String>,
     @Json(name = "incident_id_map") val incidentIdMap: Map<String, String> = emptyMap(),
+)
+
+@JsonClass(generateAdapter = true)
+data class EmergencyContactUpsertReq(
+    @Json(name = "client_contact_id") val clientContactId: String,
+    val name: String,
+    @Json(name = "relationship_label") val relationshipLabel: String,
+    val phone: String,
+    @Json(name = "preferred_language") val preferredLanguage: String = "en",
+    @Json(name = "emergency_consent") val emergencyConsent: Boolean,
+    @Json(name = "notify_sms_consent") val notifySmsConsent: Boolean = true,
+)
+
+@JsonClass(generateAdapter = true)
+data class EmergencyContactRes(
+    val id: String,
+    val name: String,
+    @Json(name = "relationship_label") val relationshipLabel: String,
+    @Json(name = "phone_masked") val phoneMasked: String,
+    @Json(name = "client_contact_id") val clientContactId: String? = null,
+    @Json(name = "is_primary_emergency") val isPrimaryEmergency: Boolean = false,
+    @Json(name = "emergency_consent") val emergencyConsent: Boolean = false,
+    @Json(name = "preferred_language") val preferredLanguage: String = "en",
+    @Json(name = "is_verified") val isVerified: Boolean = false,
+    @Json(name = "notify_sms_consent") val notifySmsConsent: Boolean = false,
+    @Json(name = "created_at") val createdAt: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -407,6 +435,19 @@ interface GuardianApiService {
         @Header("Authorization") bearer: String,
         @Body req: SyncBatchReq,
     ): Response<SyncBatchRes>
+
+    @PUT("api/v1/contacts/{clientContactId}")
+    suspend fun upsertEmergencyContact(
+        @Header("Authorization") bearer: String,
+        @Path("clientContactId") clientContactId: String,
+        @Body req: EmergencyContactUpsertReq,
+    ): Response<EmergencyContactRes>
+
+    @DELETE("api/v1/contacts/client/{clientContactId}")
+    suspend fun deleteEmergencyContact(
+        @Header("Authorization") bearer: String,
+        @Path("clientContactId") clientContactId: String,
+    ): Response<Map<String, Any?>>
 
     @POST("api/v1/ai/chat")
     suspend fun aiChat(

@@ -1,28 +1,40 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  BatteryMedium,
   BookOpen,
   BrainCircuit,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Cpu,
   Download,
   ExternalLink,
   FileText,
   FileWarning,
+  Layers,
   Lock,
   LogOut,
   Map,
+  MapPin,
+  Moon,
+  Power,
   RefreshCw,
+  ScrollText,
   Search,
   Send,
   Shield,
+  Siren,
   Smartphone,
   Sparkles,
+  Sun,
   Trash2,
   Users,
+  Wifi,
+  WifiOff,
   X,
 } from "lucide-react";
 import {
@@ -35,6 +47,7 @@ import {
   apiFetch,
   AuditLogEntry,
   AuthTokenResponse,
+  AutopilotStatus,
   CaseFileDetail,
   CaseFileListItem,
   DashboardResponse,
@@ -46,12 +59,16 @@ import {
   TOKEN_STORAGE_KEY,
 } from "@/lib/api";
 import AiCopilot from "@/components/AiCopilot";
+import AutopilotHUD from "@/components/AutopilotHUD";
+import AutopilotPanel from "@/components/AutopilotPanel";
 import CommandCenter from "@/components/CommandCenter";
 import CommandPalette from "@/components/CommandPalette";
+import DeviceLogs from "@/components/DeviceLogs";
 import EmergencyMode from "@/components/EmergencyMode";
 import IncidentAgentDossier from "@/components/IncidentAgentDossier";
 import LiveGuardMap from "@/components/LiveGuardMap";
 import OverviewDashboard from "@/components/OverviewDashboard";
+import AnimatedGradient from "@/components/ui/animated-gradient";
 import { downloadCaseFilePdf } from "@/lib/pdf";
 import type { TabId } from "@/lib/navigation";
 
@@ -81,6 +98,61 @@ function defaultReviewDecision(status: string): string {
   return allowedReviewDecisions(status)[0] ?? "";
 }
 
+const REVIEW_STATUS_SET = new Set([
+  "submitted_for_review",
+  "under_review",
+  "additional_info_requested",
+]);
+
+function incidentTone(status: string): { color: string; bg: string; label: string } {
+  switch (status) {
+    case "active":
+      return { color: "#B94444", bg: "rgba(185,68,68,0.10)", label: "Active" };
+    case "submitted_for_review":
+      return { color: "#B58A42", bg: "rgba(181,138,66,0.12)", label: "Submitted" };
+    case "under_review":
+      return { color: "#687A7B", bg: "rgba(104,122,123,0.12)", label: "In review" };
+    case "additional_info_requested":
+      return { color: "#B8764C", bg: "rgba(184,118,76,0.12)", label: "Awaiting info" };
+    case "approved":
+      return { color: "#5F7562", bg: "rgba(95,117,98,0.12)", label: "Approved" };
+    case "rejected":
+      return { color: "#B55858", bg: "rgba(181,88,88,0.12)", label: "Rejected" };
+    default:
+      return { color: "#6E7871", bg: "rgba(110,120,113,0.12)", label: "Closed" };
+  }
+}
+
+function queuePriority(status: string): number {
+  switch (status) {
+    case "active":
+      return 0;
+    case "additional_info_requested":
+      return 1;
+    case "submitted_for_review":
+      return 2;
+    case "under_review":
+      return 3;
+    case "approved":
+      return 4;
+    case "rejected":
+      return 5;
+    default:
+      return 6;
+  }
+}
+
+function relativeAge(iso?: string): string {
+  if (!iso) return "unknown";
+  const diff = Date.now() - new Date(iso).getTime();
+  if (Number.isNaN(diff) || diff < 0) return "now";
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 60) return `${Math.max(1, mins)}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
 type CaseFilePayload = {
   occurred_at?: string;
   location?: string;
@@ -93,13 +165,44 @@ type CaseFilePayload = {
   timeline_count?: number;
 };
 
+// Live emergency alerts are enabled; stale test events fall outside the 30-minute
+// live-map window, and new critical Guard events should surface immediately.
+const SHOW_LIVE_EMERGENCY_ALERTS = true;
+
+const AUTOPILOT_TAB_SEQUENCE: TabId[] = [
+  "overview",
+  "incidents",
+  "guard",
+  "live",
+  "logs",
+  "casefiles",
+];
+
 export default function AdminDashboardPage() {
   const [token, setToken] = useState<string>("");
   const [email, setEmail] = useState<string>("admin@guardianai.app");
   const [password, setPassword] = useState<string>("");
   const [authError, setAuthError] = useState<string>("");
   const [tab, setTab] = useState<TabId>("overview");
+  const [railExpanded, setRailExpanded] = useState<boolean>(false);
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem("guardian-theme");
+    const initial = saved === "dark" ? "dark" : "light";
+    setTheme(initial);
+    document.documentElement.classList.toggle("dark", initial === "dark");
+  }, []);
+
+  const toggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === "light" ? "dark" : "light";
+      document.documentElement.classList.toggle("dark", next === "dark");
+      window.localStorage.setItem("guardian-theme", next);
+      return next;
+    });
+  };
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
   const devAutoLogin =
@@ -116,6 +219,8 @@ export default function AdminDashboardPage() {
   const [guardDevices, setGuardDevices] = useState<AdminGuardDevice[]>([]);
   const [guardEvents, setGuardEvents] = useState<AdminGuardEvent[]>([]);
   const [guardDeviceFilter, setGuardDeviceFilter] = useState<string>("all");
+  const [guardView, setGuardView] = useState<"all" | "lockdown" | "online" | "offline">("all");
+  const [commandComposerOpen, setCommandComposerOpen] = useState<boolean>(false);
   const [guardDeviceActionBusy, setGuardDeviceActionBusy] = useState<string>("");
   const [guardDeviceNotice, setGuardDeviceNotice] = useState<string>("");
   const [role, setRole] = useState<string>("");
@@ -128,6 +233,13 @@ export default function AdminDashboardPage() {
   const [caseFileLoading, setCaseFileLoading] = useState<boolean>(false);
   const [caseFileError, setCaseFileError] = useState<string>("");
   const [caseFileNotice, setCaseFileNotice] = useState<string>("");
+
+  const [autopilotStatus, setAutopilotStatus] = useState<AutopilotStatus | null>(null);
+  const [autopilotBusy, setAutopilotBusy] = useState<boolean>(false);
+  const [autopilotNotice, setAutopilotNotice] = useState<string>("");
+  const [autopilotError, setAutopilotError] = useState<string>("");
+  const [autopilotPaused, setAutopilotPaused] = useState<boolean>(false);
+  const autopilotPauseTimer = useRef<number | null>(null);
 
   const [aiAssessment, setAiAssessment] = useState<AIAssessment | null>(null);
   const [aiAssessmentBusy, setAiAssessmentBusy] = useState<boolean>(false);
@@ -148,6 +260,89 @@ export default function AdminDashboardPage() {
   const [reviewDecision, setReviewDecision] = useState<string>("under_review");
   const [reviewNotes, setReviewNotes] = useState<string>("");
   const [reviewBusy, setReviewBusy] = useState<boolean>(false);
+  const [incidentQuery, setIncidentQuery] = useState<string>("");
+  const [incidentFilter, setIncidentFilter] = useState<"all" | "active" | "review" | "closed">(
+    "all"
+  );
+
+  const incidentQueue = useMemo(() => {
+    const needle = incidentQuery.trim().toLowerCase();
+    return incidents
+      .filter((incident) => {
+        if (incidentFilter === "active" && incident.status !== "active") return false;
+        if (incidentFilter === "review" && !REVIEW_STATUS_SET.has(incident.status)) return false;
+        if (
+          incidentFilter === "closed" &&
+          incident.status !== "closed" &&
+          incident.status !== "rejected"
+        )
+          return false;
+        if (!needle) return true;
+        return [
+          incident.title,
+          incident.category,
+          incident.device_name,
+          incident.imei_masked,
+          incident.status,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(needle);
+      })
+      .sort(
+        (a, b) =>
+          queuePriority(a.status) - queuePriority(b.status) ||
+          new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime()
+      );
+  }, [incidents, incidentFilter, incidentQuery]);
+
+  const incidentCounts = useMemo(
+    () => ({
+      all: incidents.length,
+      active: incidents.filter((incident) => incident.status === "active").length,
+      review: incidents.filter((incident) => REVIEW_STATUS_SET.has(incident.status)).length,
+      closed: incidents.filter(
+        (incident) => incident.status === "closed" || incident.status === "rejected"
+      ).length,
+    }),
+    [incidents]
+  );
+
+  const guardDeviceRows = useMemo(
+    () =>
+      [...guardDevices].sort(
+        (a, b) =>
+          Number(b.lockdown_active) - Number(a.lockdown_active) ||
+          Number(b.online) - Number(a.online) ||
+          (a.label || "").localeCompare(b.label || "")
+      ),
+    [guardDevices]
+  );
+
+  const guardFleet = useMemo(() => {
+    const lockdown = guardDevices.filter((device) => device.lockdown_active).length;
+    const online = guardDevices.filter(
+      (device) => device.online && !device.lockdown_active
+    ).length;
+    return {
+      total: guardDevices.length,
+      lockdown,
+      online,
+      offline: guardDevices.length - lockdown - online,
+    };
+  }, [guardDevices]);
+
+  const guardVisibleDevices = useMemo(
+    () =>
+      guardDeviceRows.filter((device) => {
+        if (guardView === "lockdown") return device.lockdown_active;
+        if (guardView === "online") return device.online && !device.lockdown_active;
+        if (guardView === "offline") return !device.online && !device.lockdown_active;
+        return true;
+      }),
+    [guardDeviceRows, guardView]
+  );
 
   const [newDocId, setNewDocId] = useState("");
   const [newDocTitle, setNewDocTitle] = useState("");
@@ -221,6 +416,23 @@ export default function AdminDashboardPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const refreshAutopilotStatus = useCallback(
+    async (authToken: string) => {
+      if (role !== "admin") return;
+      try {
+        const status = await apiFetch<AutopilotStatus>(
+          "/admin/autopilot/status",
+          {},
+          authToken
+        );
+        setAutopilotStatus(status);
+      } catch {
+        // Reviewers do not have admin autopilot access; transient failures are ignored.
+      }
+    },
+    [role]
+  );
+
   const loadAllData = useCallback(async (authToken: string) => {
     setLoading(true);
     setError("");
@@ -248,6 +460,7 @@ export default function AdminDashboardPage() {
       setCommands(cmds);
       setCaseFiles(files);
       setCommandDeviceId((current) => current || guard[0]?.id || "");
+      await refreshAutopilotStatus(authToken);
       try {
         const u = await apiFetch<AdminUser[]>("/admin/users", {}, authToken);
         setUsers(u);
@@ -260,7 +473,7 @@ export default function AdminDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [refreshAutopilotStatus]);
 
   useEffect(() => {
     if (token) {
@@ -285,13 +498,49 @@ export default function AdminDashboardPage() {
         setIncidents(inc);
         setCaseFiles(files);
         setCommands(cmds);
+        await refreshAutopilotStatus(token);
       } catch {
         // Ignore transient polling failures; manual Refresh still reports errors.
       }
     };
     const interval = window.setInterval(poll, 12000);
     return () => window.clearInterval(interval);
-  }, [token]);
+  }, [token, refreshAutopilotStatus]);
+
+  useEffect(() => {
+    if (!autopilotStatus?.armed) {
+      setAutopilotPaused(false);
+      return;
+    }
+    const cycleSeconds = Math.max(5, autopilotStatus.config.takeover_cycle_seconds || 15);
+    const interval = window.setInterval(() => {
+      if (document.hidden || autopilotPaused) return;
+      setTab((current) => {
+        const index = AUTOPILOT_TAB_SEQUENCE.indexOf(current);
+        return AUTOPILOT_TAB_SEQUENCE[(index + 1) % AUTOPILOT_TAB_SEQUENCE.length];
+      });
+    }, cycleSeconds * 1000);
+    return () => window.clearInterval(interval);
+  }, [autopilotStatus?.armed, autopilotStatus?.config.takeover_cycle_seconds, autopilotPaused]);
+
+  useEffect(() => {
+    if (!autopilotStatus?.armed) return;
+    const pause = () => {
+      setAutopilotPaused(true);
+      if (autopilotPauseTimer.current) window.clearTimeout(autopilotPauseTimer.current);
+      autopilotPauseTimer.current = window.setTimeout(
+        () => setAutopilotPaused(false),
+        30000
+      );
+    };
+    window.addEventListener("pointerdown", pause);
+    window.addEventListener("keydown", pause);
+    return () => {
+      window.removeEventListener("pointerdown", pause);
+      window.removeEventListener("keydown", pause);
+      if (autopilotPauseTimer.current) window.clearTimeout(autopilotPauseTimer.current);
+    };
+  }, [autopilotStatus?.armed]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -326,6 +575,10 @@ export default function AdminDashboardPage() {
     setCaseFiles([]);
     setSelectedCaseFile(null);
     setCommands([]);
+    setAutopilotStatus(null);
+    setAutopilotNotice("");
+    setAutopilotError("");
+    setAutopilotPaused(false);
   }
 
   async function submitReview(e: React.FormEvent) {
@@ -638,6 +891,12 @@ export default function AdminDashboardPage() {
     setCommandError("");
     setCommandNotice("");
     setCommandConfirmOpen(false);
+    setCommandComposerOpen(true);
+    window.setTimeout(() => {
+      document
+        .getElementById("guard-command-composer")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 60);
   }
 
   function reviewGuardCommand(e: React.FormEvent) {
@@ -678,6 +937,7 @@ export default function AdminDashboardPage() {
         token
       );
       setCommandConfirmOpen(false);
+      setCommandComposerOpen(false);
       setCommandNotice(res.note || "Command queued for the next device telemetry sync.");
       setCommandReason("");
       await loadAllData(token);
@@ -707,30 +967,51 @@ export default function AdminDashboardPage() {
   if (!token) {
     if (autoLoginPending) {
       return (
-        <main className="flex min-h-screen items-center justify-center bg-[#050B12] p-6">
-          <div className="flex items-center gap-3 panel px-6 py-5 text-sm text-[#94A3B8]">
-            <RefreshCw className="h-4 w-4 animate-spin text-[#34D399]" />
+        <main className="dashboard-bg relative flex min-h-screen items-center justify-center overflow-hidden p-6">
+          <div className="flex items-center gap-3 panel px-6 py-5 text-sm text-[#5F6862]">
+            <RefreshCw className="h-4 w-4 animate-spin text-[#4E6351]" />
             Opening development console...
           </div>
         </main>
       );
     }
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#050B12] p-6">
-        <div className="w-full max-w-md panel p-8 shadow-2xl">
+      <main className="relative flex min-h-screen items-center justify-center overflow-hidden p-6">
+        <div className="pointer-events-none fixed inset-0 z-0">
+          <AnimatedGradient
+            config={{
+              preset: "custom",
+              color1: theme === "dark" ? "#0B100C" : "#7B9372",
+              color2: theme === "dark" ? "#263428" : "#DCE2D8",
+              color3: theme === "dark" ? "#050706" : "#4E6148",
+              rotation: -35,
+              proportion: 55,
+              scale: 0.45,
+              speed: 14,
+              distortion: 8,
+              swirl: 55,
+              swirlIterations: 6,
+              softness: 100,
+              shape: "Edge",
+              shapeSize: 40,
+            }}
+            noise={{ opacity: 0.12, scale: 1 }}
+          />
+        </div>
+        <div className="relative z-10 w-full max-w-md panel p-8 shadow-2xl">
           <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#34D399]/15 text-[#34D399]">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#5F7562]/15 text-[#4E6351]">
               <Shield className="h-6 w-6" />
             </div>
             <div>
-              <h1 className="text-xl font-semibold text-[#F8FAFC]">Guardian AI Console</h1>
-              <p className="text-xs text-[#94A3B8]">Reviewer & Administration Portal</p>
+              <h1 className="text-xl font-semibold text-[#1F2421]">Guardian AI Console</h1>
+              <p className="text-xs text-[#5F6862]">Reviewer & Administration Portal</p>
             </div>
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="mb-1 block text-xs text-[#94A3B8]">Reviewer / Admin Email</label>
+              <label className="mb-1 block text-xs text-[#5F6862]">Reviewer / Admin Email</label>
               <input
                 type="email"
                 value={email}
@@ -740,7 +1021,7 @@ export default function AdminDashboardPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-[#94A3B8]">Password</label>
+              <label className="mb-1 block text-xs text-[#5F6862]">Password</label>
               <input
                 type="password"
                 value={password}
@@ -751,7 +1032,7 @@ export default function AdminDashboardPage() {
               />
             </div>
             {authError && (
-              <p className="rounded-lg bg-red-500/10 p-3 text-xs text-red-400">{authError}</p>
+              <p className="rounded-lg bg-[#B94444]/10 p-3 text-xs text-[#9E3B3B]">{authError}</p>
             )}
             <button
               type="submit"
@@ -772,6 +1053,33 @@ export default function AdminDashboardPage() {
 
   const emergencies = liveMap?.emergencies ?? [];
   const isAdmin = role === "admin";
+
+  async function toggleAutopilot() {
+    if (!isAdmin || autopilotBusy) return;
+    setAutopilotBusy(true);
+    setAutopilotError("");
+    setAutopilotNotice("");
+    try {
+      const path = autopilotStatus?.armed
+        ? "/admin/autopilot/disengage"
+        : "/admin/autopilot/engage";
+      const status = await apiFetch<AutopilotStatus>(path, { method: "POST" }, token);
+      setAutopilotStatus(status);
+      if (status.armed) {
+        setAutopilotPaused(false);
+        setTab("overview");
+        setAutopilotNotice("Autopilot is on duty. Watch mode is cycling the tabs.");
+      } else {
+        setAutopilotNotice("Control returned. Review the handover in the activity feed.");
+        loadAllData(token);
+      }
+    } catch (err) {
+      setAutopilotError(err instanceof Error ? err.message : "Autopilot request failed.");
+    } finally {
+      setAutopilotBusy(false);
+    }
+  }
+
   const filteredCommands =
     commandStatusFilter === "all"
       ? commands
@@ -785,20 +1093,20 @@ export default function AdminDashboardPage() {
     guardDevices.find((device) => device.id === deviceId)?.label ||
     liveMap?.devices.find((device) => device.id === deviceId)?.label ||
     deviceId.slice(0, 8);
-  const commandStatusClass = (status: string) =>
+  const commandStatusTone = (status: string) =>
     status === "acknowledged"
-      ? "bg-[#34D399]/15 text-[#34D399]"
-      : status === "pending" || status === "delivered"
-        ? "bg-amber-500/15 text-amber-300"
+      ? { dot: "bg-[#5F7562]", text: "text-[#4E6351]" }
+      : status === "delivered"
+        ? { dot: "border border-[#5F7562] bg-transparent", text: "text-[#4E6351]" }
         : status === "failed" || status === "expired"
-          ? "bg-red-500/15 text-red-400"
-          : "bg-white/[0.06] text-[#94A3B8]";
+          ? { dot: "bg-[#B94444]", text: "text-[#9E3B3B]" }
+          : { dot: "bg-[#1F2421]/25", text: "text-[#5F6862]" };
   const caseFileStatusClass = (status: string) =>
     status === "ai_enhanced"
-      ? "bg-[#34D399]/15 text-[#34D399]"
+      ? "bg-[#5F7562]/15 text-[#4E6351]"
       : status === "on_device_draft" || status === "manual_draft"
-        ? "bg-amber-500/15 text-amber-300"
-        : "bg-white/[0.06] text-[#94A3B8]";
+        ? "bg-[#B58234]/15 text-[#8C6226]"
+        : "bg-[#1F2421]/[0.05] text-[#5F6862]";
 
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
     { id: "overview", label: "Overview", icon: <Activity className="h-4 w-4" /> },
@@ -806,6 +1114,7 @@ export default function AdminDashboardPage() {
     { id: "incidents", label: "Incident Review", icon: <FileWarning className="h-4 w-4" /> },
     { id: "guard", label: "Guard Devices", icon: <Smartphone className="h-4 w-4" /> },
     { id: "live", label: "Live Map", icon: <Map className="h-4 w-4" /> },
+    { id: "logs", label: "Tester Logs", icon: <ScrollText className="h-4 w-4" /> },
     { id: "casefiles", label: "Case Files", icon: <FileText className="h-4 w-4" /> },
     { id: "users", label: "Users & Roles", icon: <Users className="h-4 w-4" /> },
     { id: "knowledge", label: "Knowledge Base", icon: <BookOpen className="h-4 w-4" /> },
@@ -816,104 +1125,145 @@ export default function AdminDashboardPage() {
   const systemNav = navItems.slice(6);
 
   return (
-    <div className="app-shell relative flex min-h-screen overflow-hidden bg-[#050B12] text-[#F8FAFC]">
-      <div className="ambient-grid pointer-events-none absolute inset-0" />
-      <div className="pointer-events-none absolute -left-32 top-[-10%] h-[28rem] w-[28rem] rounded-full bg-[#34D399]/[0.07] blur-[120px]" />
-      <div className="pointer-events-none absolute right-[-12%] top-1/3 h-[26rem] w-[26rem] rounded-full bg-[#22D3EE]/[0.06] blur-[120px]" />
+    <div className="relative flex min-h-screen overflow-hidden text-[#1F2421]">
+      <div className="pointer-events-none fixed inset-0 z-0">
+        <AnimatedGradient
+          config={{
+            preset: "custom",
+            color1: theme === "dark" ? "#0B100C" : "#7B9372",
+            color2: theme === "dark" ? "#263428" : "#DCE2D8",
+            color3: theme === "dark" ? "#050706" : "#4E6148",
+            rotation: -35,
+            proportion: 55,
+            scale: 0.45,
+            speed: 14,
+            distortion: 8,
+            swirl: 55,
+            swirlIterations: 6,
+            softness: 100,
+            shape: "Edge",
+            shapeSize: 40,
+          }}
+          noise={{ opacity: 0.12, scale: 1 }}
+        />
+      </div>
+      <div className="ambient-grid pointer-events-none fixed inset-0 z-0 opacity-40" />
 
-      <aside className="sidebar-panel relative z-10 hidden w-64 flex-col p-5 md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:h-screen md:overflow-y-auto">
-        <div className="mb-7 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#34D399] to-[#22D3EE] text-[#04110D] shadow-[0_0_28px_rgba(52,211,153,0.3)]">
-            <Shield className="h-5 w-5" />
+      <aside
+        className={`sidebar-panel fixed inset-y-4 left-4 z-30 hidden flex-col items-center py-4 transition-all duration-200 md:flex ${
+          railExpanded ? "w-60 items-stretch px-4 rounded-3xl" : "w-[60px] rounded-full px-2"
+        }`}
+      >
+        <div className={`flex items-center ${railExpanded ? "justify-between px-1" : "flex-col gap-2"} mb-4`}>
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/20 text-white ring-1 ring-white/35 shadow-sm">
+              <Shield className="h-5 w-5" />
+            </div>
+            {railExpanded && (
+              <div>
+                <p className="text-sm font-semibold tracking-tight text-white">Guardian AI</p>
+                <p className="text-[10px] uppercase tracking-[0.16em] text-white/65">Command center</p>
+              </div>
+            )}
           </div>
-          <div>
-            <p className="text-sm font-bold tracking-tight">Guardian AI</p>
-            <p className="text-[10px] uppercase tracking-[0.16em] text-[#64748B]">Command center</p>
-          </div>
+          <button
+            onClick={() => setRailExpanded((prev) => !prev)}
+            title={railExpanded ? "Collapse sidebar" : "Expand sidebar"}
+            aria-label={railExpanded ? "Collapse sidebar" : "Expand sidebar"}
+            className="flex h-7 w-7 items-center justify-center rounded-full text-white/75 transition hover:bg-white/15 hover:text-white"
+          >
+            {railExpanded ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          </button>
         </div>
 
-        <nav className="flex-1 space-y-5">
-          <div>
-            <p className="mb-2 px-3.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#475569]">
-              Operations
-            </p>
-            <div className="space-y-1">
-              {primaryNav.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => setTab(item.id)}
-                  className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
-                    tab === item.id
-                      ? "bg-gradient-to-r from-[#34D399]/[0.16] to-transparent font-semibold text-[#34D399]"
-                      : "text-[#94A3B8] hover:bg-white/[0.04] hover:text-[#F8FAFC]"
-                  }`}
-                >
-                  {tab === item.id && (
-                    <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[#34D399]" />
-                  )}
-                  {item.icon}
-                  {item.label}
-                </button>
-              ))}
-            </div>
+        <nav className="flex-1 space-y-2 overflow-y-auto py-1">
+          <div className="space-y-1.5">
+            {primaryNav.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                title={item.label}
+                className={`group relative flex items-center transition ${
+                  railExpanded
+                    ? "w-full gap-3 rounded-full px-3 py-2 text-xs"
+                    : "mx-auto h-9 w-9 justify-center rounded-full"
+                } ${
+                  tab === item.id
+                    ? "bg-white/25 font-semibold text-white ring-1 ring-white/45 shadow-sm"
+                    : "text-white/75 hover:bg-white/15 hover:text-white"
+                }`}
+              >
+                {item.icon}
+                {railExpanded && <span className="truncate">{item.label}</span>}
+              </button>
+            ))}
           </div>
-          <div>
-            <p className="mb-2 px-3.5 text-[9px] font-semibold uppercase tracking-[0.18em] text-[#475569]">
-              Governance
-            </p>
-            <div className="space-y-1">
-              {systemNav.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => setTab(item.id)}
-                  className={`group relative flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition ${
-                    tab === item.id
-                      ? "bg-gradient-to-r from-[#34D399]/[0.16] to-transparent font-semibold text-[#34D399]"
-                      : "text-[#94A3B8] hover:bg-white/[0.04] hover:text-[#F8FAFC]"
-                  }`}
-                >
-                  {tab === item.id && (
-                    <span className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-[#34D399]" />
-                  )}
-                  {item.icon}
-                  {item.label}
-                </button>
-              ))}
-            </div>
+          <div className="mx-auto my-2 h-px w-7 bg-white/20" />
+          <div className="space-y-1.5">
+            {systemNav.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                title={item.label}
+                className={`group relative flex items-center transition ${
+                  railExpanded
+                    ? "w-full gap-3 rounded-full px-3 py-2 text-xs"
+                    : "mx-auto h-9 w-9 justify-center rounded-full"
+                } ${
+                  tab === item.id
+                    ? "bg-white/25 font-semibold text-white ring-1 ring-white/45 shadow-sm"
+                    : "text-white/75 hover:bg-white/15 hover:text-white"
+                }`}
+              >
+                {item.icon}
+                {railExpanded && <span className="truncate">{item.label}</span>}
+              </button>
+            ))}
           </div>
         </nav>
 
-        <div className="mt-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
-          <div className="flex items-center gap-2 text-[11px] text-[#94A3B8]">
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#34D399]" />
-            Live sync every 12s
+        <div className={`mt-3 flex ${railExpanded ? "items-center justify-between px-2" : "flex-col items-center gap-2"}`}>
+          <div
+            title={`Live sync every 12s • Signed in as ${role || "reviewer"}`}
+            className="flex items-center gap-2 text-[11px] text-white/80"
+          >
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-55" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-white" />
+            </span>
+            {railExpanded && <span>Live sync • {role || "reviewer"}</span>}
           </div>
-          <p className="mt-1.5 text-[10px] text-[#475569]">
-            Signed in as {role || "reviewer"}
-          </p>
+          <button
+            onClick={handleLogout}
+            title="Sign Out"
+            aria-label="Sign Out"
+            className={`flex items-center justify-center rounded-full text-white/75 transition hover:bg-red-500/25 hover:text-white ${
+              railExpanded ? "gap-1.5 px-3 py-1.5 text-xs" : "h-9 w-9"
+            }`}
+          >
+            <LogOut className="h-4 w-4" />
+            {railExpanded && <span>Sign Out</span>}
+          </button>
         </div>
-
-        <button
-          onClick={handleLogout}
-          className="mt-3 flex items-center gap-2 rounded-xl border border-white/[0.06] px-3.5 py-2.5 text-xs text-[#94A3B8] transition hover:border-red-500/40 hover:text-red-400"
-        >
-          <LogOut className="h-4 w-4" /> Sign Out
-        </button>
       </aside>
 
-      <main className="relative z-10 flex-1 p-5 md:py-8 md:pl-72 md:pr-8">
-        {emergencies.length > 0 && (
-          <div className="sticky top-0 z-40 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/50 bg-red-950/90 px-4 py-3 shadow-lg backdrop-blur">
+      <main
+        className={`relative z-10 flex-1 p-4 transition-all duration-200 md:py-5 md:pr-6 ${
+          railExpanded ? "md:pl-[17rem]" : "md:pl-[5.75rem]"
+        }`}
+      >
+        {SHOW_LIVE_EMERGENCY_ALERTS && emergencies.length > 0 && (
+          <div className="sticky top-3 z-40 mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#B94444]/30 bg-[#FDF3F3]/85 px-4 py-3 text-[#7A2727] shadow-lg backdrop-blur-xl">
             <div className="flex items-center gap-3">
               <span className="relative flex h-3 w-3">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
                 <span className="relative inline-flex h-3 w-3 rounded-full bg-red-500" />
               </span>
               <div>
-                <p className="text-sm font-semibold text-red-100">
+                <p className="text-sm font-semibold text-[#7A2727]">
                   {emergencies.length} active Guard {emergencies.length === 1 ? "emergency" : "emergencies"}
                 </p>
-                <p className="text-xs text-red-300/80">
+                <p className="text-xs text-[#8C2F2F]/85">
                   {emergencies
                     .slice(0, 2)
                     .map((emergency) => `${emergency.title} (${emergency.device_label || "device"})`)
@@ -925,7 +1275,7 @@ export default function AdminDashboardPage() {
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => setTab("live")}
-                className="rounded-lg border border-red-400/50 bg-red-500/20 px-3 py-1.5 text-xs font-semibold text-red-100 hover:bg-red-500/30"
+                className="rounded-lg border border-red-400/50 bg-[#B94444]/15 px-3 py-1.5 text-xs font-semibold text-[#7A2727] hover:bg-red-500/30"
               >
                 Open live map
               </button>
@@ -938,47 +1288,114 @@ export default function AdminDashboardPage() {
             </div>
           </div>
         )}
-        <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <div className="mb-1.5 flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#64748B]">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
-              Guardian command center
+        <header className="mb-6">
+          <div className="smoked-glass flex w-full flex-wrap items-center justify-between gap-3 rounded-full px-5 py-2.5 text-white">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-emerald-300" />
+                <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/80">
+                  Guardian AI
+                </span>
+              </div>
+              <span className="h-3.5 w-px bg-white/25" />
+              <h1 className="text-sm font-semibold tracking-tight text-white">
+                {navItems.find((n) => n.id === tab)?.label}
+              </h1>
+              <span className="hidden h-3.5 w-px bg-white/25 lg:inline-block" />
+              <span className="hidden text-xs text-white/75 lg:inline">
+                Live operations • Internal review only
+              </span>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#F8FAFC]">
-              {navItems.find((n) => n.id === tab)?.label}
-            </h1>
-            <p className="mt-0.5 text-xs text-[#64748B]">Live operations • Internal review only</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="hidden items-center gap-2 rounded-xl border border-[#34D399]/20 bg-[#34D399]/[0.06] px-3 py-2 text-[11px] text-[#A7F3D0] sm:flex">
-              <Sparkles className="h-3 w-3 text-[#34D399]" />
-              AI copilot ready
-            </span>
-            <span className="hidden items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[11px] text-[#94A3B8] sm:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
-              {dashboard ? "Backend connected" : "Connecting..."}
-            </span>
-            <button
-              onClick={() => setPaletteOpen(true)}
-              className="btn-ghost flex items-center gap-2 px-3 py-2 text-xs font-medium"
-              aria-label="Open command palette"
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Search</span>
-              <kbd className="hidden rounded border border-white/[0.08] bg-white/[0.04] px-1 py-0.5 text-[9px] text-[#64748B] sm:inline">
-                Ctrl K
-              </kbd>
-            </button>
-            <button
-              onClick={() => loadAllData(token)}
-              disabled={loading}
-              className="btn-ghost flex items-center gap-2 px-4 py-2 text-xs font-medium disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdmin ? (
+                <button
+                  onClick={toggleAutopilot}
+                  disabled={autopilotBusy}
+                  className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-medium transition disabled:opacity-60 ${
+                    autopilotStatus?.armed
+                      ? "bg-[#5F7562] text-[#FAFBF9] hover:brightness-110"
+                      : "bg-white/15 text-white hover:bg-white/25"
+                  }`}
+                  title={
+                    autopilotStatus?.armed
+                      ? "Autopilot is on duty. Click to resume control."
+                      : "Hand the admin panel over to the AI autopilot."
+                  }
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {autopilotStatus?.armed
+                    ? `Autopilot · ${Math.max(
+                        1,
+                        Math.round(autopilotStatus.elapsed_seconds / 60)
+                      )}m`
+                    : "Hand over to AI"}
+                </button>
+              ) : (
+                <span className="flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-[11px] text-white/90">
+                  <Sparkles className="h-3 w-3" />
+                  AI copilot ready
+                </span>
+              )}
+              <span className="hidden items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-[11px] text-white/90 md:flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                {dashboard ? "Backend connected" : "Connecting..."}
+              </span>
+              <span className="hidden items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-[11px] text-white/90 xl:flex">
+                {guardDevices.filter((d) => d.online).length}/{guardDevices.length} online • {incidents.length} incidents
+              </span>
+              <button
+                onClick={toggleTheme}
+                className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/25"
+                aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+                title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              >
+                {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">{theme === "dark" ? "Light" : "Dark"}</span>
+              </button>
+              <button
+                onClick={() => setPaletteOpen(true)}
+                className="flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/25"
+                aria-label="Open command palette"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Search</span>
+                <kbd className="hidden rounded-full bg-white/15 px-1.5 py-0.5 text-[9px] text-white/80 sm:inline">
+                  Ctrl K
+                </kbd>
+              </button>
+              <button
+                onClick={() => loadAllData(token)}
+                disabled={loading}
+                className="btn-primary px-4 py-1.5 text-xs disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+            </div>
           </div>
         </header>
+
+        {autopilotNotice && (
+          <div className="mb-4 rounded-xl border border-[#5F7562]/30 bg-[#5F7562]/[0.08] px-4 py-2.5 text-xs text-[#4E6351]">
+            {autopilotNotice}
+          </div>
+        )}
+        {autopilotError && (
+          <div className="mb-4 rounded-xl border border-[#B94444]/30 bg-[#B94444]/10 px-4 py-2.5 text-xs text-[#9E3B3B]">
+            {autopilotError}
+          </div>
+        )}
+
+        {isAdmin && autopilotStatus?.armed && (
+          <AutopilotHUD
+            status={autopilotStatus}
+            focus={navItems.find((n) => n.id === tab)?.label ?? "Overview"}
+            paused={autopilotPaused}
+            busy={autopilotBusy}
+            onDisarm={toggleAutopilot}
+          />
+        )}
 
         <div className="mb-5 flex gap-2 overflow-x-auto md:hidden">
           {navItems.map((item) => (
@@ -986,7 +1403,7 @@ export default function AdminDashboardPage() {
               key={item.id}
               onClick={() => setTab(item.id)}
               className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs ${
-                tab === item.id ? "bg-[#34D399] font-semibold text-[#04110D]" : "bg-[#0E1626] text-[#94A3B8]"
+                tab === item.id ? "bg-[#5F7562] font-semibold text-[#FAFBF9]" : "bg-white/75 text-[#5F6862]"
               }`}
             >
               {item.label}
@@ -995,7 +1412,7 @@ export default function AdminDashboardPage() {
         </div>
 
         {error && (
-          <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+          <div className="mb-6 rounded-xl border border-red-500/30 bg-[#B94444]/10 p-4 text-sm text-[#8C2F2F]">
             {error}
           </div>
         )}
@@ -1018,214 +1435,340 @@ export default function AdminDashboardPage() {
         )}
 
         {tab === "command" && (
-          <CommandCenter
-            incidents={incidents}
-            guardDevices={guardDevices}
-            guardEvents={guardEvents}
-            caseFiles={caseFiles}
-            monitoring={monitoring}
-            liveMap={liveMap}
-            commands={commands}
-            token={token}
-            onOpenIncident={selectIncident}
-            onOpenCaseFile={openCaseFile}
-            onNavigate={setTab}
-            onRefresh={() => loadAllData(token)}
-          />
+          <div className="space-y-6">
+            <CommandCenter
+              incidents={incidents}
+              guardDevices={guardDevices}
+              guardEvents={guardEvents}
+              caseFiles={caseFiles}
+              monitoring={monitoring}
+              liveMap={liveMap}
+              commands={commands}
+              token={token}
+              onOpenIncident={selectIncident}
+              onOpenCaseFile={openCaseFile}
+              onNavigate={setTab}
+              onRefresh={() => loadAllData(token)}
+            />
+            <AutopilotPanel
+              token={token}
+              isAdmin={isAdmin}
+              status={autopilotStatus}
+              busy={autopilotBusy}
+              onToggleArm={toggleAutopilot}
+              onRefresh={() => {
+                void refreshAutopilotStatus(token);
+              }}
+            />
+          </div>
         )}
 
         {tab === "incidents" && (
           <div className="space-y-6">
-            <div className="grid gap-6 lg:grid-cols-3">
-              <div className="space-y-3 lg:col-span-2">
-              {incidents.length === 0 ? (
-                <div className="panel p-8 text-center text-sm text-[#94A3B8]">
-                  No incidents in the database yet.
+            <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_1fr]">
+              <section className="panel p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-sm font-semibold">
+                    <FileWarning className="h-4 w-4 text-[#4E6351]" /> Incident queue
+                  </h2>
+                  <span className="badge">{incidentQueue.length} shown</span>
                 </div>
-              ) : (
-                incidents.map((inc) => (
-                  <button
-                    key={inc.id}
-                    onClick={() => selectIncident(inc)}
-                    className={`w-full rounded-2xl border p-4 text-left transition ${
-                      selectedIncident?.id === inc.id
-                        ? "border-[#34D399] bg-[#34D399]/[0.06]"
-                        : "border-white/[0.06] bg-[#0E1626] hover:border-white/[0.12]"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-[#F8FAFC]">{inc.title}</span>
-                      <span className="rounded-full bg-[#34D399]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#34D399]">
-                        {inc.status}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-[#94A3B8]">
-                      {inc.category} •{" "}
-                      {inc.device_name ||
-                        `${inc.device_brand || "Device N/A"} ${inc.device_model || ""}`.trim()}{" "}
-                      • IMEI: {inc.imei_masked || "Not provided"}
-                    </p>
-                    {inc.case_file_status && (
-                      <p className="mt-1 text-[11px] text-[#34D399]">
-                        GD draft: {inc.case_file_status.replace(/_/g, " ")}
-                      </p>
-                    )}
-                    {inc.missing_fields.length > 0 && (
-                      <p className="mt-2 text-[11px] text-amber-400">
-                        Missing: {inc.missing_fields.join(", ")}
-                      </p>
-                    )}
-                  </button>
-                ))
-              )}
-            </div>
 
-            <div className="panel p-5">
-              {selectedIncident ? (
-                <form onSubmit={submitReview} className="space-y-4">
-                  <h2 className="text-base font-semibold">Internal Review Decision</h2>
-                  <p className="text-xs text-[#94A3B8]">{selectedIncident.title}</p>
-                  <button
-                    type="button"
-                    onClick={() => openCaseFile(selectedIncident.id)}
-                    className="flex items-center gap-2 rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-3 py-1.5 text-xs font-medium text-[#34D399] hover:bg-[#34D399]/20"
-                  >
-                    <FileText className="h-3.5 w-3.5" /> Open case file
-                  </button>
+                <div className="relative mt-3">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#78817B]" />
+                  <input
+                    value={incidentQuery}
+                    onChange={(e) => setIncidentQuery(e.target.value)}
+                    placeholder="Search incidents, devices, IMEI…"
+                    className="field w-full py-2 pl-9 pr-3 text-xs"
+                  />
+                </div>
 
-                  <div className="panel-soft p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 text-xs font-semibold text-[#34D399]">
-                        <Sparkles className="h-3.5 w-3.5" /> AI review assist
-                      </span>
-                      <span className="badge">grounded</span>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["all", "All", incidentCounts.all],
+                      ["active", "Active", incidentCounts.active],
+                      ["review", "Review", incidentCounts.review],
+                      ["closed", "Closed", incidentCounts.closed],
+                    ] as const
+                  ).map(([value, label, count]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setIncidentFilter(value)}
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition ${
+                        incidentFilter === value
+                          ? "bg-[#5F7562] text-white shadow-sm"
+                          : "bg-white/55 text-[#5F6862] hover:bg-white/80"
+                      }`}
+                    >
+                      {label} <span className="opacity-70">{count}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-3 space-y-2 xl:max-h-[calc(100vh-360px)] xl:overflow-y-auto xl:pr-1">
+                  {incidentQueue.length === 0 ? (
+                    <div className="rounded-xl border border-[#1F2421]/[0.08] bg-white/45 p-6 text-center text-xs text-[#78817B]">
+                      No incidents match this filter.
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={runAiAssessment}
-                        disabled={aiAssessmentBusy}
-                        className="btn-ghost px-2.5 py-1.5 text-[10px] text-[#22D3EE] disabled:opacity-50"
-                      >
-                        {aiAssessmentBusy ? "Assessing..." : "Assess readiness"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={generateAiSummary}
-                        disabled={aiSummaryBusy}
-                        className="btn-ghost px-2.5 py-1.5 text-[10px] text-[#A78BFA] disabled:opacity-50"
-                      >
-                        {aiSummaryBusy ? "Summarising..." : "Generate summary"}
-                      </button>
-                    </div>
-                    {aiAssessmentError && (
-                      <p className="mt-2 text-[10px] text-[#FB7185]">{aiAssessmentError}</p>
-                    )}
-                    {aiSummaryNotice && (
-                      <p className="mt-2 text-[10px] text-[#94A3B8]">{aiSummaryNotice}</p>
-                    )}
-                    {aiAssessment && (
-                      <div className="mt-3 space-y-2">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-[#94A3B8]">GD readiness</span>
-                          <span className="font-semibold text-[#F8FAFC]">
-                            {aiAssessment.gd_readiness_score}/100
+                  ) : (
+                    incidentQueue.map((inc) => {
+                      const tone = incidentTone(inc.status);
+                      const isActive = selectedIncident?.id === inc.id;
+                      return (
+                        <div
+                          key={inc.id}
+                          className={`flex items-stretch rounded-xl border transition ${
+                            isActive
+                              ? "border-[#5F7562] bg-[#5F7562]/[0.10]"
+                              : "border-[#1F2421]/[0.08] bg-white/60 hover:border-[#1F2421]/[0.14]"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => selectIncident(inc)}
+                            className="min-w-0 flex-1 rounded-l-xl p-3 text-left"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ background: tone.color }}
+                              />
+                              <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#1F2421]">
+                                {inc.title}
+                              </span>
+                              <span
+                                className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                style={{ color: tone.color, background: tone.bg }}
+                              >
+                                {tone.label}
+                              </span>
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 pl-4 text-[10px] text-[#78817B]">
+                              <span>{inc.category.replace(/_/g, " ")}</span>
+                              <span>
+                                {inc.device_name ||
+                                  `${inc.device_brand || ""} ${inc.device_model || ""}`.trim() ||
+                                  "No device"}
+                              </span>
+                              <span>{relativeAge(inc.occurred_at)}</span>
+                              {inc.missing_fields.length > 0 && (
+                                <span className="rounded bg-[#B58A42]/10 px-1.5 py-0.5 text-[#8C6226]">
+                                  {inc.missing_fields.length} missing
+                                </span>
+                              )}
+                              {!inc.has_case_file && (
+                                <span className="rounded bg-[#B8764C]/10 px-1.5 py-0.5 text-[#9A5B34]">
+                                  No GD
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openCaseFile(inc.id)}
+                            title={inc.has_case_file ? "Open GD case file" : "Create GD case file"}
+                            className={`m-1.5 grid w-9 shrink-0 place-items-center self-start rounded-lg border transition ${
+                              inc.has_case_file
+                                ? "border-[#5F7562]/30 bg-[#5F7562]/12 text-[#4E6351] hover:bg-[#5F7562]/20"
+                                : "border-dashed border-[#1F2421]/[0.14] text-[#78817B] hover:border-[#5F7562]/35 hover:text-[#4E6351]"
+                            }`}
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </section>
+
+              <div className="panel p-5 xl:sticky xl:top-24">
+                {selectedIncident ? (
+                  <div>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="truncate text-base font-semibold">
+                            {selectedIncident.title}
+                          </h2>
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                            style={{
+                              color: incidentTone(selectedIncident.status).color,
+                              background: incidentTone(selectedIncident.status).bg,
+                            }}
+                          >
+                            {incidentTone(selectedIncident.status).label}
                           </span>
                         </div>
-                        <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
-                          <div
-                            className="bar-grow h-full rounded-full bg-gradient-to-r from-[#34D399] to-[#22D3EE]"
-                            style={{ width: `${aiAssessment.gd_readiness_score}%` }}
-                          />
-                        </div>
-                        {aiAssessment.observed_signals.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {aiAssessment.observed_signals.slice(0, 3).map((signal) => (
-                              <span
-                                key={signal}
-                                className="rounded-full bg-[#34D399]/10 px-2 py-0.5 text-[9px] text-[#34D399]"
-                              >
-                                {signal}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {aiAssessment.missing_information.length > 0 && (
-                          <div>
-                            <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#FBBF24]">
-                              Missing for filing
-                            </p>
-                            <ul className="mt-1 space-y-0.5 text-[10px] text-[#CBD5E1]">
-                              {aiAssessment.missing_information.slice(0, 3).map((item) => (
-                                <li key={item}>• {item}</li>
-                              ))}
-                            </ul>
-                          </div>
-                        )}
-                        <p className="rounded-lg bg-[#22D3EE]/[0.06] p-2 text-[10px] text-[#A5F3FC]">
-                          {aiAssessment.recommended_next_action}
+                        <p className="mt-0.5 text-[11px] text-[#78817B]">
+                          {selectedIncident.category.replace(/_/g, " ")} •{" "}
+                          {selectedIncident.device_name || "No device"} •{" "}
+                          {relativeAge(selectedIncident.occurred_at)}
                         </p>
-                        <p className="text-[9px] text-[#64748B]">
-                          {aiAssessment.uncertainty_notice}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openCaseFile(selectedIncident.id)}
+                          className="btn-ghost px-2.5 py-1.5 text-[10px]"
+                        >
+                          <FileText className="h-3 w-3" /> Case file
+                        </button>
+                        <button
+                          type="button"
+                          onClick={runAiAssessment}
+                          disabled={aiAssessmentBusy}
+                          className="btn-ghost px-2.5 py-1.5 text-[10px] disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          {aiAssessmentBusy ? "Assessing…" : "Assess"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={generateAiSummary}
+                          disabled={aiSummaryBusy}
+                          className="btn-ghost px-2.5 py-1.5 text-[10px] disabled:opacity-50"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          {aiSummaryBusy ? "Summarising…" : "Summary"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 rounded-xl border border-[#1F2421]/[0.07] bg-white/55 p-3">
+                      {aiAssessment ? (
+                        <div>
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-[#5F6862]">GD readiness</span>
+                            <span className="font-semibold text-[#1F2421]">
+                              {aiAssessment.gd_readiness_score}/100
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#1F2421]/[0.06]">
+                            <div
+                              className="bar-grow h-full rounded-full bg-[#5F7562]"
+                              style={{ width: `${aiAssessment.gd_readiness_score}%` }}
+                            />
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {aiAssessment.missing_information.length === 0 ? (
+                              <span className="rounded-full bg-[#5F7562]/10 px-2 py-0.5 text-[9px] font-medium text-[#4E6351]">
+                                No missing filing information
+                              </span>
+                            ) : (
+                              <>
+                                <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#8C6226]">
+                                  Missing
+                                </span>
+                                {aiAssessment.missing_information.slice(0, 3).map((item) => (
+                                  <span
+                                    key={item}
+                                    className="rounded-full bg-[#B58A42]/10 px-2 py-0.5 text-[9px] text-[#8C6226]"
+                                  >
+                                    {item}
+                                  </span>
+                                ))}
+                                {aiAssessment.missing_information.length > 3 && (
+                                  <span className="text-[9px] font-medium text-[#8C6226]">
+                                    +{aiAssessment.missing_information.length - 3} more
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                          <p className="mt-2 text-[10px] font-medium text-[#4E6351]">
+                            {aiAssessment.recommended_next_action}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-[10px] text-[#78817B]">
+                          {aiAssessmentBusy
+                            ? "Assessing readiness…"
+                            : "No readiness check yet — press Assess for the score and missing filing info."}
+                        </p>
+                      )}
+                      {aiAssessmentError && (
+                        <p className="mt-2 text-[10px] text-[#9E3B3B]">{aiAssessmentError}</p>
+                      )}
+                    </div>
+
+                    {selectedIncident.ai_summary && (
+                      <div className="mt-2 rounded-xl border border-[#1F2421]/[0.07] bg-white/55 p-3">
+                        <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#4E6351]">
+                          AI summary
+                        </p>
+                        <p className="mt-1 max-h-24 overflow-y-auto text-[11px] leading-relaxed text-[#2C322E]">
+                          {selectedIncident.ai_summary}
                         </p>
                       </div>
                     )}
-                  </div>
+                    {aiSummaryNotice && (
+                      <p className="mt-2 text-[10px] text-[#78817B]">{aiSummaryNotice}</p>
+                    )}
 
-                  {selectedIncident.ai_summary && (
-                    <div className="rounded-xl bg-[#0B1220] p-3 text-xs text-[#CBD5E1]">
-                      <span className="mb-1 block font-semibold text-[#34D399]">AI Summary</span>
-                      {selectedIncident.ai_summary}
-                    </div>
-                  )}
-                  <div>
-                    <label className="mb-1 block text-xs text-[#94A3B8]">Decision</label>
-                    <select
-                      value={reviewDecision}
-                      onChange={(e) => setReviewDecision(e.target.value)}
-                      disabled={allowedReviewDecisions(selectedIncident.status).length === 0}
-                      className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2.5 text-sm disabled:opacity-50"
-                    >
-                      {allowedReviewDecisions(selectedIncident.status).length === 0 ? (
-                        <option value="">No further review transitions</option>
-                      ) : (
-                        allowedReviewDecisions(selectedIncident.status).map((decision) => (
-                          <option key={decision} value={decision}>
-                            {REVIEW_DECISION_LABELS[decision] ?? decision}
-                          </option>
-                        ))
-                      )}
-                    </select>
+                    <form onSubmit={submitReview} className="mt-4 space-y-3">
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                          Decision
+                        </p>
+                        {allowedReviewDecisions(selectedIncident.status).length === 0 ? (
+                          <p className="mt-1.5 rounded-lg border border-[#1F2421]/[0.08] bg-white/55 px-2.5 py-2 text-[11px] text-[#78817B]">
+                            No further review transitions for this status.
+                          </p>
+                        ) : (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {allowedReviewDecisions(selectedIncident.status).map((decision) => (
+                              <button
+                                type="button"
+                                key={decision}
+                                onClick={() => setReviewDecision(decision)}
+                                className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                                  reviewDecision === decision
+                                    ? "border-[#5F7562] bg-[#5F7562] text-[#FAFBF9]"
+                                    : "border-[#1F2421]/[0.09] bg-white/60 text-[#5F6862] hover:border-[#5F7562]/35 hover:text-[#1F2421]"
+                                }`}
+                              >
+                                {REVIEW_DECISION_LABELS[decision] ?? decision}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <textarea
+                        value={reviewNotes}
+                        onChange={(e) => setReviewNotes(e.target.value)}
+                        required
+                        rows={2}
+                        placeholder="Reason or guidance for the owner (required)…"
+                        className="w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/65 p-2.5 text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={
+                          reviewBusy ||
+                          allowedReviewDecisions(selectedIncident.status).length === 0 ||
+                          !reviewNotes.trim()
+                        }
+                        className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#5F7562] py-2 text-xs font-semibold text-[#FAFBF9] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {reviewBusy ? "Saving…" : "Save decision"}
+                      </button>
+                    </form>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs text-[#94A3B8]">Reviewer Notes</label>
-                    <textarea
-                      value={reviewNotes}
-                      onChange={(e) => setReviewNotes(e.target.value)}
-                      required
-                      rows={3}
-                      placeholder="Guidance or correction requested..."
-                      className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] p-3 text-sm"
-                    />
+                ) : (
+                  <div className="py-6 text-center">
+                    <FileWarning className="mx-auto h-6 w-6 text-[#78817B]" />
+                    <p className="mt-2 text-xs font-medium text-[#1F2421]">Select an incident</p>
+                    <p className="mt-0.5 text-[10px] text-[#78817B]">
+                      Pick a row to review, assess readiness, and record a decision.
+                    </p>
                   </div>
-                  <button
-                    type="submit"
-                    disabled={
-                      reviewBusy ||
-                      allowedReviewDecisions(selectedIncident.status).length === 0 ||
-                      !reviewNotes.trim()
-                    }
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#34D399] py-2.5 text-sm font-semibold text-[#04110D] disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    {reviewBusy ? "Saving..." : "Save Review Decision"}
-                  </button>
-                </form>
-              ) : (
-                <p className="text-xs text-[#94A3B8]">
-                  Select an incident from the queue to inspect AI summary, missing fields, and record a review decision.
-                </p>
-              )}
+                )}
               </div>
             </div>
             {selectedIncident && (
@@ -1241,11 +1784,11 @@ export default function AdminDashboardPage() {
         {tab === "users" && (
           <div className="panel p-5">
             {users.length === 0 ? (
-              <p className="text-sm text-[#94A3B8]">Admin role required to view user directory.</p>
+              <p className="text-sm text-[#5F6862]">Admin role required to view user directory.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-white/[0.06] text-[#94A3B8]">
+                  <thead className="border-b border-[#1F2421]/[0.08] text-[#5F6862]">
                     <tr>
                       <th className="py-2">Name</th>
                       <th className="py-2">Email</th>
@@ -1258,9 +1801,9 @@ export default function AdminDashboardPage() {
                     {users.map((u) => (
                       <tr key={u.id}>
                         <td className="py-3 font-medium">{u.full_name}</td>
-                        <td className="py-3 text-[#94A3B8]">{u.email}</td>
+                        <td className="py-3 text-[#5F6862]">{u.email}</td>
                         <td className="py-3">
-                          <span className="rounded bg-[#202020] px-2 py-0.5 text-[#34D399]">
+                          <span className="rounded bg-white/70 px-2 py-0.5 text-[#4E6351]">
                             {u.role}
                           </span>
                         </td>
@@ -1271,7 +1814,7 @@ export default function AdminDashboardPage() {
                             onChange={(e) =>
                               updateUserRole(u.id, e.target.value as "user" | "reviewer" | "admin")
                             }
-                            className="rounded-lg border border-white/[0.06] bg-[#0B1220] px-2 py-1 text-xs"
+                            className="rounded-lg border border-[#1F2421]/[0.08] bg-white/65 px-2 py-1 text-xs"
                           >
                             <option value="user">user</option>
                             <option value="reviewer">reviewer</option>
@@ -1297,7 +1840,7 @@ export default function AdminDashboardPage() {
                 >
                   <div>
                     <p className="text-sm font-semibold">{doc.title}</p>
-                    <p className="text-xs text-[#94A3B8]">
+                    <p className="text-xs text-[#5F6862]">
                       {doc.publisher} • Verified {doc.last_verified} • {doc.jurisdiction}
                     </p>
                   </div>
@@ -1305,7 +1848,7 @@ export default function AdminDashboardPage() {
                     <div className="flex gap-2">
                       <button
                         onClick={() => reindexDoc(doc.id)}
-                        className="rounded-lg border border-white/[0.06] bg-[#202020] px-3 py-1.5 text-xs hover:border-[#34D399]"
+                        className="rounded-lg border border-[#1F2421]/[0.08] bg-white/70 px-3 py-1.5 text-xs hover:border-[#5F7562]"
                       >
                         Re-index
                       </button>
@@ -1313,8 +1856,8 @@ export default function AdminDashboardPage() {
                         onClick={() => toggleDoc(doc.id)}
                         className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
                           doc.is_active
-                            ? "bg-[#34D399]/15 text-[#34D399]"
-                            : "bg-red-500/15 text-red-400"
+                            ? "bg-[#5F7562]/15 text-[#4E6351]"
+                            : "bg-[#B94444]/12 text-[#9E3B3B]"
                         }`}
                       >
                         {doc.is_active ? "Active" : "Disabled"}
@@ -1335,28 +1878,28 @@ export default function AdminDashboardPage() {
                   onChange={(e) => setNewDocId(e.target.value)}
                   placeholder="Doc ID (e.g. btrc_notice_08)"
                   required
-                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/65 px-3 py-2 text-xs"
                 />
                 <input
                   value={newDocTitle}
                   onChange={(e) => setNewDocTitle(e.target.value)}
                   placeholder="Document Title"
                   required
-                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/65 px-3 py-2 text-xs"
                 />
                 <input
                   value={newDocPublisher}
                   onChange={(e) => setNewDocPublisher(e.target.value)}
                   placeholder="Official Publisher"
                   required
-                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/65 px-3 py-2 text-xs"
                 />
                 <input
                   value={newDocUrl}
                   onChange={(e) => setNewDocUrl(e.target.value)}
                   placeholder="https://..."
                   required
-                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                  className="w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/65 px-3 py-2 text-xs"
                 />
                 <textarea
                   value={newDocContent}
@@ -1364,17 +1907,17 @@ export default function AdminDashboardPage() {
                   placeholder="Verified guidance text..."
                   rows={4}
                   required
-                  className="w-full rounded-xl border border-white/[0.06] bg-[#0B1220] p-3 text-xs"
+                  className="w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/65 p-3 text-xs"
                 />
                 <button
                   type="submit"
-                  className="w-full rounded-xl bg-[#34D399] py-2.5 text-xs font-semibold text-[#04110D]"
+                  className="w-full rounded-xl bg-[#5F7562] py-2.5 text-xs font-semibold text-[#FAFBF9]"
                 >
                   Ingest & Index Document
                 </button>
               </form>
             ) : (
-              <div className="panel h-fit p-5 text-xs leading-relaxed text-[#94A3B8]">
+              <div className="panel h-fit p-5 text-xs leading-relaxed text-[#5F6862]">
                 Reviewers have read-only access to the verified knowledge base.
                 Only admins can add, re-index, or disable sources.
               </div>
@@ -1386,7 +1929,7 @@ export default function AdminDashboardPage() {
           <div className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               {[
-                { label: "AI requests", value: monitoring.ai_stats.total_requests, tone: "text-[#34D399]" },
+                { label: "AI requests", value: monitoring.ai_stats.total_requests, tone: "text-[#4E6351]" },
                 {
                   label: "Fallback rate",
                   value: `${Math.round(
@@ -1394,13 +1937,13 @@ export default function AdminDashboardPage() {
                       Math.max(1, monitoring.ai_stats.total_requests)) *
                       100
                   )}%`,
-                  tone: "text-[#FBBF24]",
+                  tone: "text-[#8C6226]",
                 },
-                { label: "Avg latency", value: `${monitoring.ai_stats.avg_latency_ms} ms`, tone: "text-[#22D3EE]" },
-                { label: "Tokens used", value: monitoring.ai_stats.total_tokens, tone: "text-[#A78BFA]" },
+                { label: "Avg latency", value: `${monitoring.ai_stats.avg_latency_ms} ms`, tone: "text-[#6A7058]" },
+                { label: "Tokens used", value: monitoring.ai_stats.total_tokens, tone: "text-[#6A7058]" },
               ].map((kpi) => (
                 <div key={kpi.label} className="stat-card p-5">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#64748B]">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#78817B]">
                     {kpi.label}
                   </p>
                   <p className={`mt-2 text-3xl font-semibold ${kpi.tone}`}>{kpi.value}</p>
@@ -1435,20 +1978,20 @@ export default function AdminDashboardPage() {
                   ].map((provider) => (
                     <div
                       key={provider.name}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-[#1F2421]/[0.08] bg-white/45 p-3"
                     >
                       <div>
-                        <p className="font-medium text-[#F8FAFC]">
+                        <p className="font-medium text-[#1F2421]">
                           {provider.name}{" "}
-                          <span className="text-[10px] text-[#64748B]">({provider.role})</span>
+                          <span className="text-[10px] text-[#78817B]">({provider.role})</span>
                         </p>
-                        <p className="mt-0.5 font-mono text-[10px] text-[#64748B]">{provider.model}</p>
+                        <p className="mt-0.5 font-mono text-[10px] text-[#78817B]">{provider.model}</p>
                       </div>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] ${
                           provider.ready
-                            ? "bg-[#34D399]/15 text-[#34D399]"
-                            : "bg-[#FBBF24]/10 text-[#FBBF24]"
+                            ? "bg-[#5F7562]/15 text-[#4E6351]"
+                            : "bg-[#B58A42]/10 text-[#8C6226]"
                         }`}
                       >
                         {provider.ready ? "configured" : "no key"}
@@ -1457,15 +2000,15 @@ export default function AdminDashboardPage() {
                   ))}
                 </div>
                 <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-xl bg-white/[0.03] p-3">
-                    <p className="text-[10px] uppercase tracking-[0.14em] text-[#64748B]">Requests</p>
-                    <p className="mt-1 text-lg font-semibold text-[#F8FAFC]">
+                  <div className="rounded-xl bg-white/50 p-3">
+                    <p className="text-[10px] uppercase tracking-[0.14em] text-[#78817B]">Requests</p>
+                    <p className="mt-1 text-lg font-semibold text-[#1F2421]">
                       {monitoring.ai_stats.total_requests}
                     </p>
                   </div>
-                  <div className="rounded-xl bg-white/[0.03] p-3">
-                    <p className="text-[10px] uppercase tracking-[0.14em] text-[#64748B]">Fallbacks</p>
-                    <p className="mt-1 text-lg font-semibold text-[#FBBF24]">
+                  <div className="rounded-xl bg-white/50 p-3">
+                    <p className="text-[10px] uppercase tracking-[0.14em] text-[#78817B]">Fallbacks</p>
+                    <p className="mt-1 text-lg font-semibold text-[#8C6226]">
                       {monitoring.ai_stats.fallback_requests}
                     </p>
                   </div>
@@ -1477,7 +2020,7 @@ export default function AdminDashboardPage() {
                   <h2 className="text-sm font-semibold">ML inference</h2>
                   <span className="badge">{monitoring.ml_stats.models_loaded ? "loaded" : "offline"}</span>
                 </div>
-                <p className="font-mono text-[11px] text-[#34D399]">
+                <p className="font-mono text-[11px] text-[#4E6351]">
                   {monitoring.ml_stats.model_version}
                 </p>
                 <div className="mt-4 space-y-2 text-xs">
@@ -1488,10 +2031,10 @@ export default function AdminDashboardPage() {
                   ].map(([label, value]) => (
                     <div
                       key={String(label)}
-                      className="flex items-center justify-between rounded-xl bg-white/[0.03] px-3 py-2"
+                      className="flex items-center justify-between rounded-xl bg-white/50 px-3 py-2"
                     >
-                      <span className="text-[#94A3B8]">{label}</span>
-                      <span className="font-medium text-[#F8FAFC]">{value}</span>
+                      <span className="text-[#5F6862]">{label}</span>
+                      <span className="font-medium text-[#1F2421]">{value}</span>
                     </div>
                   ))}
                 </div>
@@ -1502,7 +2045,7 @@ export default function AdminDashboardPage() {
               <div className="panel p-5">
                 <h2 className="mb-3 text-sm font-semibold">Feature breakdown</h2>
                 {Object.keys(monitoring.feature_breakdown || {}).length === 0 ? (
-                  <p className="text-xs text-[#64748B]">No AI calls recorded yet.</p>
+                  <p className="text-xs text-[#78817B]">No AI calls recorded yet.</p>
                 ) : (
                   <div className="space-y-3">
                     {Object.entries(monitoring.feature_breakdown || {})
@@ -1515,12 +2058,12 @@ export default function AdminDashboardPage() {
                         return (
                           <div key={feature}>
                             <div className="mb-1 flex justify-between text-[11px]">
-                              <span className="text-[#CBD5E1]">{feature.replaceAll("_", " ")}</span>
-                              <span className="text-[#94A3B8]">{count}</span>
+                              <span className="text-[#2C322E]">{feature.replaceAll("_", " ")}</span>
+                              <span className="text-[#5F6862]">{count}</span>
                             </div>
-                            <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                            <div className="h-1.5 overflow-hidden rounded-full bg-[#1F2421]/[0.05]">
                               <div
-                                className="bar-grow h-full rounded-full bg-gradient-to-r from-[#34D399] to-[#22D3EE]"
+                                className="bar-grow h-full rounded-full bg-[#5F7562]"
                                 style={{ width: `${Math.round((count / Math.max(1, max)) * 100)}%` }}
                               />
                             </div>
@@ -1534,16 +2077,16 @@ export default function AdminDashboardPage() {
               <div className="panel p-5">
                 <h2 className="mb-3 text-sm font-semibold">Provider breakdown</h2>
                 {Object.keys(monitoring.provider_breakdown || {}).length === 0 ? (
-                  <p className="text-xs text-[#64748B]">No provider calls recorded yet.</p>
+                  <p className="text-xs text-[#78817B]">No provider calls recorded yet.</p>
                 ) : (
                   <div className="space-y-2">
                     {Object.entries(monitoring.provider_breakdown || {}).map(([provider, count]) => (
                       <div
                         key={provider}
-                        className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs"
+                        className="flex items-center justify-between rounded-xl border border-[#1F2421]/[0.08] bg-white/45 px-3 py-2 text-xs"
                       >
-                        <span className="text-[#CBD5E1]">{provider}</span>
-                        <span className="rounded-full bg-[#22D3EE]/10 px-2 py-0.5 text-[#22D3EE]">
+                        <span className="text-[#2C322E]">{provider}</span>
+                        <span className="rounded-full bg-[#7A8569]/10 px-2 py-0.5 text-[#6A7058]">
                           {count}
                         </span>
                       </div>
@@ -1554,18 +2097,18 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="panel overflow-hidden">
-              <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4">
+              <div className="flex items-center justify-between border-b border-[#1F2421]/[0.08] px-5 py-4">
                 <h2 className="text-sm font-semibold">Recent AI interactions</h2>
-                <span className="text-[10px] text-[#64748B]">latest 20</span>
+                <span className="text-[10px] text-[#78817B]">latest 20</span>
               </div>
               {(monitoring.recent_interactions || []).length === 0 ? (
-                <p className="px-5 py-6 text-xs text-[#64748B]">
+                <p className="px-5 py-6 text-xs text-[#78817B]">
                   No AI interactions yet. Use the Copilot or run an incident assessment to generate telemetry.
                 </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-white/[0.02] text-[10px] uppercase tracking-[0.12em] text-[#64748B]">
+                    <thead className="bg-white/45 text-[10px] uppercase tracking-[0.12em] text-[#78817B]">
                       <tr>
                         <th className="px-4 py-2.5">Feature</th>
                         <th className="px-4 py-2.5">Provider</th>
@@ -1578,12 +2121,12 @@ export default function AdminDashboardPage() {
                     </thead>
                     <tbody className="divide-y divide-white/[0.06]">
                       {(monitoring.recent_interactions || []).map((interaction) => (
-                        <tr key={interaction.id} className="text-[#CBD5E1]">
-                          <td className="px-4 py-2.5 font-medium text-[#F8FAFC]">
+                        <tr key={interaction.id} className="text-[#2C322E]">
+                          <td className="px-4 py-2.5 font-medium text-[#1F2421]">
                             {interaction.feature.replaceAll("_", " ")}
                           </td>
                           <td className="px-4 py-2.5">{interaction.provider}</td>
-                          <td className="px-4 py-2.5 font-mono text-[10px] text-[#64748B]">
+                          <td className="px-4 py-2.5 font-mono text-[10px] text-[#78817B]">
                             {interaction.model_name}
                           </td>
                           <td className="px-4 py-2.5">{interaction.latency_ms} ms</td>
@@ -1594,16 +2137,16 @@ export default function AdminDashboardPage() {
                             <span
                               className={`rounded-full px-2 py-0.5 text-[10px] ${
                                 interaction.status === "success"
-                                  ? "bg-[#34D399]/15 text-[#34D399]"
+                                  ? "bg-[#5F7562]/15 text-[#4E6351]"
                                   : interaction.used_fallback
-                                    ? "bg-[#FBBF24]/10 text-[#FBBF24]"
-                                    : "bg-[#FB7185]/10 text-[#FDA4AF]"
+                                    ? "bg-[#B58A42]/10 text-[#8C6226]"
+                                    : "bg-[#B55858]/10 text-[#8C2F2F]"
                               }`}
                             >
                               {interaction.used_fallback ? "fallback" : interaction.status}
                             </span>
                           </td>
-                          <td className="px-4 py-2.5 text-[10px] text-[#64748B]">
+                          <td className="px-4 py-2.5 text-[10px] text-[#78817B]">
                             {new Date(interaction.created_at).toLocaleString()}
                           </td>
                         </tr>
@@ -1619,247 +2162,403 @@ export default function AdminDashboardPage() {
         {tab === "guard" && (
           <div className="space-y-6">
             {guardDeviceNotice && (
-              <div className="rounded-xl border border-[#34D399]/30 bg-[#34D399]/10 p-4 text-sm text-[#34D399]">
+              <div className="rounded-xl border border-[#5F7562]/30 bg-[#5F7562]/10 p-4 text-sm text-[#4E6351]">
                 {guardDeviceNotice}
               </div>
             )}
-            <div className="grid gap-4 sm:grid-cols-4">
-              {[
-                { label: "Registered Devices", val: guardDevices.length },
-                { label: "Online (10 min)", val: guardDevices.filter((d) => d.online).length },
-                { label: "Lockdowns Active", val: guardDevices.filter((d) => d.lockdown_active).length },
-                {
-                  label: "Degraded Defence",
-                  val: guardDevices.filter((d) => d.armed && !d.accessibility_enabled).length,
-                },
-              ].map((kpi) => (
-                <div key={kpi.label} className="panel p-5">
-                  <p className="text-xs text-[#94A3B8]">{kpi.label}</p>
-                  <p className="mt-2 text-3xl font-bold text-[#34D399]">{kpi.val}</p>
+            <div className="panel p-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-semibold">Fleet</h2>
+                  <p className="mt-0.5 text-xs text-[#5F6862]">
+                    {guardFleet.online + guardFleet.lockdown} of {guardFleet.total} reachable
+                    {guardFleet.lockdown > 0 && (
+                      <>
+                        {" · "}
+                        <span className="font-medium text-[#9E3B3B]">
+                          {guardFleet.lockdown} in lockdown
+                        </span>
+                      </>
+                    )}
+                  </p>
                 </div>
-              ))}
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: "all" as const, label: "All", count: guardFleet.total },
+                    { id: "lockdown" as const, label: "Lockdown", count: guardFleet.lockdown },
+                    { id: "online" as const, label: "Online", count: guardFleet.online },
+                    { id: "offline" as const, label: "Offline", count: guardFleet.offline },
+                  ].map((view) => (
+                    <button
+                      key={view.id}
+                      type="button"
+                      onClick={() => setGuardView(view.id)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                        guardView === view.id
+                          ? "bg-[#1F2421] text-[#FCFCFA]"
+                          : "border border-[#1F2421]/[0.10] bg-white text-[#5F6862] hover:text-[#1F2421]"
+                      }`}
+                    >
+                      {view.label}{" "}
+                      <span className="font-mono tabular-nums">{view.count}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-4 flex h-1.5 w-full gap-[3px] overflow-hidden rounded-full">
+                {guardFleet.lockdown > 0 && (
+                  <span
+                    className="h-full rounded-full bg-[#B94444]"
+                    style={{
+                      width: `${(guardFleet.lockdown / Math.max(guardFleet.total, 1)) * 100}%`,
+                    }}
+                  />
+                )}
+                {guardFleet.online > 0 && (
+                  <span
+                    className="h-full rounded-full bg-[#5F7562]"
+                    style={{
+                      width: `${(guardFleet.online / Math.max(guardFleet.total, 1)) * 100}%`,
+                    }}
+                  />
+                )}
+                {guardFleet.offline > 0 && (
+                  <span
+                    className="h-full rounded-full bg-[#1F2421]/15"
+                    style={{
+                      width: `${(guardFleet.offline / Math.max(guardFleet.total, 1)) * 100}%`,
+                    }}
+                  />
+                )}
+              </div>
             </div>
 
             {guardDevices.length === 0 ? (
               <div className="panel p-8 text-center">
-                <p className="text-sm text-[#94A3B8]">
+                <p className="text-sm text-[#5F6862]">
                   No Guard heartbeats yet. Devices appear after an authorized app session syncs.
                 </p>
               </div>
+            ) : guardVisibleDevices.length === 0 ? (
+              <div className="panel p-8 text-center">
+                <p className="text-sm text-[#5F6862]">No devices in this view.</p>
+                <button
+                  type="button"
+                  onClick={() => setGuardView("all")}
+                  className="mt-2 text-xs font-medium text-[#4E6351] underline-offset-2 hover:underline"
+                >
+                  Show all devices
+                </button>
+              </div>
             ) : (
-              <div className="grid gap-4 lg:grid-cols-2">
-                {guardDevices.map((device) => {
-                  const capabilities = [
-                    { label: "Lock", ready: device.secure_lock },
-                    { label: "Admin", ready: device.device_admin },
-                    { label: "Power/Vol", ready: device.accessibility_enabled },
-                    { label: "Overlay", ready: device.overlay_enabled },
+              <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
+                {guardVisibleDevices.map((device) => {
+                  const controls = [
+                    {
+                      label: "Lock",
+                      ready: device.secure_lock,
+                      icon: <Lock className="h-3.5 w-3.5" />,
+                    },
+                    {
+                      label: "Admin",
+                      ready: device.device_admin,
+                      icon: <Shield className="h-3.5 w-3.5" />,
+                    },
+                    {
+                      label: "Power",
+                      ready: device.accessibility_enabled,
+                      icon: <Power className="h-3.5 w-3.5" />,
+                    },
+                    {
+                      label: "Overlay",
+                      ready: device.overlay_enabled,
+                      icon: <Layers className="h-3.5 w-3.5" />,
+                    },
                   ];
+                  const readyCount = controls.filter((control) => control.ready).length;
+                  const defenceFill =
+                    readyCount === 4
+                      ? "#5F7562"
+                      : readyCount === 0
+                        ? "#B94444"
+                        : "rgba(31,36,33,0.28)";
+                  const battery = device.battery_percent ?? null;
+                  const batteryFill = battery != null && battery <= 15 ? "#B94444" : "#5F7562";
+                  const seenLabel =
+                    device.seconds_since_seen != null
+                      ? `${Math.max(0, Math.floor(device.seconds_since_seen / 60))}m ago`
+                      : "never seen";
                   return (
-                    <div
+                    <article
                       key={device.id}
-                      className={`rounded-2xl border p-5 ${
+                      className={`rounded-2xl border p-4 ${
                         device.lockdown_active
-                          ? "border-red-500/50 bg-red-500/5"
-                          : "border-white/[0.06] bg-[#0E1626]"
+                          ? "border-[#B94444]/30 bg-[#B94444]/[0.04]"
+                          : "border-[#1F2421]/[0.10] bg-[#FCFCFA]"
                       }`}
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <p className="font-semibold text-[#F8FAFC]">
-                            {device.label || `${device.brand || ""} ${device.model || ""}`.trim() || "Android device"}
+                      <div className="flex items-start gap-3">
+                        <div
+                          className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${
+                            device.lockdown_active
+                              ? "border-[#B94444]/25 bg-[#B94444]/[0.06] text-[#B94444]"
+                              : "border-[#1F2421]/[0.08] bg-white text-[#2C322E]"
+                          }`}
+                          title={device.device_fingerprint}
+                        >
+                          <Smartphone className="h-5 w-5" strokeWidth={1.75} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-[#1F2421]">
+                            {device.label ||
+                              `${device.brand || ""} ${device.model || ""}`.trim() ||
+                              "Android device"}
                           </p>
-                          <p className="text-xs text-[#94A3B8]">
+                          <p className="mt-0.5 truncate text-[11px] text-[#5F6862]">
                             {device.user_name || device.user_email || device.user_id}
                           </p>
-                          <p className="mt-1 font-mono text-[11px] text-[#64748B]">
-                            {device.device_fingerprint.slice(0, 18)}...
-                          </p>
                         </div>
-                        <div className="flex flex-wrap gap-2">
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                              device.online
-                                ? "bg-[#34D399]/15 text-[#34D399]"
-                                : "bg-white/[0.06] text-[#94A3B8]"
-                            }`}
-                          >
-                            {device.online ? "Online" : "Offline"}
+                        {device.lockdown_active ? (
+                          <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#B94444]/12 px-2.5 py-1 text-[10px] font-semibold text-[#9E3B3B]">
+                            <Siren className="h-3 w-3" /> Lockdown
                           </span>
-                          {device.armed && (
-                            <span className="rounded-full bg-[#34D399]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#34D399]">
-                              Armed
+                        ) : !device.online ? (
+                          <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#1F2421]/[0.05] px-2.5 py-1 text-[10px] font-medium text-[#5F6862]">
+                            <WifiOff className="h-3 w-3" /> Offline
+                          </span>
+                        ) : device.armed ? (
+                          <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#5F7562]/12 px-2.5 py-1 text-[10px] font-medium text-[#4E6351]">
+                            <Shield className="h-3 w-3" /> Armed
+                          </span>
+                        ) : (
+                          <span className="flex shrink-0 items-center gap-1 rounded-full bg-[#1F2421]/[0.05] px-2.5 py-1 text-[10px] font-medium text-[#5F6862]">
+                            <Wifi className="h-3 w-3" /> Online
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-4 grid grid-cols-2 gap-4">
+                        <div>
+                          <div className="flex items-baseline justify-between">
+                            <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                              Defence
                             </span>
-                          )}
-                          {device.lockdown_active && (
-                            <span className="rounded-full bg-red-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-red-400">
-                              Lockdown active
+                            <span className="font-mono text-[11px] tabular-nums text-[#2C322E]">
+                              {readyCount}/4
                             </span>
-                          )}
+                          </div>
+                          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#1F2421]/[0.07]">
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${(readyCount / 4) * 100}%`,
+                                background: defenceFill,
+                              }}
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <div className="flex items-baseline justify-between">
+                            <span className="flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                              <BatteryMedium className="h-3 w-3" strokeWidth={1.75} />
+                              Battery
+                            </span>
+                            <span className="font-mono text-[11px] tabular-nums text-[#2C322E]">
+                              {battery != null ? `${battery}%` : "—"}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-[#1F2421]/[0.07]">
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${battery ?? 0}%`,
+                                background: batteryFill,
+                              }}
+                            />
+                          </div>
                         </div>
                       </div>
 
-                      <div className="mt-3 grid grid-cols-4 gap-2">
-                        {capabilities.map((cap) => (
-                          <div
-                            key={cap.label}
-                            className={`rounded-xl px-2 py-1.5 text-center text-[11px] ${
-                              cap.ready
-                                ? "bg-[#34D399]/10 text-[#34D399]"
-                                : "bg-[#0B1220] text-[#64748B]"
+                      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                          Controls
+                        </span>
+                        {controls.map((control) => (
+                          <span
+                            key={control.label}
+                            title={`${control.label}: ${control.ready ? "ready" : "missing"}`}
+                            className={`flex items-center gap-1 text-[10px] ${
+                              control.ready ? "text-[#4E6351]" : "text-[#A9AFA9]"
                             }`}
                           >
-                            {cap.label}
-                          </div>
+                            {control.icon}
+                            {control.label}
+                          </span>
                         ))}
                       </div>
 
-                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-[#94A3B8]">
-                        <span>Android {device.android_version || "?"}</span>
-                        <span>App {device.app_version || "?"}</span>
-                        <span>Battery {device.battery_percent != null ? `${device.battery_percent}%` : "?"}</span>
-                        <span>{device.network_type || "network ?"}</span>
-                        <span>SIM {device.sim_state || "?"}</span>
-                        <span>
-                          Seen{" "}
-                          {device.seconds_since_seen != null
-                            ? `${Math.max(0, Math.floor(device.seconds_since_seen / 60))}m ago`
-                            : "never"}
-                        </span>
-                      </div>
-
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                        <p className="text-[11px] text-[#64748B]">
-                          {device.pending_commands > 0
-                            ? `${device.pending_commands} command(s) queued`
-                            : "Monitoring only • privileged actions need local PIN"}
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#1F2421]/[0.07] pt-3">
+                        <p className="font-mono text-[10px] tabular-nums text-[#78817B]">
+                          {seenLabel} · v{device.app_version || "?"} · Android{" "}
+                          {device.android_version || "?"} · SIM {device.sim_state || "?"}
+                          {device.pending_commands > 0 && (
+                            <span className="text-[#4E6351]">
+                              {" "}
+                              · {device.pending_commands} queued
+                            </span>
+                          )}
                         </p>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex items-center gap-1.5">
                           <button
+                            type="button"
                             onClick={() => openCommandComposer(device.id, "request_checkin")}
-                            className="rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-3 py-1.5 text-xs font-medium text-[#34D399] hover:bg-[#34D399]/20"
+                            className="flex items-center gap-1 rounded-lg bg-[#5F7562] px-2.5 py-1.5 text-[11px] font-medium text-[#FAFBF9] transition hover:brightness-105"
                           >
-                            Request check-in
+                            <Send className="h-3 w-3" /> Check-in
                           </button>
                           {isAdmin && (
                             <button
+                              type="button"
                               onClick={() =>
                                 openCommandComposer(device.id, "request_location_ping")
                               }
-                              className="rounded-lg border border-[#60A5FA]/40 bg-[#60A5FA]/10 px-3 py-1.5 text-xs font-medium text-[#60A5FA] hover:bg-[#60A5FA]/20"
+                              className="flex items-center gap-1 rounded-lg border border-[#1F2421]/[0.10] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#2C322E] transition hover:border-[#5F7562]/40"
                             >
-                              Location ping
+                              <MapPin className="h-3 w-3" /> Location
                             </button>
                           )}
                           {isAdmin && (
                             <button
+                              type="button"
                               onClick={() => deleteGuardDevice(device)}
                               disabled={guardDeviceActionBusy === device.id}
-                              className="flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                              title="Remove device"
+                              className="grid h-7 w-7 place-items-center rounded-lg text-[#9E3B3B] transition hover:bg-[#B94444]/10 disabled:opacity-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
-                              {guardDeviceActionBusy === device.id ? "Removing..." : "Remove"}
                             </button>
                           )}
                         </div>
                       </div>
-                    </div>
+                    </article>
                   );
                 })}
               </div>
             )}
 
             <div className="panel p-5">
-              <div className="mb-4">
-                <h2 className="text-sm font-semibold">Guard Command Center</h2>
-                <p className="text-xs text-[#94A3B8]">
-                  Every command requires a reason and is audited. Check-ins are available to
-                  reviewers; location pings are admin-only and accepted while Guard is armed.
-                </p>
-              </div>
-              <form onSubmit={reviewGuardCommand} className="grid gap-3 lg:grid-cols-4">
-                <label className="block text-xs text-[#94A3B8]">
-                  Device
-                  <select
-                    value={commandDeviceId}
-                    onChange={(e) => setCommandDeviceId(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs text-[#F8FAFC]"
-                  >
-                    <option value="">Select device</option>
-                    {guardDevices.map((device) => (
-                      <option key={device.id} value={device.id}>
-                        {device.label || device.user_email || device.id.slice(0, 8)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="block text-xs text-[#94A3B8]">
-                  Command
-                  <select
-                    value={commandType}
-                    onChange={(e) => setCommandType(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs text-[#F8FAFC]"
-                  >
-                    <option value="request_checkin">Check-in request</option>
-                    {isAdmin && (
-                      <option value="request_location_ping">Location ping (admin only)</option>
-                    )}
-                  </select>
-                </label>
-                <label className="block text-xs text-[#94A3B8]">
-                  Expires in (minutes)
-                  <input
-                    type="number"
-                    min={1}
-                    max={1440}
-                    value={commandExpiry}
-                    onChange={(e) => setCommandExpiry(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs text-[#F8FAFC]"
-                  />
-                </label>
-                <label className="block text-xs text-[#94A3B8] lg:col-span-4">
-                  Reason (stored in command history and audit log)
-                  <textarea
-                    value={commandReason}
-                    onChange={(e) => setCommandReason(e.target.value)}
-                    rows={2}
-                    minLength={3}
-                    maxLength={500}
-                    required
-                    placeholder="Why is this command needed?"
-                    className="mt-1 w-full rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs text-[#F8FAFC]"
-                  />
-                </label>
-                <div className="flex flex-wrap items-center justify-between gap-3 lg:col-span-4">
-                  <p className="text-[11px] text-amber-400/80">
-                    Queued until the next device telemetry sync (up to 15 minutes).
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Commands</h2>
+                  <p className="text-xs text-[#5F6862]">
+                    Every command needs a reason and is audited. Check-ins are open to
+                    reviewers; location pings are admin-only and accepted while Guard is armed.
                   </p>
-                  <button
-                    type="submit"
-                    className="flex items-center gap-2 rounded-xl bg-[#34D399] px-4 py-2 text-xs font-semibold text-[#04110D] hover:brightness-105"
-                  >
-                    <Send className="h-3.5 w-3.5" /> Review command
-                  </button>
                 </div>
-              </form>
+                <button
+                  type="button"
+                  onClick={() => setCommandComposerOpen((open) => !open)}
+                  className="flex items-center gap-1.5 rounded-lg border border-[#1F2421]/[0.10] bg-white px-3 py-1.5 text-[11px] font-medium text-[#2C322E] transition hover:border-[#5F7562]/40"
+                >
+                  <ChevronRight
+                    className={`h-3.5 w-3.5 transition-transform ${
+                      commandComposerOpen ? "rotate-90" : ""
+                    }`}
+                  />
+                  {commandComposerOpen ? "Close composer" : "New command"}
+                </button>
+              </div>
+
+              {commandComposerOpen && (
+                <form
+                  id="guard-command-composer"
+                  onSubmit={reviewGuardCommand}
+                  className="mt-4 grid gap-3 rounded-xl border border-[#1F2421]/[0.07] bg-white/70 p-4 lg:grid-cols-3"
+                >
+                  <label className="block text-[11px] text-[#5F6862]">
+                    Device
+                    <select
+                      value={commandDeviceId}
+                      onChange={(e) => setCommandDeviceId(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs text-[#1F2421]"
+                    >
+                      <option value="">Select device</option>
+                      {guardDevices.map((device) => (
+                        <option key={device.id} value={device.id}>
+                          {device.label || device.user_email || device.id.slice(0, 8)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-[11px] text-[#5F6862]">
+                    Command
+                    <select
+                      value={commandType}
+                      onChange={(e) => setCommandType(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs text-[#1F2421]"
+                    >
+                      <option value="request_checkin">Check-in request</option>
+                      {isAdmin && (
+                        <option value="request_location_ping">Location ping (admin only)</option>
+                      )}
+                    </select>
+                  </label>
+                  <label className="block text-[11px] text-[#5F6862]">
+                    Expires in (minutes)
+                    <input
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={commandExpiry}
+                      onChange={(e) => setCommandExpiry(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs text-[#1F2421]"
+                    />
+                  </label>
+                  <label className="block text-[11px] text-[#5F6862] lg:col-span-3">
+                    Reason (stored in command history and audit log)
+                    <textarea
+                      value={commandReason}
+                      onChange={(e) => setCommandReason(e.target.value)}
+                      rows={2}
+                      minLength={3}
+                      maxLength={500}
+                      required
+                      placeholder="Why is this command needed?"
+                      className="mt-1 w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs text-[#1F2421]"
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center justify-between gap-3 lg:col-span-3">
+                    <p className="text-[10px] text-[#78817B]">
+                      Queued until the next device telemetry sync (up to 15 minutes).
+                    </p>
+                    <button
+                      type="submit"
+                      className="flex items-center gap-1.5 rounded-lg bg-[#5F7562] px-3 py-1.5 text-[11px] font-semibold text-[#FAFBF9] hover:brightness-105"
+                    >
+                      <Send className="h-3.5 w-3.5" /> Review command
+                    </button>
+                  </div>
+                </form>
+              )}
+
               {commandError && (
-                <p className="mt-3 rounded-lg bg-red-500/10 p-3 text-xs text-red-400">
+                <p className="mt-3 rounded-lg bg-[#B94444]/10 p-3 text-xs text-[#9E3B3B]">
                   {commandError}
                 </p>
               )}
               {commandNotice && (
-                <p className="mt-3 rounded-lg bg-[#34D399]/10 p-3 text-xs text-[#34D399]">
+                <p className="mt-3 rounded-lg bg-[#5F7562]/10 p-3 text-xs text-[#4E6351]">
                   {commandNotice}
                 </p>
               )}
 
               <div className="mt-5">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-[#F8FAFC]">Command history</h3>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-[#1F2421]">History</h3>
                   <select
                     value={commandStatusFilter}
                     onChange={(e) => setCommandStatusFilter(e.target.value)}
-                    className="rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-1.5 text-xs"
+                    className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-2.5 py-1.5 text-[11px]"
                   >
                     <option value="all">All statuses</option>
                     <option value="pending">Pending</option>
@@ -1871,64 +2570,67 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
                 {filteredCommands.length === 0 ? (
-                  <p className="text-xs text-[#94A3B8]">No commands queued yet.</p>
+                  <p className="text-xs text-[#5F6862]">No commands queued yet.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
-                      <thead className="border-b border-white/[0.06] text-[#94A3B8]">
+                      <thead className="border-b border-[#1F2421]/[0.08] text-[10px] uppercase tracking-[0.08em] text-[#78817B]">
                         <tr>
-                          <th className="py-2">Requested</th>
-                          <th className="py-2">Device</th>
-                          <th className="py-2">Command</th>
-                          <th className="py-2">Reason</th>
-                          <th className="py-2">Status</th>
-                          <th className="py-2">Delivery</th>
-                          <th className="py-2">Action</th>
+                          <th className="py-2 font-medium">Requested</th>
+                          <th className="py-2 font-medium">Device</th>
+                          <th className="py-2 font-medium">Command</th>
+                          <th className="py-2 font-medium">Reason</th>
+                          <th className="py-2 font-medium">Status</th>
+                          <th className="py-2 font-medium">Delivery</th>
+                          <th className="py-2 font-medium">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-white/[0.06]">
-                        {filteredCommands.map((command) => (
-                          <tr key={command.id}>
-                            <td className="py-2.5 font-mono text-[11px] text-[#94A3B8]">
-                              {new Date(command.requested_at).toLocaleString()}
-                            </td>
-                            <td className="py-2.5">{deviceLabel(command.device_id)}</td>
-                            <td className="py-2.5 font-mono text-[11px] text-[#34D399]">
-                              {command.command}
-                            </td>
-                            <td className="max-w-[220px] py-2.5 text-[11px] text-[#CBD5E1]">
-                              {command.reason || "—"}
-                            </td>
-                            <td className="py-2.5">
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${commandStatusClass(
-                                  command.status
-                                )}`}
-                              >
-                                {command.status}
-                              </span>
-                            </td>
-                            <td className="py-2.5 text-[11px] text-[#94A3B8]">
-                              {command.acknowledged_at
-                                ? `Ack ${new Date(command.acknowledged_at).toLocaleTimeString()}`
-                                : command.delivered_at
-                                  ? `Delivered ${new Date(command.delivered_at).toLocaleTimeString()}`
-                                  : command.expires_at
-                                    ? `Expires ${new Date(command.expires_at).toLocaleTimeString()}`
-                                    : "—"}
-                            </td>
-                            <td className="py-2.5">
-                              {(command.status === "pending" || command.status === "delivered") && (
-                                <button
-                                  onClick={() => cancelGuardCommand(command.id)}
-                                  className="rounded-lg border border-red-500/40 bg-red-500/10 px-2 py-1 text-[10px] font-medium text-red-400 hover:bg-red-500/20"
-                                >
-                                  Cancel
-                                </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                      <tbody className="divide-y divide-[#1F2421]/[0.06]">
+                        {filteredCommands.map((command) => {
+                          const tone = commandStatusTone(command.status);
+                          return (
+                            <tr key={command.id}>
+                              <td className="py-2.5 font-mono text-[10px] tabular-nums text-[#5F6862]">
+                                {new Date(command.requested_at).toLocaleString()}
+                              </td>
+                              <td className="py-2.5">{deviceLabel(command.device_id)}</td>
+                              <td className="py-2.5 font-mono text-[10px] text-[#4E6351]">
+                                {command.command}
+                              </td>
+                              <td className="max-w-[220px] py-2.5 text-[11px] text-[#2C322E]">
+                                {command.reason || "—"}
+                              </td>
+                              <td className="py-2.5">
+                                <span className="flex items-center gap-1.5">
+                                  <span className={`h-1.5 w-1.5 rounded-full ${tone.dot}`} />
+                                  <span className={`text-[11px] ${tone.text}`}>
+                                    {command.status}
+                                  </span>
+                                </span>
+                              </td>
+                              <td className="py-2.5 font-mono text-[10px] tabular-nums text-[#5F6862]">
+                                {command.acknowledged_at
+                                  ? `ack ${new Date(command.acknowledged_at).toLocaleTimeString()}`
+                                  : command.delivered_at
+                                    ? `delivered ${new Date(command.delivered_at).toLocaleTimeString()}`
+                                    : command.expires_at
+                                      ? `expires ${new Date(command.expires_at).toLocaleTimeString()}`
+                                      : "—"}
+                              </td>
+                              <td className="py-2.5">
+                                {(command.status === "pending" ||
+                                  command.status === "delivered") && (
+                                  <button
+                                    onClick={() => cancelGuardCommand(command.id)}
+                                    className="text-[10px] font-medium text-[#9E3B3B] hover:underline"
+                                  >
+                                    Cancel
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1937,17 +2639,17 @@ export default function AdminDashboardPage() {
             </div>
 
             <div className="panel p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold">Guard Event Timeline</h2>
-                  <p className="text-xs text-[#94A3B8]">
+                  <h2 className="text-sm font-semibold">Event log</h2>
+                  <p className="text-xs text-[#5F6862]">
                     Trigger, reply, SIM, lock and degraded-lockdown telemetry from device outboxes.
                   </p>
                 </div>
                 <select
                   value={guardDeviceFilter}
                   onChange={(e) => setGuardDeviceFilter(e.target.value)}
-                  className="rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-2 text-xs"
+                  className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-2.5 py-1.5 text-[11px]"
                 >
                   <option value="all">All devices</option>
                   {guardDevices.map((device) => (
@@ -1958,33 +2660,40 @@ export default function AdminDashboardPage() {
                 </select>
               </div>
               {filteredGuardEvents.length === 0 ? (
-                <p className="text-xs text-[#94A3B8]">No Guard events synced yet.</p>
+                <p className="text-xs text-[#5F6862]">No Guard events synced yet.</p>
               ) : (
-                <div className="space-y-2">
+                <ul className="divide-y divide-[#1F2421]/[0.06]">
                   {filteredGuardEvents.map((event) => (
-                    <div
+                    <li
                       key={event.id}
-                      className="flex flex-wrap items-start justify-between gap-3 rounded-xl bg-[#0B1220] px-4 py-3"
+                      className="flex flex-wrap items-start justify-between gap-3 py-3"
                     >
-                      <div className="flex items-start gap-3">
+                      <div className="flex min-w-0 items-start gap-2.5">
                         <span
-                          className={`mt-1 h-2 w-2 rounded-full ${
+                          className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
                             event.severity === "critical"
-                              ? "bg-red-400"
+                              ? "bg-[#B94444]"
                               : event.severity === "warning"
-                                ? "bg-amber-400"
-                                : "bg-[#34D399]"
+                                ? "border border-[#B94444] bg-transparent"
+                                : "bg-[#5F7562]"
                           }`}
                         />
-                        <div>
-                          <p className="text-xs font-medium text-[#F8FAFC]">
-                            <span className="font-mono text-[#34D399]">{event.event_type}</span>
-                            <span className="ml-2 text-[#94A3B8]">{event.source || "guard"}</span>
+                        <div className="min-w-0">
+                          <p className="text-[11px]">
+                            <span className="font-mono text-[#4E6351]">{event.event_type}</span>
+                            <span className="ml-2 text-[9px] uppercase tracking-[0.1em] text-[#78817B]">
+                              {event.severity}
+                            </span>
+                            <span className="ml-2 text-[10px] text-[#A9AFA9]">
+                              {event.source || "guard"}
+                            </span>
                           </p>
-                          <p className="mt-0.5 text-xs text-[#CBD5E1]">{event.note}</p>
+                          <p className="mt-0.5 text-xs text-[#2C322E]">{event.note}</p>
                           {(event.latitude != null || event.incident_id) && (
-                            <p className="mt-1 font-mono text-[10px] text-[#64748B]">
-                              {event.incident_id ? `incident ${event.incident_id.slice(0, 8)} ` : ""}
+                            <p className="mt-1 font-mono text-[10px] text-[#78817B]">
+                              {event.incident_id
+                                ? `incident ${event.incident_id.slice(0, 8)} `
+                                : ""}
                               {event.latitude != null && event.longitude != null
                                 ? `${event.latitude.toFixed(4)}, ${event.longitude.toFixed(4)}`
                                 : ""}
@@ -1992,12 +2701,12 @@ export default function AdminDashboardPage() {
                           )}
                         </div>
                       </div>
-                      <span className="font-mono text-[10px] text-[#64748B]">
+                      <span className="font-mono text-[10px] tabular-nums text-[#78817B]">
                         {new Date(event.occurred_at).toLocaleString()}
                       </span>
-                    </div>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
             </div>
           </div>
@@ -2008,13 +2717,13 @@ export default function AdminDashboardPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 panel p-4">
               <div>
                 <h2 className="text-sm font-semibold">Guard Live Map</h2>
-                <p className="text-xs text-[#94A3B8]">
+                <p className="text-xs text-[#5F6862]">
                   Latest location only • OpenStreetMap tiles • refreshes every 12s while visible
                 </p>
               </div>
               <button
                 onClick={refreshLiveMap}
-                className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-[#0B1220] px-3 py-1.5 text-xs hover:border-[#34D399]/50"
+                className="flex items-center gap-2 rounded-xl border border-[#1F2421]/[0.08] bg-white/65 px-3 py-1.5 text-xs hover:border-[#5F7562]/50"
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Refresh map
               </button>
@@ -2030,29 +2739,29 @@ export default function AdminDashboardPage() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold">Active Emergencies</h2>
-                  <p className="text-xs text-[#94A3B8]">
+                  <p className="text-xs text-[#5F6862]">
                     Guard incidents triggered in the last 30 minutes with a linked device event.
                   </p>
                 </div>
-                <span className="rounded-full bg-red-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-red-400">
+                <span className="rounded-full bg-[#B94444]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#9E3B3B]">
                   {emergencies.length} active
                 </span>
               </div>
               {emergencies.length === 0 ? (
-                <p className="text-xs text-[#94A3B8]">No active Guard emergencies.</p>
+                <p className="text-xs text-[#5F6862]">No active Guard emergencies.</p>
               ) : (
                 <div className="grid gap-3 md:grid-cols-2">
                   {emergencies.map((emergency) => (
                     <div
                       key={emergency.incident_id}
-                      className="rounded-xl border border-red-500/30 bg-red-500/5 p-4"
+                      className="rounded-xl border border-red-500/30 bg-[#B94444]/[0.06] p-4"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <p className="text-sm font-semibold text-[#F8FAFC]">
+                          <p className="text-sm font-semibold text-[#1F2421]">
                             {emergency.title}
                           </p>
-                          <p className="text-[11px] text-[#94A3B8]">
+                          <p className="text-[11px] text-[#5F6862]">
                             {emergency.device_label || deviceLabel(emergency.device_id)} •{" "}
                             {emergency.category.replace(/_/g, " ")} •{" "}
                             {new Date(emergency.occurred_at).toLocaleTimeString()}
@@ -2066,10 +2775,10 @@ export default function AdminDashboardPage() {
                           {emergency.case_file_status.replace(/_/g, " ")}
                         </span>
                       </div>
-                      <p className="mt-2 text-xs text-[#CBD5E1]">{emergency.note}</p>
+                      <p className="mt-2 text-xs text-[#2C322E]">{emergency.note}</p>
                       <button
                         onClick={() => openCaseFile(emergency.incident_id)}
-                        className="mt-3 flex items-center gap-1.5 rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-2.5 py-1 text-[11px] font-medium text-[#34D399] hover:bg-[#34D399]/20"
+                        className="mt-3 flex items-center gap-1.5 rounded-lg border border-[#5F7562]/40 bg-[#5F7562]/10 px-2.5 py-1 text-[11px] font-medium text-[#4E6351] hover:bg-[#5F7562]/20"
                       >
                         <FileText className="h-3 w-3" /> Open case file
                       </button>
@@ -2081,6 +2790,8 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
+        {tab === "logs" && <DeviceLogs token={token} isAdmin={isAdmin} />}
+
         {tab === "casefiles" && (
           <div className="grid gap-6 lg:grid-cols-3">
             <div className="space-y-3 lg:col-span-1">
@@ -2089,7 +2800,7 @@ export default function AdminDashboardPage() {
                 <select
                   value={caseFileStatusFilter}
                   onChange={(e) => setCaseFileStatusFilter(e.target.value)}
-                  className="rounded-lg border border-white/[0.06] bg-[#0B1220] px-2 py-1 text-[11px]"
+                  className="rounded-lg border border-[#1F2421]/[0.08] bg-white/65 px-2 py-1 text-[11px]"
                 >
                   <option value="all">All incidents</option>
                   <option value="active">Active</option>
@@ -2100,7 +2811,7 @@ export default function AdminDashboardPage() {
                 </select>
               </div>
               {filteredCaseFiles.length === 0 ? (
-                <div className="panel p-6 text-center text-xs text-[#94A3B8]">
+                <div className="panel p-6 text-center text-xs text-[#5F6862]">
                   No case files yet. A draft is generated on the device at trigger time and
                   synced on reconnection.
                 </div>
@@ -2111,12 +2822,12 @@ export default function AdminDashboardPage() {
                     onClick={() => openCaseFile(file.incident_id)}
                     className={`w-full rounded-2xl border p-4 text-left transition ${
                       selectedCaseFile?.incident_id === file.incident_id
-                        ? "border-[#34D399] bg-[#34D399]/[0.06]"
-                        : "border-white/[0.06] bg-[#0E1626] hover:border-white/[0.12]"
+                        ? "border-[#5F7562] bg-[#5F7562]/10"
+                        : "border-[#1F2421]/[0.08] bg-white/75 hover:border-[#1F2421]/[0.12]"
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <span className="text-sm font-semibold text-[#F8FAFC]">
+                      <span className="text-sm font-semibold text-[#1F2421]">
                         {file.incident_title}
                       </span>
                       <span
@@ -2127,20 +2838,20 @@ export default function AdminDashboardPage() {
                         {file.case_file_status.replace(/_/g, " ")}
                       </span>
                     </div>
-                    <p className="mt-1 text-[11px] text-[#94A3B8]">
+                    <p className="mt-1 text-[11px] text-[#5F6862]">
                       {file.category.replace(/_/g, " ")} • {file.incident_status.replace(/_/g, " ")} • v
                       {file.version} • {file.source}
                     </p>
-                    <p className="mt-1 text-[11px] text-[#CBD5E1]">
+                    <p className="mt-1 text-[11px] text-[#2C322E]">
                       Device: {file.device_name || "Not provided"} • IMEI:{" "}
                       {file.imei_masked || "Not provided"}
                     </p>
-                    <p className="mt-1 text-[11px] text-[#CBD5E1]">
+                    <p className="mt-1 text-[11px] text-[#2C322E]">
                       {file.owner_name || file.owner_email || "Unknown owner"} •{" "}
                       {new Date(file.created_at).toLocaleString()}
                     </p>
                     {file.missing_information.length > 0 && (
-                      <p className="mt-1 text-[10px] text-amber-400">
+                      <p className="mt-1 text-[10px] text-[#8C6226]">
                         Missing: {file.missing_information.slice(0, 3).join(", ")}
                         {file.missing_information.length > 3 ? "…" : ""}
                       </p>
@@ -2152,13 +2863,13 @@ export default function AdminDashboardPage() {
 
             <div className="panel p-5 lg:col-span-2">
               {caseFileLoading ? (
-                <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-                  <RefreshCw className="h-4 w-4 animate-spin text-[#34D399]" /> Loading case file...
+                <div className="flex items-center gap-2 text-xs text-[#5F6862]">
+                  <RefreshCw className="h-4 w-4 animate-spin text-[#4E6351]" /> Loading case file...
                 </div>
               ) : caseFileError ? (
-                <p className="rounded-lg bg-red-500/10 p-3 text-xs text-red-400">{caseFileError}</p>
+                <p className="rounded-lg bg-[#B94444]/10 p-3 text-xs text-[#9E3B3B]">{caseFileError}</p>
               ) : !selectedCaseFile ? (
-                <p className="text-xs text-[#94A3B8]">
+                <p className="text-xs text-[#5F6862]">
                   Select a case file from the list, live map, or incident review panel.
                 </p>
               ) : (
@@ -2166,14 +2877,14 @@ export default function AdminDashboardPage() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-base font-semibold">{selectedCaseFile.title}</h2>
-                      <p className="text-xs text-[#94A3B8]">
+                      <p className="text-xs text-[#5F6862]">
                         {selectedCaseFile.category.replace(/_/g, " ")} • incident{" "}
                         {selectedCaseFile.incident_id.slice(0, 8)} •{" "}
                         {selectedCaseFile.owner.name || selectedCaseFile.owner.email}
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] text-[#CBD5E1]">
+                      <span className="rounded-full bg-[#1F2421]/[0.05] px-2.5 py-0.5 text-[10px] text-[#2C322E]">
                         {selectedCaseFile.status.replace(/_/g, " ")}
                       </span>
                       <span
@@ -2186,14 +2897,14 @@ export default function AdminDashboardPage() {
                       <button
                         onClick={() => downloadCaseFilePdf(selectedCaseFile)}
                         disabled={!selectedCaseFile.draft_text}
-                        className="flex items-center gap-1.5 rounded-lg border border-[#34D399]/40 bg-[#34D399]/10 px-3 py-1.5 text-[11px] font-medium text-[#34D399] hover:bg-[#34D399]/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="flex items-center gap-1.5 rounded-lg border border-[#5F7562]/40 bg-[#5F7562]/10 px-3 py-1.5 text-[11px] font-medium text-[#4E6351] hover:bg-[#5F7562]/20 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <Download className="h-3.5 w-3.5" /> Download PDF
                       </button>
                       <button
                         onClick={copyCaseFileText}
                         disabled={!selectedCaseFile.draft_text}
-                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#CBD5E1] hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40"
+                        className="flex items-center gap-1.5 rounded-lg border border-[#1F2421]/[0.09] bg-white/60 px-3 py-1.5 text-[11px] font-medium text-[#2C322E] hover:bg-[#1F2421]/[0.07] disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <Copy className="h-3.5 w-3.5" /> Copy GD
                       </button>
@@ -2201,14 +2912,14 @@ export default function AdminDashboardPage() {
                         href="https://gd.police.gov.bd/"
                         target="_blank"
                         rel="noreferrer"
-                        className="flex items-center gap-1.5 rounded-lg border border-[#60A5FA]/40 bg-[#60A5FA]/10 px-3 py-1.5 text-[11px] font-medium text-[#60A5FA] hover:bg-[#60A5FA]/20"
+                        className="flex items-center gap-1.5 rounded-lg border border-[#60A5FA]/40 bg-[#60A5FA]/10 px-3 py-1.5 text-[11px] font-medium text-[#5E6D61] hover:bg-[#60A5FA]/20"
                       >
                         <ExternalLink className="h-3.5 w-3.5" /> Online GD
                       </a>
                       <button
                         onClick={() => openCaseFile(selectedCaseFile.incident_id)}
                         disabled={caseFileLoading}
-                        className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#CBD5E1] hover:bg-white/[0.08] disabled:opacity-40"
+                        className="flex items-center gap-1.5 rounded-lg border border-[#1F2421]/[0.09] bg-white/60 px-3 py-1.5 text-[11px] font-medium text-[#2C322E] hover:bg-[#1F2421]/[0.07] disabled:opacity-40"
                       >
                         <RefreshCw
                           className={`h-3.5 w-3.5 ${caseFileLoading ? "animate-spin" : ""}`}
@@ -2218,7 +2929,7 @@ export default function AdminDashboardPage() {
                       {isAdmin && (
                         <button
                           onClick={() => regenerateCaseFile(selectedCaseFile.incident_id)}
-                          className="flex items-center gap-1.5 rounded-lg border border-[#60A5FA]/40 bg-[#60A5FA]/10 px-3 py-1.5 text-[11px] font-medium text-[#60A5FA] hover:bg-[#60A5FA]/20"
+                          className="flex items-center gap-1.5 rounded-lg border border-[#60A5FA]/40 bg-[#60A5FA]/10 px-3 py-1.5 text-[11px] font-medium text-[#5E6D61] hover:bg-[#60A5FA]/20"
                         >
                           <RefreshCw className="h-3.5 w-3.5" /> Regenerate AI
                         </button>
@@ -2227,78 +2938,78 @@ export default function AdminDashboardPage() {
                   </div>
 
                   {caseFileNotice && (
-                    <p className="rounded-lg bg-[#34D399]/10 p-3 text-xs text-[#34D399]">
+                    <p className="rounded-lg bg-[#5F7562]/10 p-3 text-xs text-[#4E6351]">
                       {caseFileNotice}
                     </p>
                   )}
 
-                  <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] font-semibold text-amber-300">
+                  <p className="rounded-xl border border-amber-500/30 bg-[#B58234]/10 p-3 text-[11px] font-semibold text-[#8C6226]">
                     {selectedCaseFile.disclaimer}
                   </p>
 
                   {selectedCaseFile.case_file_status === "pending" && (
-                    <p className="rounded-xl border border-white/[0.06] bg-[#0B1220] p-3 text-xs text-[#94A3B8]">
+                    <p className="rounded-xl border border-[#1F2421]/[0.08] bg-white/65 p-3 text-xs text-[#5F6862]">
                       Case file pending: the draft is generated on the device at trigger time and
                       synced when connectivity returns.
                     </p>
                   )}
 
                   <div className="grid gap-2 text-xs sm:grid-cols-2">
-                    <div className="rounded-xl bg-[#0B1220] p-3">
-                      <span className="text-[#94A3B8]">Occurred</span>
-                      <p className="mt-0.5 text-[#F8FAFC]">
+                    <div className="rounded-xl bg-white/65 p-3">
+                      <span className="text-[#5F6862]">Occurred</span>
+                      <p className="mt-0.5 text-[#1F2421]">
                         {caseFilePayload.occurred_at
                           ? new Date(caseFilePayload.occurred_at).toLocaleString()
                           : "Not provided"}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#0B1220] p-3">
-                      <span className="text-[#94A3B8]">Location</span>
-                      <p className="mt-0.5 text-[#F8FAFC]">
+                    <div className="rounded-xl bg-white/65 p-3">
+                      <span className="text-[#5F6862]">Location</span>
+                      <p className="mt-0.5 text-[#1F2421]">
                         {caseFilePayload.location || "Not provided"}
                         {caseFilePayload.location_accuracy_meters != null
                           ? ` (±${Math.round(caseFilePayload.location_accuracy_meters)}m)`
                           : ""}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#0B1220] p-3">
-                      <span className="text-[#94A3B8]">Device</span>
-                      <p className="mt-0.5 text-[#F8FAFC]">
+                    <div className="rounded-xl bg-white/65 p-3">
+                      <span className="text-[#5F6862]">Device</span>
+                      <p className="mt-0.5 text-[#1F2421]">
                         {caseFilePayload.device_description || "Not provided"}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#0B1220] p-3">
-                      <span className="text-[#94A3B8]">IMEI (masked)</span>
-                      <p className="mt-0.5 font-mono text-[#F8FAFC]">
+                    <div className="rounded-xl bg-white/65 p-3">
+                      <span className="text-[#5F6862]">IMEI (masked)</span>
+                      <p className="mt-0.5 font-mono text-[#1F2421]">
                         {caseFilePayload.imei_masked || "Not provided"}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#0B1220] p-3">
-                      <span className="text-[#94A3B8]">Coordinates</span>
+                    <div className="rounded-xl bg-white/65 p-3">
+                      <span className="text-[#5F6862]">Coordinates</span>
                       {selectedCaseFile.coordinates ? (
-                        <p className="mt-0.5 font-mono text-[#F8FAFC]">
+                        <p className="mt-0.5 font-mono text-[#1F2421]">
                           {selectedCaseFile.coordinates.latitude.toFixed(5)},{" "}
                           {selectedCaseFile.coordinates.longitude.toFixed(5)}
                           <a
                             href={`https://www.openstreetmap.org/?mlat=${selectedCaseFile.coordinates.latitude}&mlon=${selectedCaseFile.coordinates.longitude}#map=16/${selectedCaseFile.coordinates.latitude}/${selectedCaseFile.coordinates.longitude}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="ml-2 text-[#34D399] underline"
+                            className="ml-2 text-[#4E6351] underline"
                           >
                             map
                           </a>
                         </p>
                       ) : (
-                        <p className="mt-0.5 text-[#94A3B8]">
+                        <p className="mt-0.5 text-[#5F6862]">
                           {caseFilePayload.coordinates_available
                             ? "Available to authorized admins only"
                             : "Not provided"}
                         </p>
                       )}
                     </div>
-                    <div className="rounded-xl bg-[#0B1220] p-3">
-                      <span className="text-[#94A3B8]">Draft source</span>
-                      <p className="mt-0.5 text-[#F8FAFC]">
+                    <div className="rounded-xl bg-white/65 p-3">
+                      <span className="text-[#5F6862]">Draft source</span>
+                      <p className="mt-0.5 text-[#1F2421]">
                         {selectedCaseFile.draft_source || "pending"} • v
                         {selectedCaseFile.draft_version ?? "?"}
                         {selectedCaseFile.draft_created_at
@@ -2309,11 +3020,11 @@ export default function AdminDashboardPage() {
                   </div>
 
                   <div>
-                    <h3 className="mb-2 text-xs font-semibold text-[#F8FAFC]">
+                    <h3 className="mb-2 text-xs font-semibold text-[#1F2421]">
                       Missing information
                     </h3>
                     {selectedCaseFile.missing_information.length === 0 ? (
-                      <p className="text-xs text-[#94A3B8]">
+                      <p className="text-xs text-[#5F6862]">
                         Core fields present; verify NID and purchase invoice before filing.
                       </p>
                     ) : (
@@ -2321,7 +3032,7 @@ export default function AdminDashboardPage() {
                         {selectedCaseFile.missing_information.map((item) => (
                           <span
                             key={item}
-                            className="rounded-full bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300"
+                            className="rounded-full bg-[#B58234]/10 px-2.5 py-1 text-[11px] text-[#8C6226]"
                           >
                             {item}
                           </span>
@@ -2331,19 +3042,19 @@ export default function AdminDashboardPage() {
                   </div>
 
                   <div className="rounded-xl border border-[#60A5FA]/25 bg-[#60A5FA]/[0.06] p-3">
-                    <h3 className="text-xs font-semibold text-[#F8FAFC]">Police filing pack</h3>
-                    <p className="mt-1 text-[11px] text-[#CBD5E1]">
+                    <h3 className="text-xs font-semibold text-[#1F2421]">Police filing pack</h3>
+                    <p className="mt-1 text-[11px] text-[#2C322E]">
                       Device: {selectedCaseFile.device_name || caseFilePayload.device_description || "Not provided"} • IMEI:{" "}
                       {selectedCaseFile.imei_masked || caseFilePayload.imei_masked || "Not provided"}
                     </p>
-                    <ul className="mt-2 space-y-1 text-[11px] text-[#CBD5E1]">
+                    <ul className="mt-2 space-y-1 text-[11px] text-[#2C322E]">
                       <li>• Guardian GD draft (copy or download the PDF above)</li>
                       <li>• Owner NID copy and original purchase invoice</li>
                       <li>• 15-digit IMEI from the box or invoice</li>
                       <li>• File at the nearest Thana or https://gd.police.gov.bd/</li>
                       <li>• Keep the GD receipt for SIM replacement and BTRC/NEIR follow-up</li>
                     </ul>
-                    <p className="mt-2 text-[10px] text-[#94A3B8]">
+                    <p className="mt-2 text-[10px] text-[#5F6862]">
                       Reviewer approval is internal only. It does not submit a GD to the police; an
                       authorized person must file it and record the receipt.
                     </p>
@@ -2351,10 +3062,10 @@ export default function AdminDashboardPage() {
 
                   {(caseFilePayload.actions_completed?.length ?? 0) > 0 && (
                     <div>
-                      <h3 className="mb-2 text-xs font-semibold text-[#F8FAFC]">
+                      <h3 className="mb-2 text-xs font-semibold text-[#1F2421]">
                         Protection actions completed
                       </h3>
-                      <ul className="space-y-1 text-xs text-[#CBD5E1]">
+                      <ul className="space-y-1 text-xs text-[#2C322E]">
                         {caseFilePayload.actions_completed?.map((action) => (
                           <li key={action}>• {action}</li>
                         ))}
@@ -2363,24 +3074,24 @@ export default function AdminDashboardPage() {
                   )}
 
                   <div>
-                    <h3 className="mb-2 text-xs font-semibold text-[#F8FAFC]">
+                    <h3 className="mb-2 text-xs font-semibold text-[#1F2421]">
                       Timeline ({selectedCaseFile.timeline.length})
                     </h3>
                     {selectedCaseFile.timeline.length === 0 ? (
-                      <p className="text-xs text-[#94A3B8]">No timeline events recorded.</p>
+                      <p className="text-xs text-[#5F6862]">No timeline events recorded.</p>
                     ) : (
                       <div className="max-h-64 space-y-2 overflow-y-auto">
                         {selectedCaseFile.timeline.map((entry, index) => (
                           <div
                             key={`${entry.timestamp}-${index}`}
-                            className="rounded-xl bg-[#0B1220] px-3 py-2"
+                            className="rounded-xl bg-white/65 px-3 py-2"
                           >
-                            <p className="text-[11px] font-medium text-[#F8FAFC]">
-                              <span className="font-mono text-[#34D399]">{entry.event_type}</span>
-                              <span className="ml-2 text-[#94A3B8]">{entry.actor_role}</span>
+                            <p className="text-[11px] font-medium text-[#1F2421]">
+                              <span className="font-mono text-[#4E6351]">{entry.event_type}</span>
+                              <span className="ml-2 text-[#5F6862]">{entry.actor_role}</span>
                             </p>
-                            <p className="text-xs text-[#CBD5E1]">{entry.note}</p>
-                            <p className="mt-0.5 font-mono text-[10px] text-[#64748B]">
+                            <p className="text-xs text-[#2C322E]">{entry.note}</p>
+                            <p className="mt-0.5 font-mono text-[10px] text-[#78817B]">
                               {new Date(entry.timestamp).toLocaleString()}
                             </p>
                           </div>
@@ -2390,8 +3101,8 @@ export default function AdminDashboardPage() {
                   </div>
 
                   <div>
-                    <h3 className="mb-2 text-xs font-semibold text-[#F8FAFC]">Full draft</h3>
-                    <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-xl bg-[#0B1220] p-4 text-[11px] leading-relaxed text-[#CBD5E1]">
+                    <h3 className="mb-2 text-xs font-semibold text-[#1F2421]">Full draft</h3>
+                    <pre className="max-h-96 overflow-y-auto whitespace-pre-wrap rounded-xl bg-white/65 p-4 text-[11px] leading-relaxed text-[#2C322E]">
                       {selectedCaseFile.draft_text ||
                         "No draft text is available yet. The on-device draft will appear after the next sync."}
                     </pre>
@@ -2408,15 +3119,15 @@ export default function AdminDashboardPage() {
               {auditLogs.map((log) => (
                 <div
                   key={log.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#0B1220] px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/65 px-4 py-3"
                 >
                   <div>
-                    <span className="font-mono font-semibold text-[#34D399]">{log.action}</span>
-                    <span className="ml-2 text-[#94A3B8]">
+                    <span className="font-mono font-semibold text-[#4E6351]">{log.action}</span>
+                    <span className="ml-2 text-[#5F6862]">
                       by {log.actor_role} ({log.resource_type})
                     </span>
                   </div>
-                  <span className="font-mono text-[11px] text-[#94A3B8]">{log.created_at}</span>
+                  <span className="font-mono text-[11px] text-[#5F6862]">{log.created_at}</span>
                 </div>
               ))}
             </div>
@@ -2425,53 +3136,53 @@ export default function AdminDashboardPage() {
       </main>
 
       {commandConfirmOpen && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/70 p-4">
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-[#1F2421]/20 p-4 backdrop-blur-md">
           <div className="w-full max-w-md panel p-6 shadow-2xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-sm font-semibold">Confirm Guard command</h2>
               <button
                 onClick={() => setCommandConfirmOpen(false)}
-                className="rounded-lg p-1 text-[#94A3B8] hover:bg-white/[0.06] hover:text-[#F8FAFC]"
+                className="rounded-lg p-1 text-[#5F6862] hover:bg-[#1F2421]/[0.05] hover:text-[#1F2421]"
                 aria-label="Close"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="space-y-2 text-xs">
-              <div className="flex justify-between rounded-xl bg-[#0B1220] p-3">
-                <span className="text-[#94A3B8]">Device</span>
-                <span className="font-medium text-[#F8FAFC]">
+              <div className="flex justify-between rounded-xl bg-white/65 p-3">
+                <span className="text-[#5F6862]">Device</span>
+                <span className="font-medium text-[#1F2421]">
                   {deviceLabel(commandDeviceId)}
                 </span>
               </div>
-              <div className="flex justify-between rounded-xl bg-[#0B1220] p-3">
-                <span className="text-[#94A3B8]">Command</span>
-                <span className="font-mono text-[#34D399]">{commandType}</span>
+              <div className="flex justify-between rounded-xl bg-white/65 p-3">
+                <span className="text-[#5F6862]">Command</span>
+                <span className="font-mono text-[#4E6351]">{commandType}</span>
               </div>
-              <div className="flex justify-between rounded-xl bg-[#0B1220] p-3">
-                <span className="text-[#94A3B8]">Expires in</span>
-                <span className="font-medium text-[#F8FAFC]">{commandExpiry} minutes</span>
+              <div className="flex justify-between rounded-xl bg-white/65 p-3">
+                <span className="text-[#5F6862]">Expires in</span>
+                <span className="font-medium text-[#1F2421]">{commandExpiry} minutes</span>
               </div>
-              <div className="rounded-xl bg-[#0B1220] p-3">
-                <span className="text-[#94A3B8]">Reason</span>
-                <p className="mt-1 text-[#F8FAFC]">{commandReason.trim()}</p>
+              <div className="rounded-xl bg-white/65 p-3">
+                <span className="text-[#5F6862]">Reason</span>
+                <p className="mt-1 text-[#1F2421]">{commandReason.trim()}</p>
               </div>
             </div>
-            <p className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] text-amber-300">
+            <p className="mt-4 rounded-xl border border-amber-500/30 bg-[#B58234]/10 p-3 text-[11px] text-[#8C6226]">
               This command is queued until the next device telemetry sync (up to 15 minutes).
               The command, reason, and your role are recorded in the audit log.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 onClick={() => setCommandConfirmOpen(false)}
-                className="rounded-xl border border-white/[0.06] px-4 py-2 text-xs text-[#94A3B8] hover:border-white/[0.12] hover:text-[#F8FAFC]"
+                className="rounded-xl border border-[#1F2421]/[0.08] px-4 py-2 text-xs text-[#5F6862] hover:border-[#1F2421]/[0.12] hover:text-[#1F2421]"
               >
                 Cancel
               </button>
               <button
                 onClick={submitGuardCommand}
                 disabled={commandBusy}
-                className="flex items-center gap-2 rounded-xl bg-[#34D399] px-4 py-2 text-xs font-semibold text-[#04110D] hover:brightness-105 disabled:opacity-50"
+                className="flex items-center gap-2 rounded-xl bg-[#5F7562] px-4 py-2 text-xs font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
                 {commandBusy ? "Queueing..." : "Confirm & queue"}
@@ -2481,12 +3192,15 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <EmergencyMode
-        emergencies={liveMap?.emergencies ?? []}
-        token={token}
-        onOpenLiveMap={() => setTab("live")}
-        onOpenIncident={openIncidentById}
-      />
+      {SHOW_LIVE_EMERGENCY_ALERTS && (
+        <EmergencyMode
+          emergencies={liveMap?.emergencies ?? []}
+          token={token}
+          isAdmin={isAdmin}
+          onOpenLiveMap={() => setTab("live")}
+          onOpenIncident={openIncidentById}
+        />
+      )}
 
       <CommandPalette
         open={paletteOpen}

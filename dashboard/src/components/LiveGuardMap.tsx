@@ -65,13 +65,13 @@ export default function LiveGuardMap({
         ? "#EF4444"
         : device.online
           ? device.armed
-            ? "#B6FF55"
-            : "#60A5FA"
-          : "#6B7280";
+            ? "#5F7562"
+            : "#687A7B"
+          : "#8C958E";
       const size = isEmergency ? 22 : 16;
       const icon = leaflet.divIcon({
         className: "",
-        html: `<span style="display:block;width:${size}px;height:${size}px;border-radius:9999px;background:${color};border:2px solid #050505;box-shadow:0 0 ${isEmergency ? 14 : 5}px ${color};"></span>`,
+        html: `<span style="display:block;width:${size}px;height:${size}px;border-radius:9999px;background:${color};border:2px solid #FAFBF9;box-shadow:0 0 ${isEmergency ? 14 : 5}px ${color};"></span>`,
         iconSize: [size, size],
         iconAnchor: [size / 2, size / 2],
       });
@@ -124,8 +124,8 @@ export default function LiveGuardMap({
         link.style.marginTop = "8px";
         link.style.padding = "4px 8px";
         link.style.borderRadius = "8px";
-        link.style.background = "#B6FF55";
-        link.style.color = "#050505";
+        link.style.background = "#5F7562";
+        link.style.color = "#FAFBF9";
         link.style.fontSize = "11px";
         link.style.fontWeight = "600";
         link.addEventListener("click", () => openCaseFile(emergency.incident_id));
@@ -142,7 +142,7 @@ export default function LiveGuardMap({
       if (emergency.latitude == null || emergency.longitude == null) continue;
       const icon = leaflet.divIcon({
         className: "",
-        html: '<span style="display:block;width:22px;height:22px;border-radius:9999px;background:#EF4444;border:2px solid #050505;box-shadow:0 0 14px #EF4444;"></span>',
+        html: '<span style="display:block;width:22px;height:22px;border-radius:9999px;background:#EF4444;border:2px solid #FAFBF9;box-shadow:0 0 14px #EF4444;"></span>',
         iconSize: [22, 22],
         iconAnchor: [11, 11],
       });
@@ -173,8 +173,8 @@ export default function LiveGuardMap({
       link.style.marginTop = "8px";
       link.style.padding = "4px 8px";
       link.style.borderRadius = "8px";
-      link.style.background = "#B6FF55";
-      link.style.color = "#050505";
+      link.style.background = "#5F7562";
+      link.style.color = "#FAFBF9";
       link.style.fontSize = "11px";
       link.style.fontWeight = "600";
       link.addEventListener("click", () => openCaseFile(emergency.incident_id));
@@ -254,23 +254,23 @@ export default function LiveGuardMap({
 
   return (
     <div className="grid gap-4 lg:grid-cols-3">
-      <div className="relative z-0 h-[480px] overflow-hidden rounded-2xl border border-[#262626] lg:col-span-2">
+      <div className="relative z-0 h-[480px] overflow-hidden rounded-2xl border border-[#1F2421]/[0.09] lg:col-span-2">
         <div ref={containerRef} className="h-full w-full" />
         {!hasAnyLocation && (
-          <div className="pointer-events-none absolute inset-0 z-[500] flex items-center justify-center bg-[#050505]/80 p-6 text-center text-sm text-[#9CA3AF]">
+          <div className="pointer-events-none absolute inset-0 z-[500] flex items-center justify-center bg-[#E8ECE7]/90 p-6 text-center text-sm text-[#5F6862]">
             No device locations yet. Devices appear after the next armed telemetry or
             location ping sync.
           </div>
         )}
       </div>
 
-      <div className="max-h-[480px] space-y-2 overflow-y-auto rounded-2xl border border-[#262626] bg-[#171717] p-4">
+      <div className="max-h-[480px] space-y-2 overflow-y-auto rounded-2xl border border-[#1F2421]/[0.09] bg-[#FCFCFA] p-4">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-semibold">Guard devices</h2>
-          <span className="text-[11px] text-[#9CA3AF]">{devices.length} registered</span>
+          <span className="text-[11px] text-[#5F6862]">{devices.length} registered</span>
         </div>
         {sortedDevices.length === 0 ? (
-          <p className="text-xs text-[#9CA3AF]">No Guard devices registered yet.</p>
+          <p className="text-xs text-[#5F6862]">No Guard devices registered yet.</p>
         ) : (
           sortedDevices.map((device) => {
             const deviceEmergencies = emergenciesByDevice.get(device.id) ?? [];
@@ -280,37 +280,37 @@ export default function LiveGuardMap({
                 key={device.id}
                 className={`rounded-xl border p-3 ${
                   isEmergency
-                    ? "border-red-500/50 bg-red-500/5"
-                    : "border-[#262626] bg-[#111111]"
+                    ? "border-[#B94444]/40 bg-[#FDF4F4]"
+                    : "border-[#1F2421]/[0.08] bg-white/80"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-xs font-semibold text-[#F5F7F2]">
+                    <p className="text-xs font-semibold text-[#1F2421]">
                       {device.label || `${device.brand || ""} ${device.model || ""}`.trim()}
                     </p>
-                    <p className="text-[11px] text-[#9CA3AF]">
+                    <p className="text-[11px] text-[#5F6862]">
                       {device.user_name || device.user_email || device.user_id}
                     </p>
                   </div>
                   <div className="flex flex-wrap justify-end gap-1">
                     {isEmergency && (
-                      <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold text-red-400">
+                      <span className="rounded-full bg-[#B94444]/12 px-2 py-0.5 text-[10px] font-semibold text-[#9E3B3B]">
                         Emergency
                       </span>
                     )}
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] ${
                         device.online
-                          ? "bg-[#B6FF55]/15 text-[#B6FF55]"
-                          : "bg-[#262626] text-[#9CA3AF]"
+                          ? "bg-[#5F7562]/15 text-[#4E6351]"
+                          : "bg-[#1F2421]/[0.06] text-[#5F6862]"
                       }`}
                     >
                       {device.online ? "Online" : "Offline"}
                     </span>
                   </div>
                 </div>
-                <p className="mt-1 text-[10px] text-[#6B7280]">
+                <p className="mt-1 text-[10px] text-[#78817B]">
                   {hasLocation(device)
                     ? `${device.location_source || "location"} • ${locationAgeLabel(
                         device.location_age_seconds
@@ -322,7 +322,7 @@ export default function LiveGuardMap({
                 {isEmergency && (
                   <button
                     onClick={() => onOpenCaseFile(deviceEmergencies[0].incident_id)}
-                    className="mt-2 flex items-center gap-1.5 rounded-lg border border-[#B6FF55]/40 bg-[#B6FF55]/10 px-2.5 py-1 text-[11px] font-medium text-[#B6FF55] hover:bg-[#B6FF55]/20"
+                    className="mt-2 flex items-center gap-1.5 rounded-lg border border-[#5F7562]/35 bg-[#5F7562]/12 px-2.5 py-1 text-[11px] font-medium text-[#4E6351] hover:bg-[#5F7562]/20"
                   >
                     <FileText className="h-3 w-3" /> Case file
                   </button>

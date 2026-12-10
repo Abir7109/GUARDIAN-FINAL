@@ -207,10 +207,66 @@ class TrustedContact(Base):
     relationship_label: Mapped[str] = mapped_column(String(60), default="Family")
     phone_masked: Mapped[str] = mapped_column(String(32), nullable=False)
     phone_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    client_contact_id: Mapped[Optional[str]] = mapped_column(String(64), index=True)
+    is_primary_emergency: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    emergency_consent: Mapped[bool] = mapped_column(Boolean, default=False)
+    preferred_language: Mapped[str] = mapped_column(String(8), default="en")
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     notify_sms_consent: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index(
+            "ux_trusted_contacts_user_client_contact",
+            "user_id",
+            "client_contact_id",
+            unique=True,
+        ),
+    )
+
+
+class EmergencyContactAlert(Base):
+    """One escalation attempt per incident/contact, including secure PDF link state."""
+
+    __tablename__ = "emergency_contact_alerts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    incident_id: Mapped[str] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    contact_id: Mapped[str] = mapped_column(
+        ForeignKey("trusted_contacts.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    report_draft_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("report_drafts.id", ondelete="SET NULL"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    provider: Mapped[str] = mapped_column(String(24), default="mock")
+    voice_call_sid: Mapped[Optional[str]] = mapped_column(String(64))
+    sms_message_sid: Mapped[Optional[str]] = mapped_column(String(64))
+    to_masked: Mapped[Optional[str]] = mapped_column(String(32))
+    link_token_hash: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True)
+    link_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    download_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_downloaded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[Optional[str]] = mapped_column(String(64))
+    error_detail: Mapped[Optional[str]] = mapped_column(Text)
+    triggered_by_role: Mapped[str] = mapped_column(String(24), default="autopilot")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (
+        Index(
+            "ux_emergency_contact_alerts_incident_contact",
+            "incident_id",
+            "contact_id",
+            unique=True,
+        ),
+    )
 
 
 class ContactShare(Base):
@@ -529,3 +585,51 @@ class GuardCaptureMedia(Base):
     data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
     session: Mapped["GuardCaptureSession"] = relationship(back_populates="media")
+
+
+class AutopilotConfig(Base):
+    """Singleton row holding the manually armed admin-autopilot configuration."""
+
+    __tablename__ = "autopilot_config"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    autonomy: Mapped[str] = mapped_column(String(24), default="draft")
+    auto_gd_draft: Mapped[bool] = mapped_column(Boolean, default=True)
+    auto_checkin: Mapped[bool] = mapped_column(Boolean, default=True)
+    auto_emergency_contact: Mapped[bool] = mapped_column(Boolean, default=False)
+    notify_admins: Mapped[bool] = mapped_column(Boolean, default=True)
+    auto_location_ping: Mapped[bool] = mapped_column(Boolean, default=False)
+    daily_token_budget: Mapped[int] = mapped_column(Integer, default=120_000)
+    daily_call_budget: Mapped[int] = mapped_column(Integer, default=60)
+    min_llm_interval_seconds: Mapped[int] = mapped_column(Integer, default=90)
+    max_actions_per_hour: Mapped[int] = mapped_column(Integer, default=6)
+    device_cooldown_minutes: Mapped[int] = mapped_column(Integer, default=10)
+    offline_threshold_minutes: Mapped[int] = mapped_column(Integer, default=30)
+    takeover_cycle_seconds: Mapped[int] = mapped_column(Integer, default=15)
+    provider: Mapped[str] = mapped_column(String(24), default="gemini")
+    model: Mapped[str] = mapped_column(String(80), default="gemini-3.5-flash-lite")
+    fallback_model: Mapped[str] = mapped_column(String(80), default="openai/gpt-oss-20b")
+    allow_paid_fallback: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_engaged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_disengaged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_tick_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    event_cursor_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    incident_scan_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AutopilotActivity(Base):
+    """Auditable autopilot activity feed shown in the dashboard."""
+
+    __tablename__ = "autopilot_activity"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(24), default="info")
+    incident_id: Mapped[Optional[str]] = mapped_column(String(36), index=True)
+    device_id: Mapped[Optional[str]] = mapped_column(String(36), index=True)
+    tokens_used: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

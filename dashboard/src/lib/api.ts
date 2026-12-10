@@ -344,6 +344,56 @@ export interface LiveMapDevice {
   seconds_since_seen?: number;
 }
 
+export interface EmergencyContactAlert {
+  id: string;
+  incident_id: string;
+  contact_id: string;
+  status: string;
+  provider: string;
+  to_masked?: string | null;
+  voice_call_sid?: string | null;
+  sms_message_sid?: string | null;
+  link_expires_at?: string | null;
+  download_count: number;
+  last_downloaded_at?: string | null;
+  error_code?: string | null;
+  error_detail?: string | null;
+  triggered_by_role: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EmergencyContactSummary {
+  id: string;
+  name: string;
+  relationship_label: string;
+  phone_masked: string;
+  preferred_language: "en" | "bn";
+  emergency_consent: boolean;
+  is_primary_emergency: boolean;
+  alert?: EmergencyContactAlert | null;
+}
+
+export interface EmergencyContactCallIntentResponse {
+  contact_id: string;
+  incident_id: string;
+  name: string;
+  phone_e164: string;
+  preferred_language: "en" | "bn";
+  alert_status?: string | null;
+  audit_recorded: boolean;
+}
+
+export interface EmergencyContactProviderStatus {
+  provider: string;
+  configured: boolean;
+  live: boolean;
+  detail: string;
+  account_configured?: boolean;
+  voice_sender_configured?: boolean;
+  sms_sender_configured?: boolean;
+}
+
 export interface LiveMapEmergency {
   incident_id: string;
   device_id: string;
@@ -358,6 +408,7 @@ export interface LiveMapEmergency {
   longitude?: number;
   occurred_at: string;
   case_file_status: string;
+  emergency_contact?: EmergencyContactSummary | null;
 }
 
 export interface LiveMapResponse {
@@ -407,6 +458,7 @@ export interface EmergencyBriefResponse {
   model_used: string;
   generated_at: string;
   disclaimer: string;
+  emergency_contact?: EmergencyContactSummary | null;
 }
 
 export interface CaseFileListItem {
@@ -612,4 +664,88 @@ export interface DeviceLogEntry {
 export interface DeviceLogTailResponse {
   logs: DeviceLogEntry[];
   server_time: string;
+}
+
+export interface AutopilotConfig {
+  enabled: boolean;
+  autonomy: "observe" | "draft";
+  auto_gd_draft: boolean;
+  auto_checkin: boolean;
+  auto_emergency_contact: boolean;
+  notify_admins: boolean;
+  auto_location_ping: boolean;
+  allow_paid_fallback: boolean;
+  daily_token_budget: number;
+  daily_call_budget: number;
+  min_llm_interval_seconds: number;
+  max_actions_per_hour: number;
+  device_cooldown_minutes: number;
+  offline_threshold_minutes: number;
+  takeover_cycle_seconds: number;
+  provider: "gemini" | "groq";
+  model: string;
+  fallback_model: string;
+  last_engaged_at?: string | null;
+  last_disengaged_at?: string | null;
+  last_tick_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface AutopilotActivity {
+  id: string;
+  kind: string;
+  title: string;
+  detail: string;
+  status: "info" | "success" | "warning" | "error";
+  incident_id?: string | null;
+  device_id?: string | null;
+  tokens_used: number;
+  created_at: string;
+}
+
+export interface AutopilotUsage {
+  calls_today: number;
+  tokens_today: number;
+  calls_cap: number;
+  tokens_cap: number;
+  actions_last_hour: number;
+  actions_cap: number;
+  provider: string;
+  provider_calls_today: number;
+  provider_tokens_today: number;
+  free_requests_per_day?: number | null;
+  free_tokens_per_day?: number | null;
+  free_requests_per_minute?: number | null;
+  budget_block_reason?: string | null;
+}
+
+export interface AutopilotStatus {
+  config: AutopilotConfig;
+  armed: boolean;
+  engaged_at?: string | null;
+  last_disengaged_at?: string | null;
+  last_tick_at?: string | null;
+  elapsed_seconds: number;
+  usage: AutopilotUsage;
+  counts_since_engage: Record<string, number>;
+  activity: AutopilotActivity[];
+  emergency_contact_provider?: EmergencyContactProviderStatus;
+}
+
+export interface AutopilotSettingsPayload {
+  autonomy?: "observe" | "draft";
+  auto_gd_draft?: boolean;
+  auto_checkin?: boolean;
+  auto_emergency_contact?: boolean;
+  notify_admins?: boolean;
+  daily_token_budget?: number;
+  daily_call_budget?: number;
+  min_llm_interval_seconds?: number;
+  max_actions_per_hour?: number;
+  device_cooldown_minutes?: number;
+  offline_threshold_minutes?: number;
+  takeover_cycle_seconds?: number;
+  provider?: "gemini" | "groq";
+  model?: string;
+  fallback_model?: string;
 }
