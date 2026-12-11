@@ -370,9 +370,9 @@ class GuardCoreTest {
     }
 
     @Test
-    fun photoCaptureSettingIsOptInByDefault() {
-        assertFalse(GuardSettings().photoCaptureEnabled)
-        assertTrue(GuardSettings(photoCaptureEnabled = true).photoCaptureEnabled)
+    fun photoCaptureSettingDefaultsOnAndCanBeDisabled() {
+        assertTrue(GuardSettings().photoCaptureEnabled)
+        assertFalse(GuardSettings(photoCaptureEnabled = false).photoCaptureEnabled)
     }
 
     @Test
@@ -512,6 +512,28 @@ class GuardCoreTest {
                 locationEnabled = true,
             ).action,
         )
+    }
+
+    @Test
+    fun remoteCommandPolicyAllowsAdminControlCommandsRegardlessOfArmState() {
+        data class Case(val command: String, val action: GuardRemoteCommandPolicy.Action)
+
+        listOf(
+            Case("sync_now", GuardRemoteCommandPolicy.Action.SYNC_NOW),
+            Case("engage_lockdown", GuardRemoteCommandPolicy.Action.ENGAGE_LOCKDOWN),
+            Case("end_lockdown", GuardRemoteCommandPolicy.Action.END_LOCKDOWN),
+            Case("stop_siren", GuardRemoteCommandPolicy.Action.STOP_SIREN),
+        ).forEach { case ->
+            assertEquals(
+                case.action,
+                GuardRemoteCommandPolicy.evaluate(
+                    case.command,
+                    armed = false,
+                    hasLocationPermission = false,
+                    locationEnabled = false,
+                ).action,
+            )
+        }
     }
 
     @Test

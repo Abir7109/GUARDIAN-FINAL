@@ -29,6 +29,9 @@ debug.keystore
 .env
 backend/.env
 *.local
+app/google-services.json
+*firebase-admin*.json
+*firebase-adminsdk*.json
 
 # Python & Backend
 backend/logs/

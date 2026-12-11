@@ -142,6 +142,74 @@ export interface AdminUser {
   full_name: string;
   preferred_language: string;
   created_at: string;
+  blocked_at?: string | null;
+  blocked_reason?: string | null;
+}
+
+export interface AppRelease {
+  id: string;
+  platform: string;
+  version_code: number;
+  version_name: string;
+  min_supported_version_code: number;
+  apk_url: string;
+  sha256?: string | null;
+  size_bytes?: number | null;
+  release_notes: string;
+  is_active: boolean;
+  published_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface AppConfigValues {
+  admin_messages_enabled: boolean;
+  photo_capture_default: boolean;
+  command_poll_minutes: number;
+  maintenance_banner: string;
+  force_update_message: string;
+}
+
+export interface AdminNotificationRow {
+  id: string;
+  user_id: string;
+  user_email?: string | null;
+  target_device_id?: string | null;
+  title: string;
+  body: string;
+  is_read: boolean;
+  sent_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface NotificationSendResult {
+  notification_ids: string[];
+  recipients: number;
+  push: {
+    sent: number;
+    failed: number;
+    skipped: number;
+    invalid_tokens: number;
+  };
+  push_enabled: boolean;
+  fcm_configured: boolean;
+}
+
+export interface UsageOverview {
+  window_days: number;
+  generated_at: string;
+  sessions: number;
+  avg_session_seconds: number;
+  active_users: number;
+  total_users: number;
+  blocked_users: number;
+  new_users: number;
+  device_total: number;
+  device_online: number;
+  push_ready_devices: number;
+  daily: Array<{ date: string; active_users: number; sessions: number }>;
+  top_screens: Array<{ screen: string; count: number }>;
+  top_features: Array<{ feature: string; count: number }>;
+  versions: Array<{ app_version: string; devices: number }>;
 }
 
 export interface KnowledgeDoc {
@@ -317,6 +385,8 @@ export interface AdminGuardDevice {
   last_location_source?: string;
   location_sharing: boolean;
   location_age_seconds?: number;
+  push_ready?: boolean;
+  fcm_token_updated_at?: string | null;
 }
 
 export interface LiveMapDevice {

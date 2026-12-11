@@ -19,6 +19,8 @@ import com.example.domain.ExplainableAssessment
 import com.example.domain.IncidentDossier
 import com.example.domain.LocalActionPlan
 import com.example.domain.PdfReportExporter
+import com.example.guard.GuardActivityReporter
+import com.example.guard.GuardPushTokenRegistrar
 import com.example.guard.GuardTelemetryWorker
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.Flow
@@ -130,8 +132,11 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             _isBusy.value = true
             val res = repo.loginRemoteOrError(email, password)
             _isBusy.value = false
-            res.onSuccess { GuardTelemetryWorker.enqueue(getApplication()) }
-                .onFailure { _statusBanner.value = it.message }
+            res.onSuccess {
+                GuardTelemetryWorker.enqueue(getApplication())
+                GuardPushTokenRegistrar.register(getApplication())
+                GuardActivityReporter.record(getApplication(), eventType = "login")
+            }.onFailure { _statusBanner.value = it.message }
         }
     }
 
@@ -142,6 +147,8 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             _isBusy.value = false
             res.onSuccess {
                 GuardTelemetryWorker.enqueue(getApplication())
+                GuardPushTokenRegistrar.register(getApplication())
+                GuardActivityReporter.record(getApplication(), eventType = "login")
                 _statusBanner.value = it
             }.onFailure { _statusBanner.value = it.message }
         }
@@ -375,7 +382,13 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun signOut() {
-        viewModelScope.launch { repo.prefsRepo.signOut() }
+        viewModelScope.launch {
+            GuardActivityReporter.record(getApplication(), eventType = "logout")
+            runCatching { GuardActivityReporter.flushPending(getApplication()) }
+            runCatching { GuardPushTokenRegistrar.unregister(getApplication()) }
+            GuardActivityReporter.clear(getApplication())
+            repo.prefsRepo.signOut()
+        }
     }
 }
 

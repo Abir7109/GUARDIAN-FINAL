@@ -15,6 +15,8 @@ object GuardConstants {
     const val CHANNEL_LOCATION_ALERT = "guard_location_alert"
     const val CHANNEL_TRIGGER_ALERT = "guard_trigger_alert"
     const val CHANNEL_ALARM = "guard_alarm"
+    const val CHANNEL_ADMIN = "guard_admin"
+    const val CHANNEL_UPDATE = "guard_update"
 
     const val NOTIFICATION_ID_PROTECTION = 7101
     const val NOTIFICATION_ID_SIREN = 7102
@@ -23,6 +25,9 @@ object GuardConstants {
     const val NOTIFICATION_ID_LOCATION_ALERT = 7105
     const val NOTIFICATION_ID_TRIGGER_ALERT = 7106
     const val NOTIFICATION_ID_POWER_SHIELD_ALERT = 7107
+    const val NOTIFICATION_ID_ADMIN_BASE = 7200
+    const val NOTIFICATION_ID_BLOCKED = 7201
+    const val NOTIFICATION_ID_UPDATE = 7202
 
     const val TRIGGER_COOLDOWN_MS = 60_000L
     const val ROUTINE_LOCATION_INTERVAL_MS = 180_000L
@@ -92,4 +97,5 @@ enum class GuardTriggerSource(val label: String) {
     USB("usb"),
     POWER("power"),
     MANUAL("manual"),
+    REMOTE("remote"),
 }

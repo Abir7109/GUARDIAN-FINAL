@@ -662,7 +662,14 @@ class GuardCommandAckRequest(BaseModel):
 
 class AdminGuardCommandCreate(BaseModel):
     device_id: str
-    command: Literal["request_checkin", "request_location_ping"] = "request_checkin"
+    command: Literal[
+        "request_checkin",
+        "request_location_ping",
+        "sync_now",
+        "engage_lockdown",
+        "end_lockdown",
+        "stop_siren",
+    ] = "request_checkin"
     payload: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(min_length=3, max_length=500)
     expires_in_minutes: int = Field(default=30, ge=1, le=1440)
@@ -684,3 +691,61 @@ class AutopilotSettingsUpdate(BaseModel):
     provider: Optional[Literal["gemini", "groq"]] = None
     model: Optional[str] = Field(default=None, min_length=3, max_length=80)
     fallback_model: Optional[str] = Field(default=None, min_length=3, max_length=80)
+
+
+class BlockUserRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class PushTokenRequest(BaseModel):
+    device_fingerprint: str = Field(min_length=8, max_length=96)
+    fcm_token: str = Field(min_length=20, max_length=512)
+
+
+class AppNotificationSend(BaseModel):
+    target_type: Literal["all", "user", "device"] = "all"
+    target_id: Optional[str] = Field(default=None, max_length=96)
+    title: str = Field(min_length=1, max_length=160)
+    body: str = Field(min_length=1, max_length=2000)
+    data: dict[str, Any] = Field(default_factory=dict)
+    high_priority: bool = True
+
+
+class AppActivityInput(BaseModel):
+    client_event_id: str = Field(min_length=4, max_length=64)
+    event_type: str = Field(min_length=2, max_length=48)
+    screen: Optional[str] = Field(default=None, max_length=80)
+    duration_seconds: Optional[int] = Field(default=None, ge=0, le=86400)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    occurred_at: Optional[datetime] = None
+
+
+class AppActivityBatchRequest(BaseModel):
+    device_fingerprint: Optional[str] = Field(default=None, max_length=96)
+    events: list[AppActivityInput] = Field(default_factory=list, max_length=100)
+
+
+class AppReleaseCreate(BaseModel):
+    platform: Literal["android"] = "android"
+    version_code: int = Field(ge=1)
+    version_name: str = Field(min_length=1, max_length=32)
+    min_supported_version_code: int = Field(default=1, ge=1)
+    apk_url: str = Field(min_length=8, max_length=1024)
+    sha256: Optional[str] = Field(default=None, max_length=64)
+    size_bytes: Optional[int] = Field(default=None, ge=0)
+    release_notes: str = Field(default="", max_length=4000)
+    is_active: bool = True
+
+
+class AppReleaseUpdate(BaseModel):
+    version_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    min_supported_version_code: Optional[int] = Field(default=None, ge=1)
+    apk_url: Optional[str] = Field(default=None, min_length=8, max_length=1024)
+    sha256: Optional[str] = Field(default=None, max_length=64)
+    size_bytes: Optional[int] = Field(default=None, ge=0)
+    release_notes: Optional[str] = Field(default=None, max_length=4000)
+    is_active: Optional[bool] = None
+
+
+class AppConfigUpdate(BaseModel):
+    values: dict[str, Any] = Field(default_factory=dict)

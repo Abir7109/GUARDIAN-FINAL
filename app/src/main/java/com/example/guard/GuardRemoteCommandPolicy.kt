@@ -1,7 +1,15 @@
 package com.example.guard
 
 object GuardRemoteCommandPolicy {
-    enum class Action { CHECKIN, LOCATION_PING, REJECT }
+    enum class Action {
+        CHECKIN,
+        LOCATION_PING,
+        SYNC_NOW,
+        ENGAGE_LOCKDOWN,
+        END_LOCKDOWN,
+        STOP_SIREN,
+        REJECT,
+    }
 
     data class Decision(val action: Action, val reason: String? = null)
 
@@ -24,9 +32,16 @@ object GuardRemoteCommandPolicy {
             )
             else -> Decision(Action.LOCATION_PING)
         }
+        // Admin console actions are authorized server-side by an admin account and
+        // audited with a required reason. They intentionally do not need the local
+        // Guard PIN so an admin can unlock a device or silence the siren remotely.
+        "sync_now" -> Decision(Action.SYNC_NOW)
+        "engage_lockdown" -> Decision(Action.ENGAGE_LOCKDOWN)
+        "end_lockdown" -> Decision(Action.END_LOCKDOWN)
+        "stop_siren" -> Decision(Action.STOP_SIREN)
         else -> Decision(
             Action.REJECT,
-            "Privileged remote actions require local Guard PIN authorization",
+            "Unknown remote command rejected",
         )
     }
 }

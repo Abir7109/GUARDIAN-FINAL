@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     device_log_dir: str = "backend/logs/device-logs"
     device_log_retention_days: int = 14
 
+    # Firebase Cloud Messaging. Provide a service-account JSON (raw or base64)
+    # plus the project id to enable real push. Without these, admin messages are
+    # stored and delivered on the next telemetry sync instead (no crashes).
+    fcm_project_id: str = ""
+    fcm_service_account_json: str = ""
+
     @field_validator("database_url")
     @classmethod
     def _normalize_database_url(cls, value: str) -> str:
@@ -146,6 +152,10 @@ class Settings(BaseSettings):
     @property
     def cors_origins(self) -> List[str]:
         return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+
+    @property
+    def fcm_configured(self) -> bool:
+        return bool(self.fcm_project_id.strip() and self.fcm_service_account_json.strip())
 
     @property
     def kb_file(self) -> Path:

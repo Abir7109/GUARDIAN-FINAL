@@ -2,6 +2,8 @@ package com.example.data.remote
 
 import android.content.Context
 import com.example.data.local.UserPreferencesRepository
+import com.example.guard.GuardActivityReporter
+import com.example.guard.GuardNotificationHelper
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
 import kotlinx.coroutines.flow.first
@@ -40,17 +42,26 @@ private class TokenRefreshAuthenticator(private val context: Context) : Authenti
         val session = runBlocking { prefs.prefsFlow.first() }
         if (session.refreshToken.isBlank()) return null
 
+        var refreshCode = 0
         val refreshed = runCatching {
             runBlocking {
                 val resp = GuardianApiService.createForRefresh()
                     .refresh(AuthRefreshReq(session.refreshToken))
+                refreshCode = resp.code()
                 if (resp.isSuccessful) resp.body() else null
             }
         }.getOrNull()
 
         if (refreshed == null) {
             if (response.code == 401 || response.code == 403) {
-                runBlocking { prefs.clearTokens() }
+                runBlocking { prefs.signOut() }
+                GuardActivityReporter.clear(context)
+                if (refreshCode == 403) {
+                    GuardNotificationHelper.showBlockedNotification(
+                        context,
+                        "Your account is blocked by an administrator. Guardian local protection continues on this device.",
+                    )
+                }
             }
             return null
         }
@@ -207,6 +218,85 @@ data class GuardCommandAckReq(
     val status: String,
     val result: String?,
     val error: String?,
+)
+
+@JsonClass(generateAdapter = true)
+data class AppReleaseDto(
+    @Json(name = "version_code") val versionCode: Int,
+    @Json(name = "version_name") val versionName: String,
+    @Json(name = "apk_url") val apkUrl: String,
+    val sha256: String? = null,
+    @Json(name = "size_bytes") val sizeBytes: Long? = null,
+    @Json(name = "release_notes") val releaseNotes: String = "",
+    @Json(name = "published_at") val publishedAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AppVersionRes(
+    val platform: String = "android",
+    @Json(name = "current_version_code") val currentVersionCode: Int = 0,
+    @Json(name = "update_available") val updateAvailable: Boolean = false,
+    @Json(name = "force_update") val forceUpdate: Boolean = false,
+    @Json(name = "min_supported_version_code") val minSupportedVersionCode: Int? = null,
+    val latest: AppReleaseDto? = null,
+    val message: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AppConfigRes(
+    @Json(name = "admin_messages_enabled") val adminMessagesEnabled: Boolean = true,
+    @Json(name = "photo_capture_default") val photoCaptureDefault: Boolean = true,
+    @Json(name = "command_poll_minutes") val commandPollMinutes: Int = 15,
+    @Json(name = "maintenance_banner") val maintenanceBanner: String = "",
+    @Json(name = "force_update_message") val forceUpdateMessage: String = "",
+)
+
+@JsonClass(generateAdapter = true)
+data class PushTokenReq(
+    @Json(name = "device_fingerprint") val deviceFingerprint: String,
+    @Json(name = "fcm_token") val fcmToken: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class NotificationDto(
+    val id: String,
+    val title: String,
+    val body: String,
+    val kind: String? = null,
+    val data: Map<String, String> = emptyMap(),
+    @Json(name = "is_read") val isRead: Boolean = false,
+    @Json(name = "target_device_id") val targetDeviceId: String? = null,
+    @Json(name = "sent_at") val sentAt: String? = null,
+    @Json(name = "created_at") val createdAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class NotificationsRes(
+    val notifications: List<NotificationDto> = emptyList(),
+    @Json(name = "server_time") val serverTime: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AppActivityEventDto(
+    @Json(name = "client_event_id") val clientEventId: String,
+    @Json(name = "event_type") val eventType: String,
+    val screen: String? = null,
+    @Json(name = "duration_seconds") val durationSeconds: Int? = null,
+    val metadata: Map<String, String> = emptyMap(),
+    @Json(name = "occurred_at") val occurredAt: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class AppActivityBatchReq(
+    @Json(name = "device_fingerprint") val deviceFingerprint: String? = null,
+    val events: List<AppActivityEventDto>,
+)
+
+@JsonClass(generateAdapter = true)
+data class AppActivityRes(
+    val accepted: Int = 0,
+    val duplicates: Int = 0,
+    val rejected: Int = 0,
 )
 
 @JsonClass(generateAdapter = true)
@@ -518,6 +608,46 @@ interface GuardianApiService {
         @Path("commandId") commandId: String,
         @Body req: GuardCommandAckReq,
     ): Response<Map<String, Any>>
+
+    @GET("api/v1/app/version")
+    suspend fun getAppVersion(
+        @Query("platform") platform: String = "android",
+        @Query("version_code") versionCode: Int,
+    ): Response<AppVersionRes>
+
+    @GET("api/v1/app/config")
+    suspend fun getAppConfig(): Response<AppConfigRes>
+
+    @POST("api/v1/guard/push-token")
+    suspend fun registerPushToken(
+        @Header("Authorization") bearer: String,
+        @Body req: PushTokenReq,
+    ): Response<Map<String, Any>>
+
+    @DELETE("api/v1/guard/push-token")
+    suspend fun clearPushToken(
+        @Header("Authorization") bearer: String,
+        @Query("device_fingerprint") deviceFingerprint: String,
+    ): Response<Map<String, Any>>
+
+    @GET("api/v1/notifications")
+    suspend fun getNotifications(
+        @Header("Authorization") bearer: String,
+        @Query("unread_only") unreadOnly: Boolean = true,
+        @Query("limit") limit: Int = 20,
+    ): Response<NotificationsRes>
+
+    @POST("api/v1/notifications/{notificationId}/read")
+    suspend fun markNotificationRead(
+        @Header("Authorization") bearer: String,
+        @Path("notificationId") notificationId: String,
+    ): Response<Map<String, Any>>
+
+    @POST("api/v1/app/activity")
+    suspend fun sendAppActivity(
+        @Header("Authorization") bearer: String,
+        @Body req: AppActivityBatchReq,
+    ): Response<AppActivityRes>
 
     @Multipart
     @POST("api/v1/guard/media/sessions")

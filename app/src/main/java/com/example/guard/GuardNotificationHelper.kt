@@ -82,9 +82,118 @@ object GuardNotificationHelper {
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
 
+        val admin = NotificationChannel(
+            GuardConstants.CHANNEL_ADMIN,
+            "Guardian messages",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Security notices and instructions from the Guardian AI team"
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        }
+
+        val update = NotificationChannel(
+            GuardConstants.CHANNEL_UPDATE,
+            "App updates",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Required or recommended Guardian AI app updates"
+            enableVibration(true)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        }
+
         nm.createNotificationChannels(
-            listOf(protection, siren, location, locationAlert, triggerAlert, alarm),
+            listOf(protection, siren, location, locationAlert, triggerAlert, alarm, admin, update),
         )
+    }
+
+    fun showAdminNotification(
+        context: Context,
+        title: String,
+        body: String,
+        notificationId: String?,
+    ) {
+        val openGuard = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val id = GuardConstants.NOTIFICATION_ID_ADMIN_BASE +
+            (notificationId?.hashCode()?.and(0x0FFF) ?: 1)
+        val pending = PendingIntent.getActivity(
+            context,
+            id,
+            openGuard,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_ADMIN)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+        } catch (e: SecurityException) {
+            Log.w("GuardNotification", "Unable to post admin notification", e)
+        }
+    }
+
+    fun showBlockedNotification(context: Context, detail: String) {
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_ADMIN)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle("Guardian AI account blocked")
+            .setContentText(detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .build()
+        try {
+            NotificationManagerCompat.from(context)
+                .notify(GuardConstants.NOTIFICATION_ID_BLOCKED, notification)
+        } catch (e: SecurityException) {
+            Log.w("GuardNotification", "Unable to post blocked notification", e)
+        }
+    }
+
+    fun clearBlockedNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(GuardConstants.NOTIFICATION_ID_BLOCKED)
+        }
+    }
+
+    fun showUpdateReady(
+        context: Context,
+        versionName: String,
+        installUri: android.net.Uri,
+    ) {
+        val install = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(installUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_UPDATE,
+            install,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_UPDATE)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle("Guardian AI $versionName ready to install")
+            .setContentText("Tap to install the downloaded update.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context)
+                .notify(GuardConstants.NOTIFICATION_ID_UPDATE, notification)
+        } catch (e: SecurityException) {
+            Log.w("GuardNotification", "Unable to post update notification", e)
+        }
     }
 
     fun showLocationWarning(context: Context, permissionMissing: Boolean): Boolean {

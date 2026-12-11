@@ -10,9 +10,12 @@ import com.example.guard.GuardCoroutines
 import com.example.guard.GuardDeviceLogWorker
 import com.example.guard.GuardPermissions
 import com.example.guard.GuardPreferencesRepository
+import com.example.guard.GuardPushTokenRegistrar
+import com.example.guard.GuardRemoteConfig
 import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardTelemetryWorker
+import com.example.guard.GuardUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,6 +69,9 @@ class GuardianApplication : Application() {
                 )
             }
         appScope.launch {
+            runCatching { GuardRemoteConfig.refresh(this@GuardianApplication) }
+            runCatching { GuardUpdateManager.check(this@GuardianApplication) }
+            GuardPushTokenRegistrar.register(this@GuardianApplication)
             GuardTelemetryWorker.schedulePeriodic(this@GuardianApplication)
             GuardTelemetryWorker.enqueue(this@GuardianApplication)
             if (GuardRemoteLogger.ENABLED) {

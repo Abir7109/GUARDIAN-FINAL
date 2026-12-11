@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.provider import LLMRouter
 from app.ai.safety import agent_output_is_safe
+from app.api.v1.app_control import DEFAULT_APP_CONFIG, PUBLIC_CONFIG_KEYS
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import ai_rate_limiter, rate_limit_by_user
@@ -18,6 +19,9 @@ from app.core.ttl_cache import sentinel_brief_cache
 from app.ml.inference import MLInferenceService
 from app.models.entities import (
     AIInteraction,
+    AppActivityEvent,
+    AppConfig,
+    AppRelease,
     AuditLog,
     AutopilotActivity,
     AutopilotConfig,
@@ -49,7 +53,12 @@ from app.rag.pipeline import HybridRAGPipeline
 from app.schemas.dto import (
     AdminGuardCommandCreate,
     AdminReviewRequest,
+    AppConfigUpdate,
+    AppNotificationSend,
+    AppReleaseCreate,
+    AppReleaseUpdate,
     AutopilotSettingsUpdate,
+    BlockUserRequest,
     CitationItem,
     EmergencyBriefAction,
     EmergencyBriefEvidence,
@@ -60,6 +69,7 @@ from app.schemas.dto import (
     RoleUpdateRequest,
 )
 from app.services import autopilot as autopilot_service
+from app.services import push as push_service
 from app.services.audit import record_audit
 from app.services.case_file import (
     build_structured_payload,
@@ -361,6 +371,8 @@ def list_users(
             "full_name": u.profile.full_name if u.profile else u.email,
             "preferred_language": u.profile.preferred_language if u.profile else "en",
             "created_at": u.created_at.isoformat(),
+            "blocked_at": u.blocked_at.isoformat() if u.blocked_at else None,
+            "blocked_reason": u.blocked_reason,
         }
         for u in users
     ]
@@ -412,6 +424,93 @@ def update_user_role(
     )
     db.commit()
     return {"user_id": target.id, "role": target.role, "is_active": target.is_active}
+
+
+def _ensure_not_last_active_admin(db: Session, target: User) -> None:
+    if target.role != "admin":
+        return
+    other_active_admins = (
+        db.query(User)
+        .filter(
+            User.role == "admin",
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
+            User.id != target.id,
+        )
+        .count()
+    )
+    if other_active_admins == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot block or remove the last active admin account",
+        )
+
+
+@router.post("/users/{user_id}/block")
+def block_user(
+    user_id: str,
+    body: BlockUserRequest,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None or target.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot block your own account")
+    if not target.is_active:
+        raise HTTPException(status_code=409, detail="User is already blocked")
+    _ensure_not_last_active_admin(db, target)
+
+    target.is_active = False
+    target.blocked_at = datetime.now(timezone.utc)
+    target.blocked_reason = body.reason.strip()
+    target.blocked_by_user_id = admin.id
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.user_blocked",
+        resource_type="user",
+        resource_id=target.id,
+        details={"reason": target.blocked_reason, "email": target.email},
+    )
+    db.commit()
+    return {
+        "user_id": target.id,
+        "is_active": target.is_active,
+        "blocked_at": target.blocked_at.isoformat(),
+        "blocked_reason": target.blocked_reason,
+    }
+
+
+@router.post("/users/{user_id}/unblock")
+def unblock_user(
+    user_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None or target.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.is_active:
+        raise HTTPException(status_code=409, detail="User is not blocked")
+
+    target.is_active = True
+    target.blocked_at = None
+    target.blocked_reason = None
+    target.blocked_by_user_id = None
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.user_unblocked",
+        resource_type="user",
+        resource_id=target.id,
+        details={"email": target.email},
+    )
+    db.commit()
+    return {"user_id": target.id, "is_active": target.is_active}
 
 
 def _purge_user_account_data(db: Session, target: User) -> dict[str, int]:
@@ -527,6 +626,10 @@ def _purge_user_account_data(db: Session, target: User) -> dict[str, int]:
     )
     purge("guard_devices", db.query(GuardDevice).filter(GuardDevice.user_id == target.id))
     purge("notifications", db.query(Notification).filter(Notification.user_id == target.id))
+    purge(
+        "app_activity_events",
+        db.query(AppActivityEvent).filter(AppActivityEvent.user_id == target.id),
+    )
     purge("sync_events", db.query(SyncEvent).filter(SyncEvent.user_id == target.id))
     db.query(AIInteraction).filter(AIInteraction.user_id == target.id).update(
         {AIInteraction.user_id: None}, synchronize_session=False
@@ -1645,6 +1748,7 @@ def list_guard_devices(
                 "battery_percent": device.battery_percent,
                 "network_type": device.network_type,
                 "pending_commands": pending_commands,
+                "push_ready": bool(device.fcm_token),
                 "online": age_seconds is not None and age_seconds <= 600,
                 "seconds_since_seen": age_seconds,
                 "last_seen_at": device.last_seen_at.isoformat() if device.last_seen_at else None,
@@ -2090,16 +2194,23 @@ def regenerate_case_file(
 @router.post("/guard/commands", status_code=201)
 def create_guard_command(
     body: AdminGuardCommandCreate,
+    background_tasks: BackgroundTasks,
     admin: User = Depends(require_roles("reviewer", "admin")),
     db: Session = Depends(get_db),
 ):
     device = db.get(GuardDevice, body.device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Guard device not found")
-    if body.command == "request_location_ping" and admin.role != "admin":
+    admin_only_commands = {
+        "request_location_ping",
+        "engage_lockdown",
+        "end_lockdown",
+        "stop_siren",
+    }
+    if body.command in admin_only_commands and admin.role != "admin":
         raise HTTPException(
             status_code=403,
-            detail="Only an admin can queue a location ping request",
+            detail="Only an admin can queue this command",
         )
 
     command = GuardCommand(
@@ -2133,6 +2244,19 @@ def create_guard_command(
         },
     )
     db.commit()
+    db.refresh(command)
+    if device.fcm_token:
+        background_tasks.add_task(
+            push_service.send_to_tokens,
+            [device.fcm_token],
+            data={
+                "type": "guard_command",
+                "action": "sync",
+                "command_id": command.id,
+                "command": command.command,
+            },
+            high_priority=True,
+        )
     return {
         "id": command.id,
         "status": command.status,
@@ -2141,8 +2265,9 @@ def create_guard_command(
         "expires_at": command.expires_at.isoformat() if command.expires_at else None,
         "note": (
             "Command queued for the next device telemetry sync (up to 15 minutes). "
-            "Location pings are accepted while Guard is armed; routine location sharing "
-            "is already mandatory while armed."
+            "An FCM wake-up is sent when the device has a push token. Location pings "
+            "are accepted while Guard is armed; remote lockdown and siren controls "
+            "are admin-only and audited."
         ),
     }
 
@@ -2212,3 +2337,570 @@ def list_guard_commands(
         }
         for command in commands
     ]
+
+
+# ---------------------------------------------------------------------------
+# Admin app control: push notifications, APK releases, remote config, usage
+# ---------------------------------------------------------------------------
+
+
+def _app_config_values(db: Session) -> dict[str, Any]:
+    values: dict[str, Any] = dict(DEFAULT_APP_CONFIG)
+    for row in db.query(AppConfig).all():
+        if row.key in DEFAULT_APP_CONFIG:
+            raw = row.value_json
+            values[row.key] = raw.get("value") if isinstance(raw, dict) else raw
+    return values
+
+
+def _release_payload(release: AppRelease) -> dict[str, Any]:
+    return {
+        "id": release.id,
+        "platform": release.platform,
+        "version_code": release.version_code,
+        "version_name": release.version_name,
+        "min_supported_version_code": release.min_supported_version_code,
+        "apk_url": release.apk_url,
+        "sha256": release.sha256,
+        "size_bytes": release.size_bytes,
+        "release_notes": release.release_notes or "",
+        "is_active": release.is_active,
+        "published_at": (
+            release.published_at.isoformat() if release.published_at else None
+        ),
+        "created_at": release.created_at.isoformat() if release.created_at else None,
+    }
+
+
+@router.get("/app/releases")
+def list_app_releases(
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    releases = (
+        db.query(AppRelease)
+        .order_by(AppRelease.platform.asc(), AppRelease.version_code.desc())
+        .limit(100)
+        .all()
+    )
+    return [_release_payload(release) for release in releases]
+
+
+@router.post("/app/releases", status_code=201)
+def publish_app_release(
+    body: AppReleaseCreate,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    release = (
+        db.query(AppRelease)
+        .filter(
+            AppRelease.platform == body.platform,
+            AppRelease.version_code == body.version_code,
+        )
+        .first()
+    )
+    created = release is None
+    if release is None:
+        release = AppRelease(
+            platform=body.platform,
+            version_code=body.version_code,
+            published_by_user_id=admin.id,
+        )
+        db.add(release)
+    release.version_name = body.version_name
+    release.min_supported_version_code = body.min_supported_version_code
+    release.apk_url = body.apk_url.strip()
+    release.sha256 = (body.sha256 or "").strip() or None
+    release.size_bytes = body.size_bytes
+    release.release_notes = body.release_notes
+    release.is_active = body.is_active
+    if body.is_active and release.published_at is None:
+        release.published_at = datetime.now(timezone.utc)
+    if not created:
+        release.published_by_user_id = admin.id
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.app_release_published" if created else "admin.app_release_updated",
+        resource_type="app_release",
+        resource_id=release.id,
+        details={
+            "version_code": release.version_code,
+            "version_name": release.version_name,
+            "min_supported_version_code": release.min_supported_version_code,
+            "is_active": release.is_active,
+        },
+    )
+    db.commit()
+    db.refresh(release)
+    return _release_payload(release)
+
+
+@router.patch("/app/releases/{release_id}")
+def update_app_release(
+    release_id: str,
+    body: AppReleaseUpdate,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    release = db.get(AppRelease, release_id)
+    if release is None:
+        raise HTTPException(status_code=404, detail="App release not found")
+    if body.version_name is not None:
+        release.version_name = body.version_name
+    if body.min_supported_version_code is not None:
+        release.min_supported_version_code = body.min_supported_version_code
+    if body.apk_url is not None:
+        release.apk_url = body.apk_url.strip()
+    if body.sha256 is not None:
+        release.sha256 = body.sha256.strip() or None
+    if body.size_bytes is not None:
+        release.size_bytes = body.size_bytes
+    if body.release_notes is not None:
+        release.release_notes = body.release_notes
+    if body.is_active is not None:
+        release.is_active = body.is_active
+        if body.is_active and release.published_at is None:
+            release.published_at = datetime.now(timezone.utc)
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.app_release_updated",
+        resource_type="app_release",
+        resource_id=release.id,
+        details={"is_active": release.is_active},
+    )
+    db.commit()
+    db.refresh(release)
+    return _release_payload(release)
+
+
+@router.get("/app/config")
+def get_app_config(
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    return {"values": _app_config_values(db)}
+
+
+@router.patch("/app/config")
+def update_app_config(
+    body: AppConfigUpdate,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    unknown = [key for key in body.values if key not in PUBLIC_CONFIG_KEYS]
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown app config keys: {', '.join(sorted(unknown))}",
+        )
+
+    def coerce(key: str, value: Any) -> Any:
+        if key in {"admin_messages_enabled", "photo_capture_default"}:
+            return bool(value)
+        if key == "command_poll_minutes":
+            try:
+                return max(5, min(60, int(value)))
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail="command_poll_minutes must be an integer",
+                ) from exc
+        return str(value or "")[:500]
+
+    for key, value in body.values.items():
+        row = db.get(AppConfig, key)
+        if row is None:
+            row = AppConfig(key=key, updated_by_user_id=admin.id)
+            db.add(row)
+        row.value_json = {"value": coerce(key, value)}
+        row.updated_by_user_id = admin.id
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.app_config_updated",
+        resource_type="app_config",
+        details={"keys": sorted(body.values.keys())},
+    )
+    db.commit()
+    return {"values": _app_config_values(db)}
+
+
+@router.get("/notifications")
+def list_admin_notifications(
+    limit: int = Query(default=50, ge=1, le=200),
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(Notification)
+        .filter(Notification.kind == "admin")
+        .order_by(Notification.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    users = {
+        user.id: user
+        for user in db.query(User)
+        .filter(User.id.in_({row.user_id for row in rows} or {""}))
+        .all()
+    }
+    return [
+        {
+            "id": row.id,
+            "user_id": row.user_id,
+            "user_email": users[row.user_id].email if row.user_id in users else None,
+            "target_device_id": row.target_device_id,
+            "title": row.title,
+            "body": row.body,
+            "is_read": row.is_read,
+            "sent_at": row.sent_at.isoformat() if row.sent_at else None,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]
+
+
+@router.post("/notifications/send", status_code=201)
+def send_admin_notification(
+    body: AppNotificationSend,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target_device: GuardDevice | None = None
+    if body.target_type == "user":
+        if not body.target_id:
+            raise HTTPException(status_code=400, detail="target_id is required for a user target")
+        target_user = db.get(User, body.target_id)
+        if target_user is None or target_user.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Target user not found")
+    elif body.target_type == "device":
+        if not body.target_id:
+            raise HTTPException(status_code=400, detail="target_id is required for a device target")
+        target_device = db.get(GuardDevice, body.target_id)
+        if target_device is None:
+            raise HTTPException(status_code=404, detail="Target device not found")
+        target_user = db.get(User, target_device.user_id)
+        if target_user is None or target_user.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Device owner not found")
+    elif body.target_type == "all":
+        if body.target_id:
+            raise HTTPException(status_code=400, detail="target_id must be omitted for all")
+        target_user = None
+    else:  # pragma: no cover - Literal guards this
+        raise HTTPException(status_code=400, detail="Unsupported target type")
+
+    now = datetime.now(timezone.utc)
+    if body.target_type == "all":
+        recipients = (
+            db.query(User)
+            .filter(User.is_active.is_(True), User.deleted_at.is_(None))
+            .all()
+        )
+    else:
+        recipients = [target_user]
+
+    notifications: list[Notification] = []
+    for recipient in recipients:
+        row = Notification(
+            user_id=recipient.id,
+            title=body.title.strip(),
+            body=body.body.strip(),
+            kind="admin",
+            data_json=body.data,
+            target_device_id=target_device.id if target_device else None,
+            sent_at=now,
+        )
+        db.add(row)
+        notifications.append(row)
+    db.commit()
+
+    config = _app_config_values(db)
+    push_enabled = bool(config.get("admin_messages_enabled", True))
+    notification_by_user = {row.user_id: row for row in notifications}
+
+    device_query = db.query(GuardDevice).filter(GuardDevice.fcm_token.isnot(None))
+    if body.target_type == "device" and target_device is not None:
+        device_query = device_query.filter(GuardDevice.id == target_device.id)
+    elif body.target_type == "user":
+        device_query = device_query.filter(GuardDevice.user_id == recipients[0].id)
+    else:
+        device_query = device_query.filter(
+            GuardDevice.user_id.in_([row.user_id for row in notifications] or [""])
+        )
+    devices = device_query.limit(500).all()
+
+    push_totals = {"sent": 0, "failed": 0, "skipped": 0, "invalid_tokens": 0}
+    invalid_tokens: list[str] = []
+    for device in devices:
+        row = notification_by_user.get(device.user_id)
+        if row is None:
+            continue
+        if not push_enabled:
+            push_totals["skipped"] += 1
+            continue
+        result = push_service.send_to_tokens(
+            [device.fcm_token],
+            title=body.title.strip(),
+            body=body.body.strip(),
+            data={
+                **{str(key): value for key, value in (body.data or {}).items()},
+                "type": "admin_notification",
+                "notification_id": row.id,
+            },
+            high_priority=body.high_priority,
+        )
+        push_totals["sent"] += result.sent
+        push_totals["failed"] += result.failed
+        push_totals["skipped"] += int(result.get("skipped", 0))
+        invalid_tokens.extend(result.invalid_tokens)
+
+    if invalid_tokens:
+        db.query(GuardDevice).filter(GuardDevice.fcm_token.in_(invalid_tokens)).update(
+            {GuardDevice.fcm_token: None},
+            synchronize_session=False,
+        )
+        db.commit()
+
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.notification_sent",
+        resource_type="notification",
+        details={
+            "target_type": body.target_type,
+            "target_id": body.target_id,
+            "recipients": len(notifications),
+            "push": {**push_totals, "invalid_tokens": len(invalid_tokens)},
+            "push_enabled": push_enabled,
+        },
+    )
+    db.commit()
+    return {
+        "notification_ids": [row.id for row in notifications],
+        "recipients": len(notifications),
+        "push": push_totals,
+        "push_enabled": push_enabled,
+        "fcm_configured": push_service.is_configured(),
+    }
+
+
+@router.get("/usage/overview")
+def app_usage_overview(
+    days: int = Query(default=7, ge=1, le=90),
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=days)
+    events = db.query(AppActivityEvent).filter(AppActivityEvent.occurred_at >= start)
+    session_events = events.filter(AppActivityEvent.event_type == "session_end")
+    session_count = session_events.count()
+    avg_duration = (
+        db.query(func.avg(AppActivityEvent.duration_seconds))
+        .filter(
+            AppActivityEvent.occurred_at >= start,
+            AppActivityEvent.event_type == "session_end",
+            AppActivityEvent.duration_seconds.isnot(None),
+        )
+        .scalar()
+    )
+
+    daily_rows = (
+        db.query(
+            func.date(AppActivityEvent.occurred_at),
+            func.count(func.distinct(AppActivityEvent.user_id)),
+        )
+        .filter(AppActivityEvent.occurred_at >= start)
+        .group_by(func.date(AppActivityEvent.occurred_at))
+        .order_by(func.date(AppActivityEvent.occurred_at))
+        .all()
+    )
+    session_rows = (
+        db.query(
+            func.date(AppActivityEvent.occurred_at),
+            func.count(AppActivityEvent.id),
+        )
+        .filter(
+            AppActivityEvent.occurred_at >= start,
+            AppActivityEvent.event_type == "session_end",
+        )
+        .group_by(func.date(AppActivityEvent.occurred_at))
+        .order_by(func.date(AppActivityEvent.occurred_at))
+        .all()
+    )
+    sessions_by_day = {str(row[0])[:10]: int(row[1]) for row in session_rows}
+    daily = [
+        {
+            "date": str(row[0])[:10],
+            "active_users": int(row[1]),
+            "sessions": sessions_by_day.get(str(row[0])[:10], 0),
+        }
+        for row in daily_rows
+    ]
+
+    top_screens = [
+        {"screen": row[0] or "unknown", "count": int(row[1])}
+        for row in db.query(AppActivityEvent.screen, func.count(AppActivityEvent.id))
+        .filter(
+            AppActivityEvent.occurred_at >= start,
+            AppActivityEvent.event_type == "screen_view",
+        )
+        .group_by(AppActivityEvent.screen)
+        .order_by(func.count(AppActivityEvent.id).desc())
+        .limit(10)
+        .all()
+    ]
+    top_features = [
+        {"feature": row[0] or "unknown", "count": int(row[1])}
+        for row in db.query(AppActivityEvent.screen, func.count(AppActivityEvent.id))
+        .filter(
+            AppActivityEvent.occurred_at >= start,
+            AppActivityEvent.event_type == "feature_used",
+        )
+        .group_by(AppActivityEvent.screen)
+        .order_by(func.count(AppActivityEvent.id).desc())
+        .limit(10)
+        .all()
+    ]
+    versions = [
+        {"app_version": row[0] or "unknown", "devices": int(row[1])}
+        for row in db.query(GuardDevice.app_version, func.count(GuardDevice.id))
+        .group_by(GuardDevice.app_version)
+        .order_by(func.count(GuardDevice.id).desc())
+        .limit(10)
+        .all()
+    ]
+    active_user_count = (
+        db.query(func.count(func.distinct(AppActivityEvent.user_id)))
+        .filter(AppActivityEvent.occurred_at >= start)
+        .scalar()
+        or 0
+    )
+    total_users = (
+        db.query(User)
+        .filter(User.is_active.is_(True), User.deleted_at.is_(None))
+        .count()
+    )
+    blocked_users = (
+        db.query(User)
+        .filter(
+            User.is_active.is_(False),
+            User.deleted_at.is_(None),
+        )
+        .count()
+    )
+    new_users = (
+        db.query(User)
+        .filter(User.created_at >= start, User.deleted_at.is_(None))
+        .count()
+    )
+    device_total = db.query(GuardDevice).count()
+    device_online = (
+        db.query(GuardDevice).filter(GuardDevice.last_seen_at >= now - timedelta(minutes=10)).count()
+    )
+    push_ready = (
+        db.query(GuardDevice).filter(GuardDevice.fcm_token.isnot(None)).count()
+    )
+
+    return {
+        "window_days": days,
+        "generated_at": now.isoformat(),
+        "sessions": session_count,
+        "avg_session_seconds": round(float(avg_duration), 1) if avg_duration else 0,
+        "active_users": int(active_user_count),
+        "total_users": total_users,
+        "blocked_users": blocked_users,
+        "new_users": new_users,
+        "device_total": device_total,
+        "device_online": device_online,
+        "push_ready_devices": push_ready,
+        "daily": daily,
+        "top_screens": top_screens,
+        "top_features": top_features,
+        "versions": versions,
+    }
+
+
+@router.get("/users/{user_id}/usage")
+def app_user_usage(
+    user_id: str,
+    days: int = Query(default=7, ge=1, le=90),
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None or target.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="User not found")
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=days)
+    query = db.query(AppActivityEvent).filter(
+        AppActivityEvent.user_id == target.id,
+        AppActivityEvent.occurred_at >= start,
+    )
+    counts = {
+        row[0]: int(row[1])
+        for row in query.with_entities(
+            AppActivityEvent.event_type,
+            func.count(AppActivityEvent.id),
+        )
+        .group_by(AppActivityEvent.event_type)
+        .all()
+    }
+    screens = [
+        {"screen": row[0] or "unknown", "count": int(row[1])}
+        for row in db.query(AppActivityEvent.screen, func.count(AppActivityEvent.id))
+        .filter(
+            AppActivityEvent.user_id == target.id,
+            AppActivityEvent.occurred_at >= start,
+            AppActivityEvent.event_type == "screen_view",
+        )
+        .group_by(AppActivityEvent.screen)
+        .order_by(func.count(AppActivityEvent.id).desc())
+        .limit(10)
+        .all()
+    ]
+    recent = (
+        query.order_by(AppActivityEvent.occurred_at.desc()).limit(50).all()
+    )
+    devices = db.query(GuardDevice).filter(GuardDevice.user_id == target.id).all()
+    return {
+        "user_id": target.id,
+        "email": target.email,
+        "is_active": target.is_active,
+        "blocked_reason": target.blocked_reason,
+        "window_days": days,
+        "event_counts": counts,
+        "sessions": counts.get("session_end", 0),
+        "top_screens": screens,
+        "recent_events": [
+            {
+                "id": row.id,
+                "event_type": row.event_type,
+                "screen": row.screen,
+                "duration_seconds": row.duration_seconds,
+                "metadata": row.metadata_json or {},
+                "occurred_at": row.occurred_at.isoformat() if row.occurred_at else None,
+            }
+            for row in recent
+        ],
+        "devices": [
+            {
+                "id": device.id,
+                "label": device.label,
+                "app_version": device.app_version,
+                "armed": device.armed,
+                "push_ready": bool(device.fcm_token),
+                "last_seen_at": (
+                    device.last_seen_at.isoformat() if device.last_seen_at else None
+                ),
+            }
+            for device in devices
+        ],
+    }

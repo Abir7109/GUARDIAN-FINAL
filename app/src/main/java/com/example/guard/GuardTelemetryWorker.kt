@@ -41,6 +41,14 @@ class GuardTelemetryWorker(
         val settings = GuardPreferencesRepository(applicationContext).settingsFlow.first()
         val permissions = GuardPermissions.snapshot(applicationContext)
 
+        runCatching {
+            val pollMinutesChanged = GuardRemoteConfig.refresh(applicationContext, api)
+            if (pollMinutesChanged) schedulePeriodic(applicationContext)
+        }
+        runCatching { GuardUpdateManager.check(applicationContext, api) }
+        GuardPushTokenRegistrar.register(applicationContext)
+        runCatching { GuardActivityReporter.flush(applicationContext, api, bearer, fingerprint) }
+
         return try {
             val heartbeat = api.sendGuardHeartbeat(
                 bearer,
@@ -69,8 +77,37 @@ class GuardTelemetryWorker(
                         GuardLocationHelper.hasLocationPermission(applicationContext),
                 ),
             )
+            if (heartbeat.code() == 403) {
+                runCatching { GuardPushTokenRegistrar.unregister(applicationContext) }
+                runCatching {
+                    UserPreferencesRepository(applicationContext).signOut()
+                    GuardActivityReporter.clear(applicationContext)
+                    GuardNotificationHelper.showBlockedNotification(
+                        applicationContext,
+                        "Your account is blocked by an administrator. Guardian local protection continues on this device.",
+                    )
+                }
+                return Result.success()
+            }
             if (!heartbeat.isSuccessful) {
                 return if (heartbeat.code() in 400..499) Result.success() else Result.retry()
+            }
+
+            if (GuardRemoteConfig.current(applicationContext).adminMessagesEnabled) {
+                runCatching {
+                    val inbox = api.getNotifications(bearer, unreadOnly = true, limit = 20)
+                    if (inbox.isSuccessful) {
+                        inbox.body()?.notifications.orEmpty().forEach { notification ->
+                            GuardNotificationHelper.showAdminNotification(
+                                applicationContext,
+                                notification.title,
+                                notification.body,
+                                notification.id,
+                            )
+                            runCatching { api.markNotificationRead(bearer, notification.id) }
+                        }
+                    }
+                }
             }
 
             val pendingEvents = queue.pending()
@@ -124,6 +161,76 @@ class GuardTelemetryWorker(
                                     status = if (uploaded) "acknowledged" else "failed",
                                     result = if (uploaded) "location ping uploaded" else null,
                                     error = if (uploaded) null else "Unable to obtain or upload location",
+                                ),
+                            )
+                        }
+                        GuardRemoteCommandPolicy.Action.SYNC_NOW -> {
+                            IncidentSyncWorker.enqueue(applicationContext)
+                            acknowledge(
+                                api,
+                                bearer,
+                                command.id,
+                                GuardCommandAckReq(
+                                    deviceFingerprint = fingerprint,
+                                    status = "acknowledged",
+                                    result = "remote sync requested; uploads enqueued",
+                                    error = null,
+                                ),
+                            )
+                        }
+                        GuardRemoteCommandPolicy.Action.ENGAGE_LOCKDOWN -> {
+                            val engaged = runCatching {
+                                GuardLockdownController.engage(
+                                    applicationContext,
+                                    GuardTriggerSource.REMOTE,
+                                    "admin_command",
+                                    null,
+                                )
+                            }.isSuccess
+                            acknowledge(
+                                api,
+                                bearer,
+                                command.id,
+                                GuardCommandAckReq(
+                                    deviceFingerprint = fingerprint,
+                                    status = if (engaged) "acknowledged" else "failed",
+                                    result = if (engaged) "lockdown engaged by administrator" else null,
+                                    error = if (engaged) null else "Unable to engage lockdown",
+                                ),
+                            )
+                        }
+                        GuardRemoteCommandPolicy.Action.END_LOCKDOWN -> {
+                            val released = runCatching {
+                                GuardLockdownController.release(
+                                    applicationContext,
+                                    releasedBy = "administrator",
+                                )
+                            }.isSuccess
+                            acknowledge(
+                                api,
+                                bearer,
+                                command.id,
+                                GuardCommandAckReq(
+                                    deviceFingerprint = fingerprint,
+                                    status = if (released) "acknowledged" else "failed",
+                                    result = if (released) "lockdown released by administrator" else null,
+                                    error = if (released) null else "Unable to release lockdown",
+                                ),
+                            )
+                        }
+                        GuardRemoteCommandPolicy.Action.STOP_SIREN -> {
+                            val stopped = runCatching {
+                                GuardServiceController.stopSiren(applicationContext)
+                            }.isSuccess
+                            acknowledge(
+                                api,
+                                bearer,
+                                command.id,
+                                GuardCommandAckReq(
+                                    deviceFingerprint = fingerprint,
+                                    status = if (stopped) "acknowledged" else "failed",
+                                    result = if (stopped) "siren stopped by administrator" else null,
+                                    error = if (stopped) null else "Unable to stop siren",
                                 ),
                             )
                         }
@@ -224,12 +331,13 @@ class GuardTelemetryWorker(
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
-                val request = PeriodicWorkRequestBuilder<GuardTelemetryWorker>(15, TimeUnit.MINUTES)
+                val minutes = GuardRemoteConfig.current(context).commandPollMinutes.toLong()
+                val request = PeriodicWorkRequestBuilder<GuardTelemetryWorker>(minutes, TimeUnit.MINUTES)
                     .setConstraints(constraints)
                     .build()
                 WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                     PERIODIC_WORK_NAME,
-                    ExistingPeriodicWorkPolicy.KEEP,
+                    ExistingPeriodicWorkPolicy.UPDATE,
                     request,
                 )
             }

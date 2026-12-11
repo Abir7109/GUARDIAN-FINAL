@@ -32,6 +32,7 @@ import com.example.domain.LocalActionPlan
 import com.example.domain.LocalActionPlanStep
 import com.example.domain.LocalSecurityEngine
 import com.example.guard.GuardCaseFileBuilder
+import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardTelemetryWorker
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.Flow
@@ -95,10 +96,19 @@ class GuardianRepository(
             if (resp.isSuccessful && resp.body() != null) {
                 val b = resp.body()!!
                 prefsRepo.setSession(b.fullName, b.email, b.accessToken, b.refreshToken, offlineOnly = false)
+                GuardNotificationHelper.clearBlockedNotification(context)
                 runCatching { retryPendingEmergencyContactSync() }
                 Result.success(Unit)
             } else {
-                Result.failure(Exception("Server login failed (${resp.code()}) — verify credentials or continue Offline Mode."))
+                val detail = runCatching {
+                    JSONObject(resp.errorBody()?.string().orEmpty()).optString("detail")
+                }.getOrDefault("")
+                val message = if (resp.code() == 403 && detail.isNotBlank()) {
+                    detail
+                } else {
+                    "Server login failed (${resp.code()}) — verify credentials or continue Offline Mode."
+                }
+                Result.failure(Exception(message))
             }
         } catch (e: KeystoreCryptoManager.SecureStorageException) {
             Result.failure(Exception("Secure storage unavailable (${e.message}). Login was not saved."))

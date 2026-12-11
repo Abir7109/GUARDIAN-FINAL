@@ -30,6 +30,8 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -60,6 +62,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,7 +84,10 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncidentDetailScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.guard.GuardActivityReporter
+import com.example.guard.GuardRemoteConfig
 import com.example.guard.GuardServiceController
+import com.example.guard.GuardUpdateManager
 import com.example.ui.screens.ResourcesDirectoryScreen
 import com.example.ui.screens.TrustedContactsScreen
 import com.example.ui.theme.ButterYellow
@@ -91,6 +97,7 @@ import com.example.ui.theme.SoftCharcoal
 import com.example.ui.theme.SoftShadow
 import com.example.ui.theme.WarmIvory
 import com.example.ui.viewmodel.GuardianViewModel
+import kotlinx.coroutines.delay
 
 object GuardianRoutes {
     const val HOME = "home"
@@ -115,6 +122,8 @@ private data class NavTabItem(
 )
 
 class MainActivity : ComponentActivity() {
+    private var sessionStartedAt = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -123,6 +132,25 @@ class MainActivity : ComponentActivity() {
                 GuardianAppRoot()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        sessionStartedAt = System.currentTimeMillis()
+        GuardActivityReporter.record(this, eventType = "app_open")
+    }
+
+    override fun onStop() {
+        if (sessionStartedAt > 0L) {
+            val seconds = ((System.currentTimeMillis() - sessionStartedAt) / 1000).toInt()
+            GuardActivityReporter.record(
+                this,
+                eventType = "session_end",
+                durationSeconds = seconds.coerceAtLeast(0),
+            )
+            sessionStartedAt = 0L
+        }
+        super.onStop()
     }
 }
 
@@ -137,6 +165,12 @@ fun GuardianAppRoot(
     val guardPrefs by app.guardPreferencesRepository.settingsFlow
         .collectAsStateWithLifecycle(initialValue = null)
     val snackbarHostState = remember { SnackbarHostState() }
+    var requiredUpdate by remember { mutableStateOf(GuardUpdateManager.requiredUpdate(app)) }
+
+    LaunchedEffect(Unit) {
+        runCatching { GuardUpdateManager.check(app) }
+        requiredUpdate = GuardUpdateManager.requiredUpdate(app)
+    }
 
     LaunchedEffect(banner) {
         if (!banner.isNullOrBlank()) {
@@ -145,11 +179,24 @@ fun GuardianAppRoot(
         }
     }
 
+    LaunchedEffect(Unit) {
+        val maintenanceBanner = GuardRemoteConfig.current(app).maintenanceBanner
+        if (maintenanceBanner.isNotBlank()) {
+            snackbarHostState.showSnackbar(maintenanceBanner)
+        }
+    }
+
     LaunchedEffect(guardPrefs?.armed, guardPrefs?.autoStart) {
         val guard = guardPrefs ?: return@LaunchedEffect
         if (guard.armed && guard.autoStart) {
             GuardServiceController.startProtection(app)
         }
+    }
+
+    val blockingUpdate = requiredUpdate ?: GuardUpdateManager.requiredUpdate(app)
+    if (blockingUpdate != null) {
+        ForceUpdateScreen(app, blockingUpdate)
+        return
     }
 
     if (!state.prefs.onboardingDone) {
@@ -178,6 +225,10 @@ fun GuardianAppRoot(
     val currentRoute = backStackEntry?.destination?.route ?: GuardianRoutes.HOME
     val bn = state.prefs.language == "bn"
     var autoSetupPrompted by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(currentRoute) {
+        GuardActivityReporter.record(app, eventType = "screen_view", screen = currentRoute)
+    }
 
     LaunchedEffect(guardPrefs, currentRoute) {
         val guard = guardPrefs ?: return@LaunchedEffect
@@ -480,6 +531,86 @@ private fun WellnessNavBarItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun ForceUpdateScreen(
+    app: GuardianApplication,
+    update: GuardUpdateManager.AvailableUpdate,
+) {
+    var downloaded by remember(update.versionCode) {
+        mutableStateOf(GuardUpdateManager.apkFile(app, update.versionCode).isFile)
+    }
+
+    LaunchedEffect(update.versionCode) {
+        while (!downloaded) {
+            delay(1500)
+            downloaded = GuardUpdateManager.apkFile(app, update.versionCode).isFile
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WarmIvory)
+            .padding(horizontal = 32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.AutoAwesome,
+            contentDescription = null,
+            tint = SoftCharcoal,
+            modifier = Modifier.size(56.dp),
+        )
+        Spacer(Modifier.height(20.dp))
+        Text(
+            text = "Update required",
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            color = SoftCharcoal,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Version ${update.versionName} is required to keep using Guardian AI.",
+            fontSize = 15.sp,
+            color = SoftCharcoal,
+            textAlign = TextAlign.Center,
+        )
+        if (update.message.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = update.message,
+                fontSize = 14.sp,
+                color = SoftCharcoal.copy(alpha = 0.75f),
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        Button(
+            onClick = { GuardUpdateManager.installOrDownload(app) },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = SoftCharcoal,
+                contentColor = WarmIvory,
+            ),
+        ) {
+            Text(
+                text = if (downloaded) "Install update" else "Download update",
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = if (downloaded) {
+                "Android may ask you to allow installs from Guardian AI."
+            } else {
+                "The download continues in the background. This screen unlocks after the update installs."
+            },
+            fontSize = 12.sp,
+            color = SoftCharcoal.copy(alpha = 0.65f),
+            textAlign = TextAlign.Center,
         )
     }
 }

@@ -83,7 +83,8 @@ def login(
     _: None = Depends(rate_limit_by_ip(auth_rate_limiter)),
 ):
     user = db.query(User).filter(User.email == body.email.lower()).first()
-    if not user or not verify_password(body.password, user.password_hash) or not user.is_active:
+    password_ok = bool(user and verify_password(body.password, user.password_hash))
+    if not user or not password_ok:
         record_audit(
             db,
             actor_user_id=user.id if user else None,
@@ -96,6 +97,25 @@ def login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
+        )
+    if not user.is_active or user.deleted_at is not None:
+        record_audit(
+            db,
+            actor_user_id=user.id,
+            actor_role=user.role,
+            action="auth.login_blocked",
+            resource_type="user",
+            resource_id=user.id,
+        )
+        db.commit()
+        if user.deleted_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account blocked by administrator",
         )
 
     profile = user.profile
@@ -124,8 +144,15 @@ def login(
 def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
     payload = decode_token(body.refresh_token, expected_type="refresh")
     user = db.get(User, payload["sub"])
-    if not user or not user.is_active or user.deleted_at is not None:
+    if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account unavailable")
+    if user.deleted_at is not None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account unavailable")
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account blocked by administrator",
+        )
     profile = user.profile
     return AuthResponse(
         access_token=create_access_token(user.id, user.role),

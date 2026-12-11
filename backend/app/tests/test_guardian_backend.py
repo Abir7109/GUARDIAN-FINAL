@@ -2666,3 +2666,504 @@ def test_admin_can_permanently_delete_user(client: TestClient):
         assert db.query(Notification).filter(Notification.user_id == user_id).count() == 0
     finally:
         db.close()
+
+
+def test_admin_can_block_and_unblock_user(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+    admin_id = admin_login.json()["user_id"]
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "block-target@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Block Target",
+        },
+    )
+    assert reg.status_code == 201
+    user_id = reg.json()["user_id"]
+    user_headers = _auth_header(reg.json()["access_token"])
+    refresh_token = reg.json()["refresh_token"]
+
+    self_block = client.post(
+        f"/api/v1/admin/users/{admin_id}/block",
+        headers=admin_headers,
+        json={"reason": "should not work"},
+    )
+    assert self_block.status_code == 400
+
+    blocked = client.post(
+        f"/api/v1/admin/users/{user_id}/block",
+        headers=admin_headers,
+        json={"reason": "Abusive behavior"},
+    )
+    assert blocked.status_code == 200, blocked.text
+    assert blocked.json()["is_active"] is False
+    assert blocked.json()["blocked_reason"] == "Abusive behavior"
+
+    relogin = client.post(
+        "/api/v1/auth/login",
+        json={"email": "block-target@example.com", "password": "StrongPassword!2026"},
+    )
+    assert relogin.status_code == 403
+    assert relogin.json()["detail"] == "Account blocked by administrator"
+
+    refresh = client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_token})
+    assert refresh.status_code == 403
+
+    existing_token = client.get("/api/v1/users/me", headers=user_headers)
+    assert existing_token.status_code == 401
+
+    listed = client.get("/api/v1/admin/users", headers=admin_headers)
+    assert listed.status_code == 200
+    row = next(item for item in listed.json() if item["id"] == user_id)
+    assert row["is_active"] is False
+    assert row["blocked_reason"] == "Abusive behavior"
+
+    unblocked = client.post(
+        f"/api/v1/admin/users/{user_id}/unblock",
+        headers=admin_headers,
+    )
+    assert unblocked.status_code == 200
+    assert unblocked.json()["is_active"] is True
+
+    relogin_after = client.post(
+        "/api/v1/auth/login",
+        json={"email": "block-target@example.com", "password": "StrongPassword!2026"},
+    )
+    assert relogin_after.status_code == 200
+
+    block_again = client.post(
+        f"/api/v1/admin/users/{user_id}/unblock",
+        headers=admin_headers,
+    )
+    assert block_again.status_code == 409
+
+
+def test_app_release_version_and_remote_config(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    publish = client.post(
+        "/api/v1/admin/app/releases",
+        headers=admin_headers,
+        json={
+            "version_code": 7,
+            "version_name": "1.6.0",
+            "min_supported_version_code": 7,
+            "apk_url": "https://example.com/guardian-1.6.0.apk",
+            "sha256": "a" * 64,
+            "size_bytes": 12345678,
+            "release_notes": "Admin app control test release",
+            "is_active": True,
+        },
+    )
+    assert publish.status_code == 201, publish.text
+    release_id = publish.json()["id"]
+
+    old_version = client.get("/api/v1/app/version?platform=android&version_code=6")
+    assert old_version.status_code == 200
+    payload = old_version.json()
+    assert payload["update_available"] is True
+    assert payload["force_update"] is True
+    assert payload["min_supported_version_code"] == 7
+    assert payload["latest"]["version_code"] == 7
+
+    current = client.get("/api/v1/app/version?platform=android&version_code=7")
+    assert current.status_code == 200
+    assert current.json()["update_available"] is False
+    assert current.json()["force_update"] is False
+
+    updated = client.patch(
+        f"/api/v1/admin/app/releases/{release_id}",
+        headers=admin_headers,
+        json={"is_active": False},
+    )
+    assert updated.status_code == 200
+    inactive = client.get("/api/v1/app/version?platform=android&version_code=6")
+    assert inactive.status_code == 200
+    assert inactive.json()["latest"] is None
+    assert inactive.json()["force_update"] is False
+
+    config_patch = client.patch(
+        "/api/v1/admin/app/config",
+        headers=admin_headers,
+        json={"values": {"command_poll_minutes": 20}},
+    )
+    assert config_patch.status_code == 200, config_patch.text
+    public_config = client.get("/api/v1/app/config")
+    assert public_config.status_code == 200
+    assert public_config.json()["command_poll_minutes"] == 20
+
+    bad_key = client.patch(
+        "/api/v1/admin/app/config",
+        headers=admin_headers,
+        json={"values": {"unknown_flag": True}},
+    )
+    assert bad_key.status_code == 400
+
+    restore = client.patch(
+        "/api/v1/admin/app/config",
+        headers=admin_headers,
+        json={"values": {"command_poll_minutes": 15, "admin_messages_enabled": True}},
+    )
+    assert restore.status_code == 200
+
+
+def test_admin_push_notifications_inbox_and_device_target(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "notify-target@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Notify Target",
+        },
+    )
+    assert reg.status_code == 201
+    user_id = reg.json()["user_id"]
+    user_headers = _auth_header(reg.json()["access_token"])
+
+    sent = client.post(
+        "/api/v1/admin/notifications/send",
+        headers=admin_headers,
+        json={
+            "target_type": "user",
+            "target_id": user_id,
+            "title": "Security notice",
+            "body": "Please verify your emergency contacts.",
+            "data": {"deeplink": "settings"},
+        },
+    )
+    assert sent.status_code == 201, sent.text
+    body = sent.json()
+    assert body["recipients"] == 1
+    assert body["fcm_configured"] is False
+
+    inbox = client.get("/api/v1/notifications", headers=user_headers)
+    assert inbox.status_code == 200
+    items = inbox.json()["notifications"]
+    assert len(items) == 1
+    assert items[0]["title"] == "Security notice"
+    assert items[0]["data"] == {"deeplink": "settings"}
+    assert items[0]["is_read"] is False
+
+    notification_id = items[0]["id"]
+    marked = client.post(
+        f"/api/v1/notifications/{notification_id}/read",
+        headers=user_headers,
+    )
+    assert marked.status_code == 200
+    unread = client.get("/api/v1/notifications?unread_only=true", headers=user_headers)
+    assert unread.status_code == 200
+    assert unread.json()["notifications"] == []
+
+    rerun = client.post("/api/v1/notifications/read-all", headers=user_headers)
+    assert rerun.status_code == 200
+
+    fingerprint = "notify-device-target-0001"
+    ping = client.post(
+        "/api/v1/guard/location",
+        headers=user_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.77,
+            "longitude": 90.40,
+            "source": "routine",
+        },
+    )
+    assert ping.status_code == 200
+    device_id = ping.json()["device_id"]
+
+    device_send = client.post(
+        "/api/v1/admin/notifications/send",
+        headers=admin_headers,
+        json={
+            "target_type": "device",
+            "target_id": device_id,
+            "title": "Device message",
+            "body": "This message targets one device.",
+        },
+    )
+    assert device_send.status_code == 201, device_send.text
+    assert device_send.json()["recipients"] == 1
+
+    db = SessionLocal()
+    try:
+        from app.models.entities import Notification
+
+        row = (
+            db.query(Notification)
+            .filter(
+                Notification.user_id == user_id,
+                Notification.title == "Device message",
+            )
+            .first()
+        )
+        assert row is not None
+        assert row.target_device_id == device_id
+    finally:
+        db.close()
+
+
+def test_push_token_app_activity_and_usage_dashboard(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "activity-target@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Activity Target",
+        },
+    )
+    assert reg.status_code == 201
+    user_id = reg.json()["user_id"]
+    user_headers = _auth_header(reg.json()["access_token"])
+
+    fingerprint = "activity-device-fingerprint-0001"
+    ping = client.post(
+        "/api/v1/guard/location",
+        headers=user_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.75,
+            "longitude": 90.39,
+            "source": "routine",
+        },
+    )
+    assert ping.status_code == 200
+    device_id = ping.json()["device_id"]
+
+    token_reg = client.post(
+        "/api/v1/guard/push-token",
+        headers=user_headers,
+        json={"device_fingerprint": fingerprint, "fcm_token": "f" * 64},
+    )
+    assert token_reg.status_code == 200, token_reg.text
+
+    devices = client.get("/api/v1/admin/guard/devices", headers=admin_headers)
+    assert devices.status_code == 200
+    device = next(item for item in devices.json() if item["id"] == device_id)
+    assert device["push_ready"] is True
+
+    activity = client.post(
+        "/api/v1/app/activity",
+        headers=user_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "events": [
+                {
+                    "client_event_id": "activity-ev-0001",
+                    "event_type": "app_open",
+                    "screen": "home",
+                },
+                {
+                    "client_event_id": "activity-ev-0002",
+                    "event_type": "screen_view",
+                    "screen": "guard",
+                },
+                {
+                    "client_event_id": "activity-ev-0003",
+                    "event_type": "feature_used",
+                    "screen": "ai_chat",
+                },
+                {
+                    "client_event_id": "activity-ev-0004",
+                    "event_type": "session_end",
+                    "duration_seconds": 120,
+                },
+                {
+                    "client_event_id": "activity-ev-0005",
+                    "event_type": "not_a_real_event",
+                },
+            ],
+        },
+    )
+    assert activity.status_code == 200, activity.text
+    assert activity.json() == {"accepted": 4, "duplicates": 0, "rejected": 1}
+
+    duplicate = client.post(
+        "/api/v1/app/activity",
+        headers=user_headers,
+        json={
+            "events": [
+                {
+                    "client_event_id": "activity-ev-0001",
+                    "event_type": "app_open",
+                    "screen": "home",
+                }
+            ]
+        },
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["duplicates"] == 1
+
+    overview = client.get("/api/v1/admin/usage/overview?days=7", headers=admin_headers)
+    assert overview.status_code == 200, overview.text
+    data = overview.json()
+    assert data["sessions"] >= 1
+    assert data["active_users"] >= 1
+    assert any(item["screen"] == "guard" for item in data["top_screens"])
+    assert any(item["feature"] == "ai_chat" for item in data["top_features"])
+    assert data["push_ready_devices"] >= 1
+
+    per_user = client.get(
+        f"/api/v1/admin/users/{user_id}/usage?days=7",
+        headers=admin_headers,
+    )
+    assert per_user.status_code == 200, per_user.text
+    assert per_user.json()["sessions"] >= 1
+    assert per_user.json()["event_counts"]["app_open"] == 1
+    assert per_user.json()["devices"][0]["push_ready"] is True
+
+    push_send = client.post(
+        "/api/v1/admin/notifications/send",
+        headers=admin_headers,
+        json={
+            "target_type": "device",
+            "target_id": device_id,
+            "title": "Push ready",
+            "body": "This device has a token but FCM is not configured in tests.",
+        },
+    )
+    assert push_send.status_code == 201
+    assert push_send.json()["recipients"] == 1
+    assert push_send.json()["push"]["skipped"] >= 1
+
+
+def test_extended_guard_remote_commands_and_permissions(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "remote-command-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Remote Command Owner",
+        },
+    )
+    assert reg.status_code == 201
+    user_headers = _auth_header(reg.json()["access_token"])
+
+    reviewer_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "remote-command-reviewer@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Remote Command Reviewer",
+        },
+    )
+    assert reviewer_reg.status_code == 201
+    reviewer_id = reviewer_reg.json()["user_id"]
+    reviewer_headers = _auth_header(reviewer_reg.json()["access_token"])
+    role_update = client.patch(
+        f"/api/v1/admin/users/{reviewer_id}/role",
+        headers=admin_headers,
+        json={"role": "reviewer"},
+    )
+    assert role_update.status_code == 200
+
+    fingerprint = "remote-command-device-0001"
+    ping = client.post(
+        "/api/v1/guard/location",
+        headers=user_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.81,
+            "longitude": 90.41,
+            "source": "routine",
+        },
+    )
+    assert ping.status_code == 200
+    device_id = ping.json()["device_id"]
+
+    reviewer_sync = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=reviewer_headers,
+        json={
+            "device_id": device_id,
+            "command": "sync_now",
+            "reason": "Reviewer requested a fresh telemetry sync",
+        },
+    )
+    assert reviewer_sync.status_code == 201, reviewer_sync.text
+
+    reviewer_lockdown = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=reviewer_headers,
+        json={
+            "device_id": device_id,
+            "command": "engage_lockdown",
+            "reason": "Reviewer should not be allowed to lock a device",
+        },
+    )
+    assert reviewer_lockdown.status_code == 403
+
+    for command in ("engage_lockdown", "end_lockdown", "stop_siren"):
+        response = client.post(
+            "/api/v1/admin/guard/commands",
+            headers=admin_headers,
+            json={
+                "device_id": device_id,
+                "command": command,
+                "reason": f"Admin remote control test: {command}",
+            },
+        )
+        assert response.status_code == 201, response.text
+
+    pending = client.get(
+        f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
+        headers=user_headers,
+    )
+    assert pending.status_code == 200
+    queued = pending.json()["commands"]
+    assert {item["command"] for item in queued} >= {
+        "sync_now",
+        "engage_lockdown",
+        "end_lockdown",
+        "stop_siren",
+    }
+
+    for item in queued:
+        ack = client.post(
+            f"/api/v1/guard/commands/{item['id']}/ack",
+            headers=user_headers,
+            json={
+                "device_fingerprint": fingerprint,
+                "status": "acknowledged",
+                "result": "test ack",
+            },
+        )
+        assert ack.status_code == 200, ack.text
+
+    listed = client.get("/api/v1/admin/guard/commands?limit=20", headers=admin_headers)
+    assert listed.status_code == 200
+    commands = listed.json()
+    assert any(item["command"] == "engage_lockdown" for item in commands)
+    assert any(item["command"] == "stop_siren" for item in commands)

@@ -7,6 +7,7 @@ export type TabId =
   | "logs"
   | "casefiles"
   | "users"
+  | "appcontrol"
   | "knowledge"
   | "monitoring"
   | "audit";

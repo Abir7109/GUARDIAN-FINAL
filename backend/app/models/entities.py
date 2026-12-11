@@ -41,6 +41,9 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    blocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    blocked_reason: Mapped[Optional[str]] = mapped_column(String(500))
+    blocked_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
 
     profile: Mapped[Optional["UserProfile"]] = relationship(back_populates="user", uselist=False)
 
@@ -406,6 +409,10 @@ class Notification(Base):
     title: Mapped[str] = mapped_column(String(160), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    kind: Mapped[str] = mapped_column(String(32), default="admin", index=True)
+    data_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    target_device_id: Mapped[Optional[str]] = mapped_column(String(36), index=True)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -470,6 +477,8 @@ class GuardDevice(Base):
     location_sharing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     last_heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    fcm_token: Mapped[Optional[str]] = mapped_column(String(512), index=True)
+    push_token_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -633,3 +642,63 @@ class AutopilotActivity(Base):
     device_id: Mapped[Optional[str]] = mapped_column(String(36), index=True)
     tokens_used: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
+class AppRelease(Base):
+    """Installable Android build published from the admin dashboard."""
+
+    __tablename__ = "app_releases"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    platform: Mapped[str] = mapped_column(String(16), default="android", nullable=False)
+    version_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    version_name: Mapped[str] = mapped_column(String(32), nullable=False)
+    min_supported_version_code: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    apk_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    sha256: Mapped[Optional[str]] = mapped_column(String(64))
+    size_bytes: Mapped[Optional[int]] = mapped_column(Integer)
+    release_notes: Mapped[str] = mapped_column(Text, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    published_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        Index("ux_app_releases_platform_version", "platform", "version_code", unique=True),
+    )
+
+
+class AppConfig(Base):
+    """Remote configuration flags consumed by the mobile client."""
+
+    __tablename__ = "app_config"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AppActivityEvent(Base):
+    """Privacy-safe, append-only mobile activity analytics."""
+
+    __tablename__ = "app_activity_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    device_fingerprint: Mapped[Optional[str]] = mapped_column(String(96), index=True)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    screen: Mapped[Optional[str]] = mapped_column(String(80))
+    duration_seconds: Mapped[Optional[int]] = mapped_column(Integer)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    client_event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (
+        Index("ux_app_activity_user_client_event", "user_id", "client_event_id", unique=True),
+        Index("ix_app_activity_user_occurred", "user_id", "occurred_at"),
+        Index("ix_app_activity_type_occurred", "event_type", "occurred_at"),
+    )
