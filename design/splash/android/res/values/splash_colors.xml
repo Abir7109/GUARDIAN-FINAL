@@ -1,26 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Guardian AI — splash palette.
-  Copy this file to: app/src/main/res/values/splash_colors.xml
+
+  Copy to: app/src/main/res/values/splash_colors.xml
+
+  Every value here is sampled FROM the mascot artwork, not invented. If the
+  artwork is ever re-rendered, re-sample rather than eyeball.
+
+  CRITICAL: guardian_splash_canvas must stay within ~2/255 of the app's
+  Theme.GuardianAI windowBackground (#FFF8F3E7). That equality is the entire
+  reason the native-splash → branded-overlay hand-off is invisible.
 -->
 <resources>
-    <!-- Base canvas. Matches Theme.GuardianAI windowBackground (#FFF8F3E7). -->
+
+    <!-- ── Canvas ───────────────────────────────────────────────── -->
+    <!-- Matches Theme.GuardianAI windowBackground to within 1/255. -->
     <color name="guardian_splash_canvas">#FFF7F3E9</color>
+    <!-- Soft green wash that sits behind the badge; matches the backdrop's
+         upper glow so the overlay and the OS splash are the same tone. -->
+    <color name="guardian_splash_wash">#FFE9F0DB</color>
 
-    <!-- Icon plate behind the launch mark (day). -->
-    <color name="guardian_splash_plate">#FFF3EFE2</color>
+    <!-- ── Plate (the badge's own gradient) ─────────────────────── -->
+    <color name="guardian_plate_green_light">#FFCCE4AB</color>
+    <color name="guardian_plate_green">#FF598D44</color>
+    <color name="guardian_plate_green_deep">#FF2F5828</color>
+    <color name="guardian_plate_cream">#FFECEBC2</color>
 
-    <!-- Wordmark + tagline ink. -->
+    <!-- ── Accent: the sparkle ──────────────────────────────────── -->
+    <!-- Butter-cream. NOT the old acid lime (#D9F27A) — that belonged to
+         the retired shield identity and clashes with the sparkle. -->
+    <color name="guardian_accent_butter">#FFFFFAE0</color>
+    <color name="guardian_accent_butter_edge">#FFF7E28A</color>
+
+    <!-- ── Type ─────────────────────────────────────────────────── -->
     <color name="guardian_splash_ink">#FF1F2421</color>
     <color name="guardian_splash_ink_muted">#FF6E7871</color>
 
-    <!-- Accent used by the loading indicator. -->
-    <color name="guardian_splash_accent">#FF5F7562</color>
-    <color name="guardian_splash_accent_soft">#FFD9F27A</color>
+    <!-- ── Legacy names kept so older references keep compiling ─── -->
+    <color name="guardian_splash_plate">#FFF3EFE2</color>
+    <color name="guardian_splash_accent">#FFF7E28A</color>
+    <color name="guardian_splash_accent_soft">#FFFFFAE0</color>
 
-    <!-- Night palette (values-night). -->
-    <color name="guardian_splash_canvas_night">#FF0B0E0C</color>
-    <color name="guardian_splash_plate_night">#FF161C18</color>
-    <color name="guardian_splash_ink_night">#FFF1F4EE</color>
-    <color name="guardian_splash_ink_muted_night">#FF9AA89B</color>
 </resources>

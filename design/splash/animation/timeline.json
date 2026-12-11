@@ -1,0 +1,14 @@
+{
+ "halo_in": 0,
+ "halo_out": 760,
+ "mark_in": 120,
+ "mark_in_dur": 620,
+ "glow_in": 200,
+ "glow_dur": 700,
+ "spark_pop": 560,
+ "spark_dur": 460,
+ "breathe_start": 780,
+ "breathe_period": 3200,
+ "breathe_amp": 0.018,
+ "twinkle_period": 2600
+}

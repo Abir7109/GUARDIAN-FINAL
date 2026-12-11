@@ -1,32 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Guardian AI — pre-API-31 splash icon.
+  Guardian AI — the icon the OS draws inside the native splash (API 23–30).
 
-  Copy this file to: app/src/main/res/drawable/guardian_splash_icon.xml
+  Copy to: app/src/main/res/drawable/guardian_splash_icon.xml
 
-  A layer-list is used here because Theme.SplashScreen on API 23–30 draws
-  windowSplashScreenAnimatedIcon as a plain centered drawable (no circle
-  mask). We compose a soft plate + the mark so it reads as intentional
-  branding rather than a floating sticker.
+  A layer-list: the badge mark, centred at 45 % of the 108dp icon slot (the
+  value the platform reserves so the circular mask never clips). The badge
+  supplies its own green plate, so there is no plate behind it here — an extra
+  plate would show as a ring at the corners.
+
+  On API 31+ this file is bypassed in favour of @mipmap/ic_splash (see
+  values-v31/splash_theme.xml), because the platform insists on an
+  AdaptiveIconDrawable on that path.
 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-
-    <!-- Soft halo plate -->
-    <item>
-        <shape android:shape="oval">
-            <size
-                android:width="160dp"
-                android:height="160dp" />
-            <solid android:color="@color/guardian_splash_plate" />
-        </shape>
-    </item>
-
-    <!-- Launch mark, inset so it never touches the plate edge -->
     <item
-        android:bottom="26dp"
-        android:left="26dp"
-        android:right="26dp"
-        android:top="26dp"
-        android:drawable="@drawable/guardian_splash_mark" />
-
+        android:drawable="@drawable/guardian_splash_mark"
+        android:gravity="center"
+        android:width="150dp"
+        android:height="150dp" />
 </layer-list>

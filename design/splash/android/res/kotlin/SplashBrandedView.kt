@@ -14,45 +14,45 @@ import androidx.core.splashscreen.SplashScreen
 import com.example.R
 
 /**
- * Guardian AI — branded launch sequence.
+ * Guardian AI — branded launch sequence controller (layer 2).
  *
  * COPY TO: app/src/main/java/com/example/ui/splash/SplashBrandedView.kt
  *
- * Design contract (see PLAN_SPLASH_SCREEN.md):
- *  1. The native splash window paints the ivory canvas on frame 0.
- *  2. Compose sets its content immediately, but stays hidden behind [overlay].
- *  3. [overlay] fades in *while* the app boots, so the user never sees an
- *     empty compass or a black frame.
- *  4. As soon as the first destination is ready we fade the overlay out.
+ * Contract (PLAN_SPLASH_SCREEN.md §5):
+ *   1. The native splash window paints the ivory canvas + badge on frame 0.
+ *   2. Compose sets its content immediately but stays hidden behind [overlay].
+ *   3. [overlay] fades in while the app boots, so the user never sees a blank
+ *      compass or a black frame.
+ *   4. When the first destination is genuinely ready we fade out.
  *
  * The overlay is a plain View hierarchy on purpose: it must not depend on
- * Compose being composed, because that is exactly the thing it is hiding.
+ * Compose being composed, because Compose is exactly what it is hiding.
  */
 object SplashBrandedView {
 
-    private const val MIN_VISIBLE_MS = 640L
+    /**
+     * Floor. Long enough to read the mascot on a warm start, short enough that
+     * it never feels like the app is slow on purpose.
+     */
+    private const val MIN_VISIBLE_MS = 700L
+
     private const val FADE_IN_MS = 260L
     private const val FADE_OUT_MS = 380L
     private const val BREATHE_MS = 2600L
 
-    @Volatile
-    private var attached: ViewGroup? = null
-
-    @Volatile
-    private var shownAtMillis = 0L
-
-    @Volatile
-    private var dismissed = false
+    @Volatile private var attached: ViewGroup? = null
+    @Volatile private var shownAtMillis = 0L
+    @Volatile private var dismissed = false
 
     /**
      * Attach the overlay to the activity's content root.
      *
-     * Call from the Compose entry point ONCE, after `setContent`, e.g.
+     * Call from the Compose entry point ONCE, after `setContent`:
      *
-     *     SplashBrandedView.attach(this, splashScreen)
+     *     SplashBrandedView.attach(this, splash)
      *
-     * Passing the [SplashScreen] instance lets us keep the native splash on
-     * screen until the overlay has actually drawn (setKeepOnScreenCondition).
+     * Passing the [SplashScreen] instance keeps the native splash up until the
+     * overlay has actually drawn.
      */
     fun attach(activity: Activity, splashScreen: SplashScreen? = null) {
         if (attached != null) return
@@ -72,7 +72,7 @@ object SplashBrandedView {
         shownAtMillis = System.currentTimeMillis()
         dismissed = false
 
-        // Keep the OS splash up until our branded layer has drawn once.
+        // Keep the OS splash on screen until our branded layer has drawn once.
         splashScreen?.setKeepOnScreenCondition { overlay.alpha <= 0.01f }
 
         style(overlay)
@@ -83,15 +83,18 @@ object SplashBrandedView {
             .setInterpolator(DecelerateInterpolator())
             .start()
 
-        breathe(overlay.findViewById(R.id.guardianSplashSpinner))
+        // The badge runs its own entry + idle loops (BadgeAnimView §3).
+        overlay.findViewById<BadgeAnimView>(R.id.guardianSplashBadge)?.play()
+
         spin(overlay.findViewById(R.id.guardianSplashSpinner))
+        breathe(overlay.findViewById(R.id.guardianSplashSpinner))
     }
 
     /**
      * Signal that the first real screen is ready.
      *
-     * Safe to call from any thread, any number of times, and before [attach].
-     * Enforces [MIN_VISIBLE_MS] so a warm start does not flash.
+     * Safe from any thread, any number of times, and before [attach].
+     * Enforces [MIN_VISIBLE_MS] so a warm start never flashes.
      */
     @AnyThread
     fun dismiss() {
@@ -108,8 +111,7 @@ object SplashBrandedView {
     }
 
     private fun fadeOut(overlay: ViewGroup) {
-        val spinner = overlay.findViewById<ImageView?>(R.id.guardianSplashSpinner)
-        spinner?.animate()?.cancel()
+        overlay.findViewById<BadgeAnimView?>(R.id.guardianSplashBadge)?.stop()
 
         overlay.animate()
             .alpha(0f)
@@ -122,7 +124,7 @@ object SplashBrandedView {
             .start()
     }
 
-    /** Small, calm entrance: wordmark rises 12dp, spinner fades in last. */
+    /** Small, calm entrance: wordmark rises 12dp, tagline follows, ring last. */
     private fun style(overlay: FrameLayout) {
         val density = overlay.resources.displayMetrics.density
         val rise = 12f * density
@@ -157,7 +159,7 @@ object SplashBrandedView {
         }.start()
     }
 
-    /** 0.92 <-> 1.06 scale: the ring "breathes" instead of snapping round. */
+    /** 0.94 <-> 1.04 scale: the ring breathes instead of snapping round. */
     private fun breathe(spinner: ImageView?) {
         val view = spinner ?: return
         ObjectAnimator.ofPropertyValuesHolder(

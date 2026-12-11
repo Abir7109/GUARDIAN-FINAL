@@ -1,20 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Guardian AI — legibility scrim for the splash backdrop.
+  Guardian AI — legibility scrim (day).
 
-  Copy this file to: app/src/main/res/drawable/guardian_splash_scrim.xml
+  Copy to: app/src/main/res/drawable/guardian_splash_scrim.xml
 
-  Transparent through the emblem (top ~45%), then ramps to the exact canvas
-  colour so the wordmark block sits on a solid, predictable tone instead of
-  drifting ribbons. Keeps contrast >= 7:1 for the wordmark.
+  Horizontal band that fades the lower third toward the canvas colour so the
+  wordmark always has contrast, regardless of how the wash lands after
+  centerCrop. Top stays fully transparent: the badge must not be dimmed.
 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <gradient
         android:angle="270"
-        android:centerColor="#00F7F3E9"
-        android:centerY="0.46"
-        android:endColor="#FFF7F3E9"
-        android:startColor="#00F7F3E9"
+        android:startColor="@android:color/transparent"
+        android:centerColor="@android:color/transparent"
+        android:endColor="#CCF7F3E9"
         android:type="linear" />
 </shape>

@@ -1,32 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Guardian AI — brand spinner (indeterminate).
+  Guardian AI — progress ring.
 
-  Copy this file to: app/src/main/res/drawable/guardian_spinner.xml
+  Copy to: app/src/main/res/drawable/guardian_spinner.xml
 
-  A hairline sage ring with one butter-yellow arc. It is drawn with
-  <rotate> so it works with any ImageView / Compose painter and needs no
-  animation XML. Used by SplashBrandedView; Compose screens should use
-  CanvasRotation (see PLAN_SPLASH_SCREEN.md §5).
+  A single hairline arc in butter-cream, rotating slowly. No indeterminate
+  circle-of-doom: the stroke is 1.5dp and the cap is round, so it reads as a
+  quiet sweep rather than a spinner racing to nowhere.
+
+  Butter-cream (#FFFAE0) is the sparkle's colour. The previous acid-lime arc
+  belonged to the retired shield identity and clashed with the badge.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp"
-    android:height="48dp"
-    android:viewportWidth="48"
-    android:viewportHeight="48">
+    android:width="34dp"
+    android:height="34dp"
+    android:viewportWidth="34"
+    android:viewportHeight="34">
 
-    <!-- Track -->
+    <!-- Full track, barely visible. -->
     <path
-        android:pathData="M24,6 a18,18 0 1,1 -0.01,0"
-        android:strokeWidth="2.5"
-        android:strokeColor="#1F5F7562"
+        android:pathData="M17,3 A14,14 0 1,1 16.99,3"
+        android:strokeWidth="1.5"
+        android:strokeColor="@color/guardian_splash_ink_muted"
+        android:strokeAlpha="0.14"
+        android:fillColor="@android:color/transparent"
         android:strokeLineCap="round" />
 
-    <!-- Accent arc (~90 degrees) -->
+    <!-- Sweeping arc: 90° of the circle, in the sparkle's butter-cream. -->
     <path
-        android:pathData="M24,6 a18,18 0 0,1 18,18"
-        android:strokeWidth="2.5"
-        android:strokeColor="#FFD9F27A"
+        android:pathData="M17,3 A14,14 0 0,1 31,17"
+        android:strokeWidth="1.5"
+        android:strokeColor="@color/guardian_accent_butter_edge"
+        android:fillColor="@android:color/transparent"
         android:strokeLineCap="round" />
 
 </vector>

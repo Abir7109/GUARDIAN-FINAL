@@ -1,39 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Guardian AI — launch theme, Android 12+ (API 31).
+  Guardian AI — launch theme (API 31+ path).
 
-  Copy this file to: app/src/main/res/values-v31/splash_theme.xml
+  Copy to: app/src/main/res/values-v31/splash_theme.xml
 
-  From API 31 the system owns the splash window. Everything below is read by
-  the platform itself, so this is the ONLY way to make the native splash match
-  the branded loader instead of showing the app icon on a generic background.
+  On API 31+ the platform splash screen is mandatory and the OS owns the
+  animation. androidx.core:core-splashscreen maps the compat attributes onto the
+  platform ones, but the platform also requires the *icon* to be an
+  AdaptiveIconDrawable with a background layer — otherwise it draws the bare
+  bitmap inside a circular mask and clips the badge's corners.
+
+  That is why the icon here is @mipmap/ic_splash (an adaptive icon) rather than
+  the raw @drawable/guardian_splash_icon used on the compat path.
 -->
 <resources>
 
     <style name="Theme.GuardianAI.Splash" parent="Theme.SplashScreen">
-        <!-- Branded canvas fills the whole window edge-to-edge. -->
+
         <item name="windowSplashScreenBackground">@color/guardian_splash_canvas</item>
 
-        <!--
-          On v31 the platform masks windowSplashScreenAnimatedIcon into a
-          circle and animates it. We therefore pass the *bare mark* drawable
-          (no plate, no wordmark) so the mask is a clean circle.
-        -->
-        <item name="windowSplashScreenAnimatedIcon">@drawable/guardian_splash_mark</item>
-
-        <!-- Blends the icon's circular backdrop into the canvas. -->
-        <item name="windowSplashScreenIconBackgroundColor">@color/guardian_splash_canvas</item>
-
-        <!-- Brand-consistent fade instead of the default zoom-in. -->
-        <item name="windowSplashScreenAnimationDuration">350</item>
+        <!-- Adaptive icon: the platform fills the base layer with
+             windowSplashScreenIconBackgroundColor, then composites the
+             foreground over it. Both layers are the plate gradient, so the
+             result is a seamless green plate with the badge centred. -->
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_splash</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/guardian_plate_green</item>
 
         <item name="postSplashScreenTheme">@style/Theme.GuardianAI</item>
 
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>
+
     </style>
 
 </resources>

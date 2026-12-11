@@ -1,36 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Guardian AI — launch theme.
+  Guardian AI — launch theme (API 23–30 path).
 
-  Copy this file to: app/src/main/res/values/splash_theme.xml
-  and the v31 twin to: app/src/main/res/values-v31/splash_theme.xml
+  Copy to: app/src/main/res/values/splash_theme.xml
 
-  Theme.SplashScreen (androidx.core:core-splashscreen) is the only launch
-  surface that is guaranteed to draw the *first frame*. A Compose-only loader
-  always leaves a black/white flicker first, which is exactly what we are
-  fixing here.
+  Theme.SplashScreen comes from androidx.core:core-splashscreen. It is the only
+  launch surface guaranteed to paint the FIRST frame — a Compose-only loader
+  always flashes black or white first, which is the exact bug this fixes.
 -->
 <resources>
 
-    <!--
-      Cold-start theme. Applied to MainActivity in AndroidManifest.xml:
-          android:theme="@style/Theme.GuardianAI.Splash"
-      postSplashScreenTheme hands off to the real app theme.
-    -->
     <style name="Theme.GuardianAI.Splash" parent="Theme.SplashScreen">
-        <!-- Day: the composition is drawn by windowSplashScreenBackground
-             through a layer-list; the mark sits on top. -->
+
+        <!-- The ivory canvas. Identical to Theme.GuardianAI's windowBackground,
+             so there is no colour step when the real theme takes over. -->
         <item name="windowSplashScreenBackground">@color/guardian_splash_canvas</item>
+
+        <!-- The mascot badge, centred by the OS. -->
         <item name="windowSplashScreenAnimatedIcon">@drawable/guardian_splash_icon</item>
-        <item name="windowSplashScreenIconBackgroundColor">@color/guardian_splash_canvas</item>
+
+        <!-- Transparent icon background: the badge brings its own plate, so a
+             second plate behind it would show as a ring. -->
+        <item name="windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+
         <item name="postSplashScreenTheme">@style/Theme.GuardianAI</item>
 
-        <!-- Keep status/navigation bars in the same tone so there is no seam. -->
+        <!-- Bars in the same tone: no seam at the top or bottom edges. -->
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>
+
     </style>
 
 </resources>

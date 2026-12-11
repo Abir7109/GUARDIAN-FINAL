@@ -1,14 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
+  Guardian AI — night palette.
+
   Copy to: app/src/main/res/values-night/splash_colors.xml
 
-  Night overrides. The day values in values/splash_colors.xml stay untouched;
-  everything here only applies when the device is in dark mode, which is the
-  behaviour we want for a safety app (no white flash at 2am).
+  This is a TRUE low-light palette: the canvas goes near-black and the artwork
+  is a separately-rendered night backdrop. It is NOT the day art inverted —
+  inversion turns the cream mascot into a murky green blob and makes the glow
+  look radioactive.
+
+  The mascot stays cream (it is the light source on screen), the plate darkens,
+  and the glow drops from 0.46 to 0.34 alpha so the screen does not halo.
 -->
 <resources>
-    <color name="guardian_splash_canvas">@color/guardian_splash_canvas_night</color>
-    <color name="guardian_splash_plate">@color/guardian_splash_plate_night</color>
-    <color name="guardian_splash_ink">@color/guardian_splash_ink_night</color>
-    <color name="guardian_splash_ink_muted">@color/guardian_splash_ink_muted_night</color>
+
+    <color name="guardian_splash_canvas">#FF0B0E0C</color>
+    <color name="guardian_splash_wash">#FF1A2A1C</color>
+
+    <color name="guardian_plate_green_light">#FF7FA468</color>
+    <color name="guardian_plate_green">#FF3D6130</color>
+    <color name="guardian_plate_green_deep">#FF17240F</color>
+    <color name="guardian_plate_cream">#FFE8E6BE</color>
+
+    <color name="guardian_accent_butter">#FFEFE9CD</color>
+    <color name="guardian_accent_butter_edge">#FFC9B978</color>
+
+    <color name="guardian_splash_ink">#FFF1F4EE</color>
+    <color name="guardian_splash_ink_muted">#FF9AA89B</color>
+
+    <color name="guardian_splash_plate">#FF161C18</color>
+    <color name="guardian_splash_accent">#FFC9B978</color>
+    <color name="guardian_splash_accent_soft">#FFEFE9CD</color>
+
 </resources>
