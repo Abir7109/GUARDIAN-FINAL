@@ -1,6 +1,6 @@
 # Admin App Control — Implementation Plan
 
-Status: implementation complete locally (2026-12-11); deploy + Firebase owner actions pending
+Status: backend + dashboard deployed live (2026-12-11); Firebase configured; final APK built; GitHub release pending
 Owner: Guardian AI
 Goal: Let admins fully control the Android APK and its users from the dashboard:
 block users, push admin messages, force APK updates, monitor app usage, and
