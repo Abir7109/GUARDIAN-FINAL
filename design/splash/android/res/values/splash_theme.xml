@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Guardian AI — launch theme.
+
+  Copy this file to: app/src/main/res/values/splash_theme.xml
+  and the v31 twin to: app/src/main/res/values-v31/splash_theme.xml
+
+  Theme.SplashScreen (androidx.core:core-splashscreen) is the only launch
+  surface that is guaranteed to draw the *first frame*. A Compose-only loader
+  always leaves a black/white flicker first, which is exactly what we are
+  fixing here.
+-->
+<resources>
+
+    <!--
+      Cold-start theme. Applied to MainActivity in AndroidManifest.xml:
+          android:theme="@style/Theme.GuardianAI.Splash"
+      postSplashScreenTheme hands off to the real app theme.
+    -->
+    <style name="Theme.GuardianAI.Splash" parent="Theme.SplashScreen">
+        <!-- Day: the composition is drawn by windowSplashScreenBackground
+             through a layer-list; the mark sits on top. -->
+        <item name="windowSplashScreenBackground">@color/guardian_splash_canvas</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/guardian_splash_icon</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/guardian_splash_canvas</item>
+        <item name="postSplashScreenTheme">@style/Theme.GuardianAI</item>
+
+        <!-- Keep status/navigation bars in the same tone so there is no seam. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+</resources>

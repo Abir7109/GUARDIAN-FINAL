@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Guardian AI — brand spinner (indeterminate).
+
+  Copy this file to: app/src/main/res/drawable/guardian_spinner.xml
+
+  A hairline sage ring with one butter-yellow arc. It is drawn with
+  <rotate> so it works with any ImageView / Compose painter and needs no
+  animation XML. Used by SplashBrandedView; Compose screens should use
+  CanvasRotation (see PLAN_SPLASH_SCREEN.md §5).
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Track -->
+    <path
+        android:pathData="M24,6 a18,18 0 1,1 -0.01,0"
+        android:strokeWidth="2.5"
+        android:strokeColor="#1F5F7562"
+        android:strokeLineCap="round" />
+
+    <!-- Accent arc (~90 degrees) -->
+    <path
+        android:pathData="M24,6 a18,18 0 0,1 18,18"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FFD9F27A"
+        android:strokeLineCap="round" />
+
+</vector>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copy to: app/src/main/res/values-night/splash_colors.xml
+
+  Night overrides. The day values in values/splash_colors.xml stay untouched;
+  everything here only applies when the device is in dark mode, which is the
+  behaviour we want for a safety app (no white flash at 2am).
+-->
+<resources>
+    <color name="guardian_splash_canvas">@color/guardian_splash_canvas_night</color>
+    <color name="guardian_splash_plate">@color/guardian_splash_plate_night</color>
+    <color name="guardian_splash_ink">@color/guardian_splash_ink_night</color>
+    <color name="guardian_splash_ink_muted">@color/guardian_splash_ink_muted_night</color>
+</resources>

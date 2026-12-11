@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Guardian AI — branded loading overlay.
+
+  Copy this file to: app/src/main/res/layout/guardian_splash_overlay.xml
+
+  Requires (all already present in this drop-in tree):
+            res/drawable-nodpi/guardian_splash_backdrop.webp   (day, 77 KB)
+            res/drawable-night-nodpi/guardian_splash_backdrop.webp (night)
+            res/drawable/guardian_spinner.xml
+            res/values/splash_colors.xml (+ values-night)
+            res/values/strings_splash.xml  (+ values-bn)
+
+  This is the screen the user actually *sees* and reads: logo, wordmark,
+  one-line promise, and a quiet progress ring. The native splash window
+  (Theme.GuardianAI.Splash) hands off to this with zero visible seam because
+  both use @color/guardian_splash_canvas.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/guardianSplashRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/guardian_splash_canvas"
+    android:fitsSystemWindows="true">
+
+    <!-- Backdrop. centerCrop keeps the emblem in the upper third on every
+         aspect ratio; the PNG already has the negative space we need below. -->
+    <ImageView
+        android:id="@+id/guardianSplashBackdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:src="@drawable/guardian_splash_backdrop" />
+
+    <!-- Vertical scrim: keeps the wordmark legible on top of ribbons. -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/guardian_splash_scrim" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="72dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingStart="32dp"
+        android:paddingEnd="32dp">
+
+        <!-- Wordmark. Tracking/weight are set in code so this file stays
+             copy-only: no font resource dependency. -->
+        <TextView
+            android:id="@+id/guardianSplashWordmark"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:letterSpacing="0.02"
+            android:text="@string/app_name"
+            android:textColor="@color/guardian_splash_ink"
+            android:textSize="34sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/guardianSplashTagline"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:letterSpacing="0.14"
+            android:text="@string/guardian_splash_tagline"
+            android:textAllCaps="true"
+            android:textColor="@color/guardian_splash_ink_muted"
+            android:textSize="11sp" />
+
+        <ImageView
+            android:id="@+id/guardianSplashSpinner"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_marginTop="34dp"
+            android:contentDescription="@string/guardian_splash_loading"
+            android:src="@drawable/guardian_spinner" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:letterSpacing="0.08"
+            android:text="@string/guardian_splash_loading"
+            android:textColor="@color/guardian_splash_ink_muted"
+            android:textSize="11sp" />
+
+    </LinearLayout>
+
+    <!-- Safety note. Small, honest, always present: this is a companion app. -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="28dp"
+        android:gravity="center"
+        android:paddingStart="40dp"
+        android:paddingEnd="40dp"
+        android:text="@string/guardian_splash_safety"
+        android:textColor="@color/guardian_splash_ink_muted"
+        android:textSize="10sp"
+        android:alpha="0.75" />
+
+</FrameLayout>

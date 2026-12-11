@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Guardian AI — launch theme, Android 12+ (API 31).
+
+  Copy this file to: app/src/main/res/values-v31/splash_theme.xml
+
+  From API 31 the system owns the splash window. Everything below is read by
+  the platform itself, so this is the ONLY way to make the native splash match
+  the branded loader instead of showing the app icon on a generic background.
+-->
+<resources>
+
+    <style name="Theme.GuardianAI.Splash" parent="Theme.SplashScreen">
+        <!-- Branded canvas fills the whole window edge-to-edge. -->
+        <item name="windowSplashScreenBackground">@color/guardian_splash_canvas</item>
+
+        <!--
+          On v31 the platform masks windowSplashScreenAnimatedIcon into a
+          circle and animates it. We therefore pass the *bare mark* drawable
+          (no plate, no wordmark) so the mask is a clean circle.
+        -->
+        <item name="windowSplashScreenAnimatedIcon">@drawable/guardian_splash_mark</item>
+
+        <!-- Blends the icon's circular backdrop into the canvas. -->
+        <item name="windowSplashScreenIconBackgroundColor">@color/guardian_splash_canvas</item>
+
+        <!-- Brand-consistent fade instead of the default zoom-in. -->
+        <item name="windowSplashScreenAnimationDuration">350</item>
+
+        <item name="postSplashScreenTheme">@style/Theme.GuardianAI</item>
+
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+
+</resources>
