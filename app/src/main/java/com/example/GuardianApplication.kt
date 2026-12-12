@@ -8,6 +8,7 @@ import com.example.data.repository.GuardianRepository
 import com.example.guard.GuardController
 import com.example.guard.GuardCoroutines
 import com.example.guard.GuardDeviceLogWorker
+import com.example.guard.GuardNotificationListenerService
 import com.example.guard.GuardPermissions
 import com.example.guard.GuardPreferencesRepository
 import com.example.guard.GuardPushTokenRegistrar
@@ -43,6 +44,10 @@ class GuardianApplication : Application() {
         repository = GuardianRepository(this, database, preferencesRepository)
         guardPreferencesRepository = GuardPreferencesRepository(this)
         GuardRemoteLogger.install(this)
+        runCatching { GuardNotificationListenerService.requestRebind(this) }
+            .onFailure {
+                Log.w(TAG, "Unable to restore notification listener binding", it)
+            }
         runCatching {
             val permissions = GuardPermissions.snapshot(this)
             GuardRemoteLogger.logInfo(
