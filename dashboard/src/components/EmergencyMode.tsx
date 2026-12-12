@@ -3,9 +3,14 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  CheckCircle2,
   Clock3,
+  LocateFixed,
   MapPin,
+  MessageSquare,
   Phone,
+  PhoneCall,
+  Power,
   RefreshCw,
   ShieldAlert,
   Siren,
@@ -18,6 +23,7 @@ import type {
   AdminGuardDevice,
   EmergencyBriefResponse,
   EmergencyContactCallIntentResponse,
+  GuardCommandCreateResponse,
   LiveMapEmergency,
 } from "@/lib/api";
 import { buildDemoEmergencyBrief } from "@/lib/demoFixtures";
@@ -28,6 +34,20 @@ type GuardAlert = LiveMapEmergency & {
   device?: AdminGuardDevice;
 };
 
+type AdminActionCommand =
+  | "request_checkin"
+  | "request_location_ping"
+  | "sync_now"
+  | "end_lockdown"
+  | "stop_siren";
+
+type PendingAction = {
+  command: AdminActionCommand;
+  label: string;
+  detail: string;
+  destructive?: boolean;
+};
+
 type Props = {
   emergencies: LiveMapEmergency[];
   devices?: AdminGuardDevice[];
@@ -35,6 +55,8 @@ type Props = {
   isAdmin: boolean;
   onOpenLiveMap: () => void;
   onOpenIncident: (incidentId: string) => void;
+  onOpenGuard?: (deviceId: string) => void;
+  onRefresh?: () => void | Promise<void>;
 };
 
 function pretty(value?: string) {
@@ -73,6 +95,8 @@ export default function EmergencyMode({
   isAdmin,
   onOpenLiveMap,
   onOpenIncident,
+  onOpenGuard,
+  onRefresh,
 }: Props) {
   const [active, setActive] = useState<GuardAlert | null>(null);
   const [brief, setBrief] = useState<EmergencyBriefResponse | null>(null);
@@ -84,7 +108,14 @@ export default function EmergencyMode({
     useState<EmergencyContactCallIntentResponse | null>(null);
   const [contactBusy, setContactBusy] = useState(false);
   const [contactError, setContactError] = useState("");
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [actionReason, setActionReason] = useState("");
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionNotice, setActionNotice] = useState("");
+  const [actionError, setActionError] = useState("");
   const seen = useRef<Set<string>>(new Set());
+  const activeRef = useRef<GuardAlert | null>(null);
+  activeRef.current = active;
 
   const alerts = React.useMemo<GuardAlert[]>(() => {
     const deviceById = new Map((devices ?? []).map((device) => [device.id, device]));
@@ -165,17 +196,26 @@ export default function EmergencyMode({
   );
 
   const handleContactReveal = useCallback(async () => {
-    if (!active || !active.incident_id || !isAdmin) return;
+    if (!active || !isAdmin || contactBusy) return;
+    const path = active.incident_id
+      ? `/admin/incidents/${encodeURIComponent(active.incident_id)}/emergency-contact/call-intent`
+      : active.device_id
+        ? `/admin/guard/devices/${encodeURIComponent(active.device_id)}/emergency-contact/call-intent`
+        : "";
+    if (!path) {
+      setContactError("No emergency record is linked to this alert.");
+      return;
+    }
     setContactBusy(true);
     setContactError("");
     try {
       const res = await apiFetch<EmergencyContactCallIntentResponse>(
-        `/admin/incidents/${encodeURIComponent(active.incident_id)}/emergency-contact/call-intent`,
+        path,
         { method: "POST" },
         token
       );
       setContactReveal(res);
-      void loadBrief(active);
+      if (active.incident_id) void loadBrief(active);
     } catch (err) {
       setContactError(
         err instanceof Error ? err.message : "Could not reveal the emergency contact."
@@ -183,7 +223,54 @@ export default function EmergencyMode({
     } finally {
       setContactBusy(false);
     }
-  }, [active, isAdmin, token, loadBrief]);
+  }, [active, isAdmin, token, loadBrief, contactBusy]);
+
+  const startAction = useCallback((action: PendingAction) => {
+    setActionNotice("");
+    setActionError("");
+    setActionReason(`Emergency response from admin console: ${action.label.toLowerCase()}`);
+    setPendingAction(action);
+  }, []);
+
+  const submitAction = useCallback(async () => {
+    if (!active?.device_id || !isAdmin || !pendingAction || actionBusy) return;
+    const reason = actionReason.trim();
+    if (reason.length < 3) {
+      setActionError("Add a short reason (at least 3 characters) for the audit log.");
+      return;
+    }
+    setActionBusy(true);
+    setActionError("");
+    setActionNotice("");
+    try {
+      const res = await apiFetch<GuardCommandCreateResponse>(
+        "/admin/guard/commands",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            device_id: active.device_id,
+            command: pendingAction.command,
+            reason,
+            expires_in_minutes: 15,
+          }),
+        },
+        token
+      );
+      setActionNotice(
+        res.note ||
+          `${pendingAction.label} queued. The device receives it on its next telemetry sync.`
+      );
+      setPendingAction(null);
+      setActionReason("");
+      await onRefresh?.();
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : `Could not queue ${pendingAction.label.toLowerCase()}.`
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  }, [active, isAdmin, pendingAction, actionBusy, actionReason, token, onRefresh]);
 
   useEffect(() => {
     setBrief(null);
@@ -192,10 +279,15 @@ export default function EmergencyMode({
     setShowWhy(false);
     setContactReveal(null);
     setContactError("");
-    if (active) {
-      void loadBrief(active);
+    setPendingAction(null);
+    setActionReason("");
+    setActionError("");
+    setActionNotice("");
+    const current = activeRef.current;
+    if (current) {
+      void loadBrief(current);
     }
-  }, [active, loadBrief]);
+  }, [active?.alert_key, loadBrief]);
 
   useEffect(() => {
     const alertKeys = new Set(alerts.map((alert) => alert.alert_key));
@@ -244,6 +336,55 @@ export default function EmergencyMode({
       : contactAlert?.status === "sent" || contactAlert?.status === "delivered"
         ? "bg-[#5F7562]/15 text-[#4E6351]"
         : "bg-[#B58234]/15 text-[#7A5A20]";
+  const revealedPhone = contactReveal?.phone_e164 ?? null;
+  const canRevealContact = isAdmin && Boolean(active?.incident_id || active?.device_id);
+  const isLockdown = active?.kind === "lockdown";
+  const activeCommandDevice = active?.device_id || activeDevice?.id || "";
+  const commandActionCandidates: Array<
+    PendingAction & { icon: React.ReactNode; tone: string }
+  > = [
+    {
+      command: "request_location_ping",
+      label: "Location ping",
+      detail: "Ask the phone to send a fresh GPS fix now.",
+      icon: <LocateFixed className="h-4 w-4" />,
+      tone: "border-[#5F7562]/30 text-[#3F5242] hover:bg-[#5F7562]/12",
+    },
+    {
+      command: "request_checkin",
+      label: "Check in with owner",
+      detail: "Ask the owner to confirm they are safe.",
+      icon: <MessageSquare className="h-4 w-4" />,
+      tone: "border-[#1F2421]/15 text-[#2C322E] hover:bg-[#1F2421]/[0.05]",
+    },
+    {
+      command: "sync_now",
+      label: "Sync device now",
+      detail: "Force an immediate Guard status upload.",
+      icon: <RefreshCw className="h-4 w-4" />,
+      tone: "border-[#1F2421]/15 text-[#2C322E] hover:bg-[#1F2421]/[0.05]",
+    },
+    {
+      command: "stop_siren",
+      label: "Stop siren",
+      detail: "Silence the on-device siren without ending lockdown.",
+      icon: <Siren className="h-4 w-4" />,
+      tone: "border-[#B58234]/40 text-[#7A5A20] hover:bg-[#B58234]/12",
+    },
+    {
+      command: "end_lockdown",
+      label: "End lockdown",
+      detail: "Release the device from lockdown after you verify it is safe.",
+      icon: <Power className="h-4 w-4" />,
+      tone: "border-[#B94444]/40 text-[#8C2F2F] hover:bg-[#B94444]/10",
+      destructive: true,
+    },
+  ];
+  const commandActions = commandActionCandidates.filter(
+    (action) =>
+      action.command !== "end_lockdown" ||
+      Boolean(isLockdown || activeDevice?.lockdown_active)
+  );
 
   return (
     <>
@@ -294,7 +435,7 @@ export default function EmergencyMode({
                 onClick={() => setActive(primary)}
                 className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-bold text-red-950 hover:bg-white"
               >
-                <ShieldAlert className="mr-1 inline h-3.5 w-3.5" /> Open alert
+                <ShieldAlert className="mr-1 inline h-3.5 w-3.5" /> Review & act
               </button>
             )}
           </div>
@@ -302,37 +443,40 @@ export default function EmergencyMode({
       </div>
 
       {active && (
-        <div className="fixed inset-0 z-[1100] grid place-items-center bg-[#1F2421]/20 p-4 backdrop-blur-md">
+        <div className="fixed inset-0 z-[1100] grid place-items-center bg-[#1F2421]/30 p-4 backdrop-blur-md">
           <div
             role="alertdialog"
             aria-modal="true"
             aria-label="Active emergency"
-            className="emergency-frame max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-red-400/50 bg-[#FBF1F1]/92 backdrop-blur-2xl shadow-[0_40px_120px_-20px_rgba(239,68,68,0.55)]"
+            className="emergency-frame max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-red-400/50 bg-[#FBF1F1]/95 backdrop-blur-2xl shadow-[0_40px_120px_-20px_rgba(239,68,68,0.55)]"
           >
             <div className="emergency-flash flex items-center justify-between gap-3 px-5 py-4 text-red-50">
               <div className="flex items-center gap-3">
-                <div className="grid h-10 w-10 place-items-center rounded-xl bg-white/15">
+                <div className="grid h-11 w-11 place-items-center rounded-xl bg-white/15">
                   {active.kind === "lockdown" ? (
-                    <ShieldAlert className="h-5 w-5" />
+                    <ShieldAlert className="h-6 w-6" />
                   ) : (
-                    <Siren className="h-5 w-5" />
+                    <Siren className="h-6 w-6" />
                   )}
                 </div>
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#7A2727]">
                     {active.kind === "lockdown" ? "Lockdown active" : "Live emergency"}
                   </p>
-                  <p className="text-sm font-semibold">
+                  <p className="text-base font-bold">
                     {active.kind === "lockdown"
-                      ? "Guard is locked down — admin decision needed"
+                      ? "Device locked down — immediate action needed"
                       : "Guardian needs an admin decision"}
+                  </p>
+                  <p className="text-[11px] font-medium text-[#7A2727]/80">
+                    {active.device_label || "Unknown device"} · {timeAgo(active.occurred_at)}
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setActive(null)}
                 className="rounded-lg p-1.5 text-[#7A2727] hover:bg-white/10"
-                aria-label="Acknowledge emergency popup"
+                aria-label="Hide emergency details"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -340,11 +484,209 @@ export default function EmergencyMode({
 
             <div className="space-y-4 p-5">
               <div>
-                <p className="text-lg font-bold text-[#1F2421]">{active.title}</p>
-                <p className="mt-1 text-xs text-[#5F6862]">
-                  {active.device_label || "Unknown device"} • {pretty(active.category)} •{" "}
-                  {pretty(active.status)}
+                <p className="text-xl font-bold text-[#1F2421]">{active.title}</p>
+                <p className="mt-1 text-sm text-[#5F6862]">
+                  {pretty(active.category)} · {pretty(active.status)} · Detected{" "}
+                  {timeAgo(active.occurred_at)}
                 </p>
+                {isLockdown && (
+                  <p className="mt-2 rounded-lg border border-[#B94444]/25 bg-[#B94444]/[0.07] px-3 py-2 text-sm leading-relaxed text-[#5A2323]">
+                    This phone triggered a Guard lockdown and may be unusable for the owner.
+                    Verify the owner is safe, reach the emergency contact, then release the
+                    lockdown only when it is safe to do so.
+                  </p>
+                )}
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-3">
+                <div className="rounded-xl border border-[#1F2421]/[0.08] bg-white/65 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#78817B]">
+                    Owner
+                  </p>
+                  <p className="mt-1 truncate text-sm font-semibold text-[#1F2421]">
+                    {activeDevice?.user_name || activeDevice?.user_email || "Unknown owner"}
+                  </p>
+                  <p className="truncate text-[11px] text-[#5F6862]">
+                    {activeDevice?.user_email || "No email on record"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#1F2421]/[0.08] bg-white/65 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#78817B]">
+                    Device
+                  </p>
+                  <p className="mt-1 truncate text-sm font-semibold text-[#1F2421]">
+                    {activeDevice?.label || active.device_label || "Guard device"}
+                  </p>
+                  <p className="text-[11px] text-[#5F6862]">
+                    {activeDevice
+                      ? `${activeDevice.online ? "Online" : "Offline"} · ${
+                          activeDevice.battery_percent != null
+                            ? `${activeDevice.battery_percent}% battery`
+                            : "battery unknown"
+                        }`
+                      : "Live status unavailable"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#1F2421]/[0.08] bg-white/65 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#78817B]">
+                    Last known location
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-[#1F2421]">
+                    {active.latitude != null && active.longitude != null
+                      ? `${active.latitude.toFixed(4)}, ${active.longitude.toFixed(4)}`
+                      : "Not available"}
+                  </p>
+                  {mapUrl ? (
+                    <a
+                      href={mapUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] font-semibold text-[#4E6351] underline decoration-[#5F7562]/40 underline-offset-2 hover:text-[#1F2421]"
+                    >
+                      Open map
+                    </a>
+                  ) : (
+                    <p className="text-[11px] text-[#5F6862]">No coordinates yet</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#B94444]/35 bg-white/70 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#8C2F2F]">
+                    <PhoneCall className="h-3.5 w-3.5" /> Immediate admin actions
+                  </p>
+                  <span className="rounded-full bg-[#B94444]/12 px-2 py-0.5 text-[10px] font-semibold text-[#8C2F2F]">
+                    {isAdmin ? "Admin · audited" : "Admin access required"}
+                  </span>
+                </div>
+
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      revealedPhone
+                        ? window.open(`tel:${revealedPhone}`, "_self")
+                        : void handleContactReveal()
+                    }
+                    disabled={!isAdmin || contactBusy || (!contact && !canRevealContact)}
+                    className="flex items-center gap-2 rounded-lg bg-[#5F7562] px-3 py-2.5 text-left text-white shadow-sm transition hover:bg-[#4E6351] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Phone className="h-4 w-4 shrink-0" />
+                    <span>
+                      <span className="block text-xs font-bold">
+                        {contactBusy
+                          ? "Revealing contact..."
+                          : revealedPhone
+                            ? `Call ${revealedPhone}`
+                            : "Reveal & call emergency contact"}
+                      </span>
+                      <span className="block text-[10px] text-white/80">
+                        {contact
+                          ? `${contact.name} · ${contact.relationship_label || "contact"}`
+                          : "No consented contact on file"}
+                      </span>
+                    </span>
+                  </button>
+
+                  <div className="flex flex-wrap gap-2">
+                    {commandActions.map((action) => (
+                      <button
+                        key={action.command}
+                        type="button"
+                        onClick={() => startAction(action)}
+                        disabled={!isAdmin || !activeCommandDevice || actionBusy}
+                        className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border bg-white/80 px-2.5 py-2 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${action.tone}`}
+                        title={action.detail}
+                      >
+                        {action.icon}
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {pendingAction && (
+                  <div
+                    className={`mt-3 rounded-lg border p-3 ${
+                      pendingAction.destructive
+                        ? "border-[#B94444]/35 bg-[#B94444]/[0.06]"
+                        : "border-[#5F7562]/30 bg-[#5F7562]/[0.06]"
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-[#1F2421]">
+                      Confirm: {pendingAction.label}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#5F6862]">
+                      {pendingAction.detail} The action is recorded in the audit log with your
+                      reason.
+                    </p>
+                    <input
+                      value={actionReason}
+                      onChange={(event) => setActionReason(event.target.value)}
+                      maxLength={500}
+                      placeholder="Reason for this emergency action"
+                      className="mt-2 w-full rounded-lg border border-[#1F2421]/15 bg-white px-3 py-2 text-xs text-[#1F2421] outline-none focus:border-[#5F7562]"
+                    />
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void submitAction()}
+                        disabled={actionBusy || actionReason.trim().length < 3}
+                        className={`rounded-lg px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-50 ${
+                          pendingAction.destructive
+                            ? "bg-[#B94444] hover:bg-[#9E3B3B]"
+                            : "bg-[#5F7562] hover:bg-[#4E6351]"
+                        }`}
+                      >
+                        {actionBusy ? "Queueing..." : `Queue ${pendingAction.label}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingAction(null)}
+                        disabled={actionBusy}
+                        className="rounded-lg border border-[#1F2421]/15 px-3 py-1.5 text-[11px] font-semibold text-[#2C322E] hover:bg-[#1F2421]/[0.05]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {actionNotice && (
+                  <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-[#5F7562]/12 px-2.5 py-2 text-[11px] font-semibold text-[#3F5242]">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    {actionNotice}
+                  </p>
+                )}
+                {actionError && (
+                  <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-[#B94444]/10 px-2.5 py-2 text-[11px] font-semibold text-[#8C2F2F]">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    {actionError}
+                  </p>
+                )}
+
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[#5F6862]">
+                  <span>Commands require the phone to sync; push may deliver sooner.</span>
+                  <a
+                    href="tel:999"
+                    className="font-bold text-[#8C2F2F] underline decoration-[#B94444]/40 underline-offset-2"
+                  >
+                    Emergency services: tap to call 999
+                  </a>
+                  {onOpenGuard && activeCommandDevice && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActive(null);
+                        onOpenGuard(activeCommandDevice);
+                      }}
+                      className="font-semibold text-[#4E6351] underline decoration-[#5F7562]/40 underline-offset-2"
+                    >
+                      Open Guard console
+                    </button>
+                  )}
+                </div>
               </div>
 
               {activeDevice && (
@@ -654,9 +996,9 @@ export default function EmergencyMode({
                   </div>
 
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <p className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-[#1F2421]">
-                      <Phone className="h-3 w-3 text-[#5F6862]" strokeWidth={1.75} />
-                      {contact.phone_masked}
+                    <p className="flex items-center gap-1.5 font-mono text-sm font-semibold tabular-nums text-[#1F2421]">
+                      <Phone className="h-3.5 w-3.5 text-[#5F6862]" strokeWidth={1.75} />
+                      {revealedPhone || contact.phone_masked}
                     </p>
                     {contactAlert && (
                       <span
@@ -665,11 +1007,16 @@ export default function EmergencyMode({
                         Escalation {pretty(contactAlert.status)}
                       </span>
                     )}
+                    {!revealedPhone && (
+                      <span className="text-[10px] text-[#78817B]">
+                        Full number hidden until an admin reveal
+                      </span>
+                    )}
                   </div>
 
                   {contactAlert ? (
                     <div className="mt-2 rounded-lg border border-[#1F2421]/[0.08] bg-[#F0F1EE]/70 px-2.5 py-2">
-                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-[#5F6862]">
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#5F6862]">
                         <span>
                           Voice:{" "}
                           <strong className="font-semibold text-[#2C322E]">
@@ -685,7 +1032,7 @@ export default function EmergencyMode({
                         <span>Provider: {contactAlert.provider}</span>
                         <span>By: {pretty(contactAlert.triggered_by_role)}</span>
                       </div>
-                      <p className="mt-1 text-[10px] text-[#5F6862]">
+                      <p className="mt-1 text-[11px] text-[#5F6862]">
                         {contactAlert.link_expires_at
                           ? `Draft link expires ${new Date(
                               contactAlert.link_expires_at
@@ -693,41 +1040,38 @@ export default function EmergencyMode({
                           : `Draft link not issued · opened ${contactAlert.download_count}×`}
                       </p>
                       {contactAlert.error_detail && (
-                        <p className="mt-1 text-[10px] font-semibold text-[#8C2F2F]">
+                        <p className="mt-1 text-[11px] font-semibold text-[#8C2F2F]">
                           {contactAlert.error_code ? `${contactAlert.error_code}: ` : ""}
                           {contactAlert.error_detail}
                         </p>
                       )}
                     </div>
                   ) : (
-                    <p className="mt-2 text-[11px] text-[#5F6862]">
-                      No emergency-contact escalation has been attempted for this{" "}
-                      {active.incident_id ? "incident" : "lockdown"}.
+                    <p className="mt-2 text-xs text-[#5F6862]">
+                      No automatic emergency-contact escalation has been attempted for this{" "}
+                      {active.incident_id ? "incident" : "lockdown"}. Use Reveal & call above.
                     </p>
                   )}
 
                   {!contact.emergency_consent && (
-                    <p className="mt-2 text-[10px] font-semibold text-[#8C2F2F]">
+                    <p className="mt-2 text-[11px] font-semibold text-[#8C2F2F]">
                       This contact has not consented to emergency calls or draft-file sharing.
                     </p>
                   )}
 
-                  {isAdmin && active.incident_id ? (
-                    contactReveal && contactReveal.contact_id === contact.id ? (
-                      <div className="mt-2 rounded-lg border border-[#5F7562]/25 bg-[#5F7562]/[0.06] px-2.5 py-2">
+                  {isAdmin && canRevealContact ? (
+                    revealedPhone ? (
+                      <div className="mt-2 rounded-lg border border-[#5F7562]/25 bg-[#5F7562]/[0.06] px-3 py-2">
                         <a
-                          href={`tel:${contactReveal.phone_e164}`}
-                          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#3F5242] underline decoration-[#5F7562]/40 underline-offset-2 hover:text-[#1F2421]"
+                          href={`tel:${revealedPhone}`}
+                          className="inline-flex items-center gap-1.5 text-sm font-bold text-[#3F5242] underline decoration-[#5F7562]/40 underline-offset-2 hover:text-[#1F2421]"
                         >
-                          <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
-                          Call {contactReveal.phone_e164}
+                          <Phone className="h-4 w-4" strokeWidth={1.75} />
+                          Call {revealedPhone}
                         </a>
-                        <p className="mt-1 text-[10px] text-[#5F6862]">
-                          Reveal audited. A tap is required; Guardian does not auto-dial from this
-                          dashboard. This does not confirm the call was answered.
-                        </p>
-                        <p className="mt-1 text-[10px] text-[#78817B]">
-                          Emergency: 999 · nearest Thana. Never auto-dial 999.
+                        <p className="mt-1 text-[11px] text-[#5F6862]">
+                          Reveal audited. A tap is required; Guardian does not auto-dial. This does
+                          not confirm the call was answered.
                         </p>
                       </div>
                     ) : (
@@ -736,50 +1080,47 @@ export default function EmergencyMode({
                           type="button"
                           onClick={() => void handleContactReveal()}
                           disabled={contactBusy}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#5F7562]/30 px-3 py-1.5 text-[11px] font-semibold text-[#3F5242] hover:bg-[#5F7562]/12 disabled:opacity-60"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#5F7562] px-3 py-2 text-xs font-bold text-white hover:bg-[#4E6351] disabled:opacity-60"
                         >
                           <Phone className="h-3.5 w-3.5" strokeWidth={1.75} />
                           {contactBusy ? "Revealing..." : "Reveal & call"}
                         </button>
-                        <span className="text-[10px] text-[#78817B]">
+                        <span className="text-[11px] text-[#78817B]">
                           Admin action · audited
                         </span>
                       </div>
                     )
-                  ) : isAdmin ? (
-                    <p className="mt-2 rounded-lg border border-[#1F2421]/[0.08] bg-[#F0F1EE]/70 px-2.5 py-2 text-[10px] text-[#5F6862]">
-                      Lockdown-only alert: the contact number stays masked. Open a linked incident
-                      to reveal and call the consented contact.
-                    </p>
                   ) : (
-                    <p className="mt-2 rounded-lg border border-[#1F2421]/[0.08] bg-[#F0F1EE]/70 px-2.5 py-2 text-[10px] text-[#5F6862]">
+                    <p className="mt-2 rounded-lg border border-[#1F2421]/[0.08] bg-[#F0F1EE]/70 px-2.5 py-2 text-[11px] text-[#5F6862]">
                       Reviewer view: the full number stays hidden. An admin must reveal and call the
                       consented contact.
                     </p>
                   )}
 
                   {contactError && (
-                    <p className="mt-1 text-[10px] font-semibold text-[#8C2F2F]">{contactError}</p>
+                    <p className="mt-1 text-[11px] font-semibold text-[#8C2F2F]">{contactError}</p>
                   )}
 
-                  <p className="mt-2 border-t border-[#1F2421]/[0.08] pt-2 text-[10px] font-semibold text-[#8C2F2F]">
+                  <p className="mt-2 border-t border-[#1F2421]/[0.08] pt-2 text-[11px] font-semibold text-[#8C2F2F]">
                     Emergency services: 999 · nearest police station. Tap-to-call only; never
                     auto-dial.
                   </p>
                 </div>
               ) : (
-                <div className="rounded-xl border border-amber-400/20 bg-amber-500/[0.06] p-3">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-amber-200/90">
+                <div className="rounded-xl border border-amber-400/30 bg-amber-500/[0.08] p-3">
+                  <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#7A5A20]">
                     No emergency contact on file
                   </p>
-                  <p className="mt-1 text-[11px] text-amber-200/80">
+                  <p className="mt-1 text-xs leading-relaxed text-[#5F4A24]">
                     The owner must complete Guard setup with a consented primary contact before
                     escalation can run. Do not invent or use an unverified number.
                   </p>
-                  <p className="mt-2 text-[10px] font-semibold text-[#8C2F2F]">
-                    Emergency services: 999 · nearest police station. Tap-to-call only; never
-                    auto-dial.
-                  </p>
+                  <a
+                    href="tel:999"
+                    className="mt-2 inline-flex text-xs font-bold text-[#8C2F2F] underline decoration-[#B94444]/40 underline-offset-2"
+                  >
+                    Emergency services: tap to call 999
+                  </a>
                 </div>
               )}
 
@@ -876,7 +1217,7 @@ export default function EmergencyMode({
                     onClick={() => setActive(null)}
                     className="rounded-xl bg-red-500 px-4 py-2 text-xs font-bold text-white hover:bg-red-400"
                   >
-                    Acknowledge alert
+                    Hide details — keep monitoring
                   </button>
                 )}
               </div>

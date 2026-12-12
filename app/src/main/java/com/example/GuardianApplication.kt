@@ -91,6 +91,14 @@ class GuardianApplication : Application() {
                         "Emergency contact retry failed: ${it.javaClass.simpleName}",
                     )
                 }
+            runCatching { repository.restorePrimaryEmergencyContactFromRemote() }
+                .onFailure {
+                    GuardRemoteLogger.logWarn(
+                        this@GuardianApplication,
+                        "contacts",
+                        "Emergency contact restore failed: ${it.javaClass.simpleName}",
+                    )
+                }
         }
         appScope.launch {
             preferencesRepository.migrateLegacySecrets()
