@@ -4225,6 +4225,8 @@ export default function AdminDashboardPage() {
         <EmergencyMode
           emergencies={liveMap?.emergencies ?? []}
           devices={guardDevices}
+          events={guardEvents}
+          commands={commands}
           token={token}
           isAdmin={isAdmin}
           onOpenLiveMap={() => setTab("live")}
