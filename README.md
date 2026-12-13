@@ -20,7 +20,8 @@
 
 <p align="center">
   <strong>An offline-first AI duty officer that turns a chaotic phone theft into verified, bilingual, safe next actions.</strong><br />
-  Android app + FastAPI backend + Next.js operations dashboard + grounded RAG + on-device ML, built for Bangladesh.
+  Android app + FastAPI backend + Next.js operations dashboard + grounded RAG + on-device ML, built for Bangladesh.<br />
+  Created by <strong>ABIR</strong> and <strong>Nishat</strong>.
 </p>
 
 > [!IMPORTANT]
@@ -55,6 +56,8 @@
 - [Limitations and roadmap](#limitations-and-roadmap)
 - [Documentation](#documentation)
 - [FAQ](#faq)
+- [Terms and Conditions](#terms-and-conditions)
+- [Privacy Policy](#privacy-policy)
 - [Tools and AI stack](#tools-and-ai-stack)
 
 ---
@@ -994,6 +997,30 @@ GUARDIAN/
 
 ## Security, privacy and responsible AI
 
+Guardian AI is built for a hackathon evaluation and for real response work, so security and privacy are treated as product features, not paperwork. The full legal text is in [Terms and Conditions](#terms-and-conditions) and [Privacy Policy](#privacy-policy).
+
+### Our data commitments
+
+- **We do not sell, rent, or trade personal data.** There is no advertising, profiling, or data brokerage in the Service.
+- **We do not use your personal data to train our own models.** The ML pipeline uses the public UCI HAR dataset, never user incidents.
+- **We do not use Guardian AI for surveillance.** Location and emergency contacts require consent, contact numbers are masked, and the map shows the latest point, not a movement trail.
+- **We collect the minimum the response needs.** AI monitoring stores token/latency metadata, not full prompts or answers; the optional tester logger is disabled by default.
+- **You stay in control.** You can export your data, update consent, revoke contact sharing, disable AI processing, and delete your account.
+
+### Security posture at a glance
+
+| Control | Implementation |
+|---|---|
+| **Encryption in transit** | HTTPS/TLS for the API, dashboard, and release Android build; the release build refuses a non-HTTPS backend URL |
+| **Encryption at rest** | Android Keystore AES-256-GCM for IMEI, contact phones, and tokens; server-side Fernet for IMEI, contact phones, and incident coordinates; bcrypt (12 rounds) for passwords |
+| **Authentication** | JWT access tokens (60 min) and refresh tokens (14 days); Android tokens encrypted in DataStore; dashboard tokens held in `sessionStorage` and cleared when the tab closes |
+| **Authorization** | Server-side RBAC (`admin`, `reviewer`, `user`); admin-only lockdown, siren, and location-ping commands; reason required and audited |
+| **Consent gates** | Location sharing off by default; emergency contact needs explicit consent; AI processing and notifications are user-controlled |
+| **Data minimization** | Masked contacts and IMEI last-4 in lists; AI interaction ledger stores metadata only; 24-hour photo links, 72-hour emergency links, 14-day logs |
+| **AI privacy** | IMEI, Bangladesh phone numbers, and precise coordinates are redacted before external LLM calls; sensitive payloads do not fall back to a second provider unless explicitly allowed |
+| **Application hardening** | Pydantic validation, CORS allowlist, rate limiting on auth and AI endpoints, production config validation, fail-closed encryption, secrets excluded from Git |
+| **Accountability** | Audit logs for admin, Guard, and AI actions; AI & ML Monitor; expandable activity history; DRAFT-ONLY watermarks |
+
 ### On the device
 
 - Raw IMEIs and trusted-contact numbers are encrypted with Android Keystore AES-256-GCM and masked in the UI.
@@ -1006,7 +1033,7 @@ GUARDIAN/
 ### On the server
 
 - JWT authentication with role-based access control.
-- Fernet field encryption for IMEI and trusted-contact phone numbers.
+- Fernet field encryption for IMEI, trusted-contact phone numbers, and incident coordinates.
 - PII redaction before prompts leave for an external LLM.
 - Production configuration validation rejects the default JWT secret, weak secrets, SQLite, and a missing Fernet key.
 - Rate limiting on auth and AI endpoints.
@@ -1167,6 +1194,271 @@ Re-run `backend/scripts/seed_demo.py`. It is idempotent and refreshes timestamps
 
 ---
 
+## Terms and Conditions
+
+**Effective date:** 13 December 2026
+
+**Who we are.** Guardian AI is an independent project created by **ABIR** and **Nishat** (the "Guardian AI team", "we", "us", or "our"). These Terms govern the Guardian AI Android app, the FastAPI backend, the Next.js admin dashboard, the hosted demo, emergency links, and the project repository (together, the "Service").
+
+**Acceptance.** By installing, accessing, or using the Service, you agree to these Terms. If you do not agree, do not use the Service.
+
+### 1. What Guardian AI is — and what it is not
+
+Guardian AI is an AI-assisted response companion for mobile phone theft, loss, SIM compromise, and suspicious activity. It includes a Guard alarm, evidence tools, bilingual guidance, draft case files, an admin operations dashboard, and consent-based emergency-contact SMS.
+
+Guardian AI is **not**:
+
+- an emergency service, police force, government agency, telecom regulator, bank, or mobile operator;
+- a replacement for **999**, the Bangladesh Police, the Online GD portal, BTRC/NEIR, your operator, your bank, or your own judgment;
+- legal, financial, medical, or professional advice; or
+- a tool for tracking a person, monitoring an adult without their knowledge, or conducting surveillance.
+
+If there is immediate danger, call **999** or your local emergency number first.
+
+### 2. No automated official actions
+
+Guardian AI never files a General Diary, submits a police report, signs a document, calls an authority, blocks a SIM, freezes a wallet, or takes any official action for you. Every case file is a draft marked **DRAFT ONLY**. Every external action requires a human decision. AI output is a preparation aid, not a legal filing.
+
+### 3. Eligibility, accounts, and authority
+
+- You must be at least 13 years old. If you are under 18, use the Service only with the consent and supervision of a parent or legal guardian.
+- Provide accurate account information and keep your credentials confidential.
+- You are responsible for activity under your account and for the devices you register.
+- Register only a device that you own or have lawful authority to protect.
+- Save an emergency contact only if that person has agreed to share their name and phone number for emergency SMS alerts.
+
+### 4. Acceptable use
+
+You agree not to:
+
+- use the Service to stalk, harass, threaten, monitor, or track any person without lawful consent;
+- register a device you do not own or control, or use Guard covertly on someone else's phone;
+- send false emergencies, trigger false lockdowns, or abuse the emergency-contact SMS feature;
+- access another user's account, data, devices, or the admin console without authorization;
+- probe, scan, or bypass authentication, authorization, rate limits, or other security controls, except through an authorized security-research channel;
+- upload malware, unlawful content, or content that infringes another person's rights;
+- impersonate police, a government agency, an operator, a bank, or any other person; or
+- use the Service in violation of the laws of Bangladesh or any jurisdiction that applies to you.
+
+We may suspend or terminate access for violations, security risk, or abuse.
+
+### 5. Location, emergency contacts, and SMS
+
+- Location sharing is opt-in. The map shows the latest consent-based point, not a continuous trail.
+- Emergency-contact SMS is sent only when a primary contact has been saved with consent, a backend-AI draft exists, and the configured safety gates allow it. The contact receives a link to a draft case file that expires (default 72 hours).
+- SMS delivery depends on the carrier, the TextBee gateway, and network conditions. We do not guarantee delivery, timing, or receipt.
+- You are responsible for obtaining the emergency contact's consent and for removing them if they withdraw it.
+- Never enter an emergency contact who has not agreed to receive sensitive SMS alerts.
+
+### 6. AI limitations
+
+AI output can be incomplete, outdated, or wrong. Retrieval, citations, trust badges, deterministic fallbacks, and human review reduce risk but do not eliminate it. The Service never declares that a theft occurred, identifies a suspect, or accuses a person. You remain responsible for verifying facts and for every decision you take.
+
+### 7. Third-party services
+
+The Service relies on third parties including Groq, Google Gemini, TextBee, Firebase Cloud Messaging, Render, OpenStreetMap, and GitHub. Their availability, terms, and privacy practices apply to their portions of the Service. We are not responsible for third-party outages, delays, content, or data practices.
+
+### 8. Demo, hackathon, and evaluation use
+
+The hosted demo is an evaluation environment. It may be reset, suspended, rate-limited, or deleted at any time and must not be used for a real emergency. Guardian AI is participating in an international AI builders hackathon; evaluation access does not create a production service-level agreement. For real use, deploy your own instance, configure your own secrets, verify local procedures, and comply with local law.
+
+### 9. Intellectual property
+
+The Guardian AI name, logo, original documentation, and original code are the property of ABIR and Nishat unless a separate license says otherwise. Third-party libraries, models, datasets, map tiles, and services remain the property of their respective owners and are used under their licenses. Do not remove attribution notices or represent the project as your own.
+
+### 10. Privacy
+
+Our [Privacy Policy](#privacy-policy) explains what we collect, why, how long we keep it, and how to exercise your rights. It is part of these Terms.
+
+### 11. Disclaimers
+
+THE SERVICE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, RELIABILITY, AVAILABILITY, OR NON-INFRINGEMENT. We do not warrant that the Service will detect every theft, prevent every loss, deliver every alert, or produce a correct draft.
+
+### 12. Limitation of liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE GUARDIAN AI TEAM WILL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR FOR ANY LOSS OF DATA, DEVICE, MONEY, PROFITS, OR OPPORTUNITY, ARISING FROM OR RELATING TO THE SERVICE. OUR TOTAL LIABILITY FOR ALL CLAIMS WILL NOT EXCEED THE AMOUNT YOU PAID US TO USE THE SERVICE, IF ANY (THE HOSTED DEMO IS FREE). NOTHING IN THESE TERMS LIMITS RIGHTS THAT CANNOT BE LIMITED BY LAW.
+
+### 13. Indemnity
+
+You agree to indemnify and hold harmless ABIR, Nishat, and project contributors from claims, damages, liabilities, and expenses arising from your misuse of the Service, your violation of these Terms, or your infringement of another person's rights.
+
+### 14. Changes, suspension, and termination
+
+We may update these Terms, change features, or suspend the Service. Material changes will be reflected by the effective date. Continued use after a change means acceptance. You may stop using the Service at any time and may request account deletion in the app or by contacting us.
+
+### 15. Governing law and disputes
+
+These Terms are governed by the laws of the People's Republic of Bangladesh, without regard to conflict-of-law rules. Courts in Dhaka, Bangladesh have jurisdiction, unless mandatory local consumer law gives you another forum. Before formal action, contact us through the repository so we can try to resolve the issue.
+
+### 16. Contact
+
+Open an issue at [github.com/Abir7109/GUARDIAN-FINAL/issues](https://github.com/Abir7109/GUARDIAN-FINAL/issues). For security reports, use GitHub Security Advisories or contact the maintainers privately; do not publish exploit details.
+
+---
+
+## Privacy Policy
+
+**Effective date:** 13 December 2026
+
+**Data controller.** The Guardian AI project team — **ABIR** and **Nishat** — reachable through the project repository.
+
+**Scope.** This Policy covers the Android app, the backend API, the admin dashboard, the hosted demo, emergency links, and the TextBee SMS escalation flow.
+
+### 1. Our commitments
+
+- We collect only what the response workflow needs.
+- **We do not sell, rent, trade, or use your data for advertising.**
+- **We do not use your personal data to train our own models.**
+- **We do not use Guardian AI for stalking, surveillance, harassment, or any unlawful purpose.**
+- Location and emergency-contact sharing are consent-based and revocable.
+- We minimize what leaves the device and mask identifiers before AI calls.
+- Guardian AI is designed to help a device owner respond to a theft, not to monitor people.
+
+### 2. Data we collect
+
+| Category | Examples | Why we need it | How it is handled |
+|---|---|---|---|
+| **Account and profile** | Email, optional phone, password hash, full name, language, district, role | Create and secure the account, localize the app, enforce roles | Passwords stored only as bcrypt hashes (12 rounds); never in plaintext |
+| **Consent and preferences** | Location capture, AI processing, push, sync alerts | Honor your choices | Editable in profile/settings; consent can be withdrawn |
+| **Incidents and case files** | Category, title, description, occurred time, status, timeline events, AI summary, review notes, draft GD, missing fields | Document the incident and prepare the response dossier | Draft-only watermark; no official filing |
+| **Device vault** | Brand, model, OS, IMEI, last 4 digits, SIM operator | Identify the device and prepare GD/IMEI guidance | IMEI encrypted with Fernet server-side and Android Keystore on-device; masked in UI |
+| **Evidence** | File name, MIME type, SHA-256, notes, OCR result | Support the incident record | Photo Picker; photos stay on-device unless you explicitly sync |
+| **Location** | Incident coordinates, Guard device last known point, Guard event coordinates when sharing is on | Show the latest emergency point and response context | Location is consent-gated; incident coordinates encrypted; map shows latest point only |
+| **Emergency contacts** | Name, relationship, masked phone, encrypted phone, language, primary/emergency/SMS consent, verification | Send a consented emergency SMS with an expiring draft link | Encrypted at rest; masked in the UI; full reveal is audited and admin-only |
+| **Guard telemetry** | Device fingerprint, label, manufacturer, model, Android/app version, security patch, permission states, arm/lockdown state, SIM state, battery, network type, last IP, last seen, FCM token | Operate Guard, show fleet status, deliver commands | Only for a registered device; location only when sharing is enabled |
+| **Guard events and commands** | Event type, severity, note, command type, reason, status, timestamps, result/error | Trigger the alarm, audit remote actions, reconstruct the timeline | Reason required; commands audited; critical commands admin-only |
+| **Intruder photos** | Front/rear captures, SHA-256, capture time, private link | Help the owner identify misuse | Only when the feature is enabled; 2 MB per image; 24-hour private link; device copies pruned after 3 days |
+| **Optional tester diagnostics** | Device/tester/session IDs, app/Android version, level, tag, message, metadata | Debug field tests | **Disabled by default in production**; if enabled, retained 14 days and clearable by admins |
+| **AI interaction metadata** | Feature, provider, model, fallback flag, latency, prompt/completion tokens, status, linked user/incident ID | Monitor quality, cost, safety, and fallback rate | The AI ledger stores metadata only, not raw prompt or answer text |
+| **App activity analytics** | App open, session end, screen view, login, logout, duration, metadata, device fingerprint | Understand reliability and usage | Operational analytics; no screen content |
+| **Audit logs** | Actor, role, action, resource, details, timestamp | Security, accountability, and abuse prevention | Admin and AI actions are recorded |
+| **Notifications** | Title, body, kind, target device, read state | Deliver in-app and push notifications | Visible to the intended account and authorized admins |
+| **Emergency alert records** | Masked recipient, provider, status, SMS/call IDs, link hash, expiry, download count, error codes | Operate and audit SMS escalation | Recipient number masked in normal views |
+| **Session data** | Access token, refresh token, role | Keep you signed in securely | Dashboard uses `sessionStorage` (cleared when the tab closes); Android encrypts tokens in DataStore; access token 60 minutes, refresh 14 days |
+
+### 3. What we do not collect or do
+
+- We do **not** sell, rent, or trade personal data.
+- We do **not** collect advertising identifiers or build advertising profiles.
+- We do **not** read your full SMS inbox or notification history for analytics. Guard processes incoming SMS commands and notification keywords **locally** to detect a trigger; only the resulting trigger event (and diagnostic logs, if the optional logger is enabled) leaves the device.
+- We do **not** provide a continuous location trail in the dashboard. The map shows the latest consent-based point; recent Guard events may carry coordinates when sharing is enabled and are used for response context.
+- We do **not** store full AI prompts or answers in the AI metrics ledger. Generated drafts are stored as part of your case file because that is the product feature.
+- We do **not** use your incidents, contacts, or case files to train our own models.
+- We do **not** collect contacts you did not add, and we do not upload your contact list.
+- We do **not** keep passwords in plaintext.
+
+### 4. How we use data, and our legal bases
+
+We use data to:
+
+- provide accounts, incidents, Guard protection, drafts, maps, notifications, and admin operations;
+- detect an emergency trigger, raise the alarm/lockdown, and deliver an audited command;
+- prepare grounded AI briefs, dossiers, and DRAFT-ONLY case files;
+- send a consented emergency SMS with an expiring link;
+- verify claims, redact identifiers, and enforce safety rules;
+- monitor latency, fallback rates, token budgets, and service health;
+- investigate abuse, secure the Service, and maintain audit records; and
+- comply with applicable law.
+
+Where required by law, our legal bases are: **contract** (core service), **consent** (location, emergency contacts/SMS, optional diagnostics, and AI processing where required), **legitimate interests** (security, abuse prevention, reliability, aggregated analytics), and **legal obligation** (lawful requests and record-keeping).
+
+### 5. AI processing and providers
+
+Guardian AI uses Groq and Google Gemini as runtime LLM providers, with a deterministic `rule-grounded-v1` fallback. Before any external AI call, we redact 15-digit IMEIs, Bangladesh phone numbers, and precise latitude/longitude decimals. Sensitive incident payloads are not routed to a secondary provider unless `LLM_ALLOW_SENSITIVE_FALLBACK=true` is explicitly configured.
+
+Some **free-tier** AI providers may use prompts to improve their services under their own terms. We therefore minimize and redact what we send, and we recommend a paid or enterprise plan with stricter data terms for production deployments. Do not submit unnecessary sensitive information to any AI feature.
+
+AI is advisory. It does not approve, close, or file anything, and it never declares a theft or names a suspect. Every case file remains a draft for human review.
+
+### 6. Sharing and subprocessors
+
+We share data only as needed to run the Service:
+
+| Recipient | Purpose | Data involved |
+|---|---|---|
+| **Groq** | Primary LLM inference | Redacted prompt/context, token metadata |
+| **Google Gemini** | Fallback LLM inference | Redacted prompt/context, token metadata |
+| **TextBee** | SMS gateway for emergency contacts | Recipient phone number, deterministic SMS body, delivery metadata |
+| **Firebase Cloud Messaging** | Wake a device for a pending command | Device push token, command wake-up payload |
+| **Render** | Backend and dashboard hosting | Service data in transit and at rest |
+| **OpenStreetMap** | Map tiles | IP address and viewed map area |
+| **GitHub** | Source code, releases, issues | Content you choose to post |
+| **Twilio (optional)** | Voice/SMS alternative | Phone number, message/call metadata |
+| **Authorized admins/reviewers** | Incident review, fleet operations, safety | Role-limited access, audited actions |
+| **Authorities** | Legal requests or immediate safety | Only as required by law or to prevent serious harm |
+
+We do **not** sell data. We disclose data to authorities only where legally required, where necessary to protect a person from serious harm, or to defend legal claims.
+
+### 7. International transfers
+
+Our providers may process data outside Bangladesh, including in Singapore (Render hosting), the United States, and other locations where our AI, SMS, push, and map providers operate. We use HTTPS/TLS, data minimization, identifier redaction, and provider terms to protect transfers. By using the Service, you understand that your data may be processed in these locations.
+
+### 8. Retention
+
+| Data | Retention |
+|---|---|
+| Account and profile | Until you delete your account; soft-deleted immediately and purged by an administrator on request |
+| Incidents, devices, case files, contacts | Until you delete them or an administrator purges them |
+| Guard telemetry, events, commands | Operational lifetime of the device/account, plus audit retention |
+| Device/tester logs | 14 days by default; admins can clear them |
+| Intruder photo links | 24 hours; expired sessions are removed during cleanup; device copies are pruned after 3 days |
+| Emergency contact links | 72 hours by default (configurable 1–168 hours); alert metadata is retained for audit until deletion |
+| AI interaction metadata | Retained for monitoring and audit; no raw prompt/answer text |
+| Audit logs | Retained for security and accountability |
+| Dashboard session | `sessionStorage` until the tab closes; access token 60 minutes; refresh token 14 days |
+| Sentinel brief cache | 45-second in-memory TTL |
+| Backups | Residual copies may persist for a limited period where backup infrastructure is used |
+
+### 9. Security
+
+We maintain layered controls:
+
+- **Transport security:** HTTPS/TLS for API, dashboard, and release Android builds. The release build refuses a non-HTTPS backend URL.
+- **Password security:** bcrypt hashing with 12 rounds; plaintext passwords are never stored.
+- **Token security:** JWT access tokens (60 minutes) and refresh tokens (14 days); Android tokens encrypted in DataStore; dashboard tokens in `sessionStorage`.
+- **Field encryption:** Fernet encryption for IMEI, trusted-contact phone numbers, and incident coordinates; Android Keystore AES-256-GCM for on-device IMEI, contact phones, and tokens.
+- **Access control:** server-side RBAC, admin-only lockdown/siren/location-ping commands, required reasons, masked contact numbers, and audited reveals.
+- **Consent controls:** location sharing off by default; emergency-contact consent and SMS consent; AI-processing consent; revocable contact shares.
+- **AI privacy:** PII redaction before external calls, a sensitive-payload fallback guard, output safety checks, and a deterministic fallback.
+- **Minimization and expiry:** metadata-only AI ledger, 24-hour photo links, 72-hour emergency links, 14-day logs, and short-lived caches.
+- **Application hardening:** Pydantic validation, CORS allowlist, rate limiting on auth and AI endpoints, production configuration validation, fail-closed encryption, and secrets excluded from Git.
+- **Accountability:** audit logs, AI/ML monitoring, Guard event history, and DRAFT-ONLY watermarks.
+
+No system is perfectly secure. If you discover a vulnerability, report it privately through GitHub Security Advisories or the maintainers. Do not test against other people's accounts or devices.
+
+### 10. Your rights and choices
+
+Depending on your jurisdiction, you may have the right to:
+
+- **Access and export** your data. The API exposes `GET /users/me/export` for account, device, and incident data.
+- **Correct** your profile through the app or `PATCH /users/me`.
+- **Delete** your account through `DELETE /users/me` (soft delete) or by contacting us for administrator purge.
+- **Withdraw consent** for location, AI processing, notifications, or emergency-contact sharing.
+- **Revoke** a contact share at any time.
+- **Object to or restrict** certain processing.
+- **Port** your data using the export.
+- **Complain** to your local data-protection authority. Please contact us first so we can try to resolve it.
+
+We may need to verify your identity before acting on a request. Emergency contacts who are not account holders can ask the device owner to remove or revoke their details, or contact us through the repository.
+
+### 11. Children
+
+The Service is not directed to children under 13. If you are 13–17, use it only with parent or guardian consent and supervision. If we learn that we collected data from a child under 13, we will delete it.
+
+### 12. Cookies and local storage
+
+The dashboard does not use advertising cookies. It uses `sessionStorage` for session tokens and `localStorage` for the theme preference. Map tiles load from OpenStreetMap, which receives your IP address and the map area you view. The Android app uses local storage and encrypted DataStore for app state and tokens.
+
+### 13. Changes to this Policy
+
+We may update this Policy as the project evolves. The effective date at the top will change, and material changes will be reflected in the repository and release notes. Continued use after an update means acceptance.
+
+### 14. Contact
+
+Open an issue at [github.com/Abir7109/GUARDIAN-FINAL/issues](https://github.com/Abir7109/GUARDIAN-FINAL/issues). For security or privacy reports, use GitHub Security Advisories or contact the maintainers privately.
+
+---
+
 ## Tools and AI stack
 
 ### What the product is built with
@@ -1214,6 +1506,8 @@ The Autopilot is the strongest expression of the same discipline. Idle ticks cos
 
 ## Credits
 
-Guardian AI combines an Android app, a FastAPI backend, a Next.js operations dashboard, a grounded RAG pipeline, and a scikit-learn ML pipeline. It was built as a hackathon project for the Bangladesh phone-theft response context.
+**Created by ABIR and Nishat**, co-creators of Guardian AI.
+
+Guardian AI combines an Android app, a FastAPI backend, a Next.js operations dashboard, a grounded RAG pipeline, and a scikit-learn ML pipeline. It was built by ABIR and Nishat as an international AI builders hackathon project for the Bangladesh phone-theft response context.
 
 > **Guardian AI prepares the next safe action. It does not replace 999, the police, or your own judgment.**
