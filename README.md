@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="docs/assets/guardian-banner.svg" alt="Guardian AI - an AI duty officer for phone theft response" width="100%" />
+  <img src="docs/assets/guardian-logo.jpeg" alt="Guardian AI logo - a ghost sheriff wearing a star badge" width="170" />
 </p>
+
+<h1 align="center">Guardian AI</h1>
 
 <p align="center">
   <a href="https://github.com/Abir7109/GUARDIAN-FINAL"><img alt="Repository" src="https://img.shields.io/badge/GitHub-GUARDIAN--FINAL-181717?logo=github&logoColor=white" /></a>
@@ -11,9 +13,10 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white" />
   <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" />
   <img alt="Docker" src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" />
+  <img alt="TextBee SMS" src="https://img.shields.io/badge/SMS-TextBee-1F9D55" />
+  <img alt="Groq and Gemini" src="https://img.shields.io/badge/AI-Groq%20%2B%20Gemini-F55036" />
+  <img alt="Leaflet maps" src="https://img.shields.io/badge/Maps-Leaflet-199900?logo=leaflet&logoColor=white" />
 </p>
-
-<h1 align="center">Guardian AI</h1>
 
 <p align="center">
   <strong>An offline-first AI duty officer that turns a chaotic phone theft into verified, bilingual, safe next actions.</strong><br />
@@ -30,7 +33,15 @@
 
 - [Why Guardian AI](#why-guardian-ai)
 - [What is inside](#what-is-inside)
+- [App screenshots](#app-screenshots)
 - [Feature tour](#feature-tour)
+- [Admin panel deep dive](#admin-panel-deep-dive)
+  - [AI Autopilot](#ai-autopilot)
+  - [Graphs and operational telemetry](#graphs-and-operational-telemetry)
+  - [The live Guard map](#the-live-guard-map)
+  - [Full-screen Lockdown Command Center](#full-screen-lockdown-command-center)
+  - [TextBee: AI-controlled SMS escalation](#textbee-ai-controlled-sms-escalation)
+  - [Token budgets and optimization](#token-budgets-and-optimization)
 - [Architecture](#architecture)
 - [User guide: Android app](#user-guide-android-app)
 - [User guide: admin dashboard](#user-guide-admin-dashboard)
@@ -44,6 +55,7 @@
 - [Limitations and roadmap](#limitations-and-roadmap)
 - [Documentation](#documentation)
 - [FAQ](#faq)
+- [Tools and AI stack](#tools-and-ai-stack)
 
 ---
 
@@ -73,8 +85,9 @@ Guardian AI closes the gap:
 |---|---|---|---|
 | **Android app** | `app/` | Kotlin, Jetpack Compose, Material 3, Room, WorkManager, DataStore, Retrofit/OkHttp, ML Kit | On-device theft response, Guard alarm, Evidence Lens, bilingual Assistant, draft GD |
 | **Backend API** | `backend/` | Python 3.11+, FastAPI, SQLAlchemy 2, Alembic, Pydantic v2, JWT/RBAC, Fernet | Auth, incidents, Guard telemetry, case files, AI orchestration, trust verification, audit |
-| **Admin dashboard** | `dashboard/` | Next.js 15, React 19, TypeScript, Tailwind CSS, Leaflet | Operations overview, Sentinel, incident review, live map, case files, users, AI monitoring |
+| **Admin dashboard** | `dashboard/` | Next.js 15, React 19, TypeScript, Tailwind CSS, Leaflet, Recharts, jsPDF | Operations overview, AI Autopilot, lockdown command center, incident review, live map, graphs, case files, users, AI monitoring |
 | **AI and RAG** | `backend/app/ai/`, `backend/app/rag/` | Groq, Gemini, deterministic fallback, BM25 + hashed dense vectors | Grounded briefs, dossiers, action plans, bilingual Q&A, claim verification |
+| **SMS escalation** | `backend/app/services/emergency_contact.py` | **TextBee** gateway (SMS), optional Twilio voice | Consent-gated emergency-contact alerts with expiring draft links |
 | **ML pipeline** | `ml/` | scikit-learn, NumPy, pandas, joblib | Device activity classification, motion anomaly detection, XAI |
 | **Knowledge base** | `knowledge_base/` | Curated JSON + processed documents | Seven verified Bangladesh and global sources |
 | **Deployment** | `docker-compose.yml`, `render.yaml`, `infrastructure/` | Docker, Render Blueprint | Reproducible local and hosted deployment |
@@ -86,11 +99,44 @@ Guardian AI closes the gap:
 | **Platforms** | Android 7.0+ (API 24), responsive web dashboard |
 | **Languages** | English and বাংলা (Bangla), including Banglish-friendly input |
 | **Offline behaviour** | Core reporting, Guard alarm, first-response steps, draft GD, deterministic AI fallbacks |
-| **AI providers** | Groq `llama-3.3-70b-versatile` (primary), Gemini `gemini-2.5-flash` (fallback), deterministic grounded fallback |
+| **AI providers** | Groq `openai/gpt-oss-120b` (primary) and Gemini `gemini-3.5-flash-lite` (fallback), plus a deterministic grounded fallback |
+| **AI Autopilot** | Manually armed, event-driven, free-tier-only; 120K tokens and 60 LLM calls per day by default |
+| **SMS provider** | **TextBee** Android-SIM gateway for emergency-contact SMS |
 | **Retrieval** | Hybrid BM25 + 128-dimensional hashed embeddings + reciprocal-rank fusion over verified sources |
 | **Database** | SQLite for local development, PostgreSQL 16 + pgvector for production |
 | **Deployment** | Docker Compose, Render Blueprint, signed Android release APK |
 | **Current release** | `com.aistudio.guardianai.bdrxmk` v1.2.0 (versionCode 3) |
+
+---
+
+## App screenshots
+
+Real screenshots from the signed **v1.2.0 APK** (`apk/GuardianAI-v1.2.0.apk`), captured on a physical Android device.
+
+<table>
+  <tr>
+    <td align="center" width="20%">
+      <img src="docs/assets/screenshots/splash-screen.jpeg" alt="Guardian AI splash screen with the ghost-sheriff logo" width="100%" /><br />
+      <sub><b>Splash</b><br />Branded cold start with the 999 disclaimer</sub>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/assets/screenshots/homescreen.jpeg" alt="Guardian AI home screen with the Guard toggle and AI Duty Officer card" width="100%" /><br />
+      <sub><b>Home</b><br />Guard arm state and the AI Duty Officer card</sub>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/assets/screenshots/ai-assistant.jpeg" alt="Guardian AI bilingual assistant grounded in incident context" width="100%" /><br />
+      <sub><b>AI Assistant</b><br />Bilingual, RAG-grounded answers with model and source labels</sub>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/assets/screenshots/activities.jpeg" alt="Guardian AI activity and sync timeline" width="100%" /><br />
+      <sub><b>Activity &amp; Sync</b><br />Offline outbox, chronological event log, intruder-photo captures</sub>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/assets/screenshots/settings.jpeg" alt="Guardian AI profile, device vault, and protection hub" width="100%" /><br />
+      <sub><b>Profile &amp; Vault</b><br />Keystore-encrypted IMEI vault, language switch, protection hub</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -178,22 +224,233 @@ Guardian AI prepares the victim; it does not impersonate the police:
 
 The Next.js dashboard is the reviewer's workspace:
 
-| Tab | What it is for |
+| Area | What it is for |
 |---|---|
-| **Overview** | Live emergency state, fleet health, review funnel, incident visuals |
-| **AI Command Center** | Manual operations briefing, triage, anomaly and SLA guidance |
+| **Overview** | Live emergency state, fleet health, review funnel, incident and AI graphs |
+| **AI Command Center** | Operations briefing, triage queue, incident dossiers, grounded Copilot |
+| **AI Autopilot** | Manual hand-over to an autonomous, budget-capped duty officer with a live HUD |
+| **Lockdown Command Center** | Full-screen emergency console for an active lockdown or critical event |
 | **Incident Review** | Incident queue, response dossier, timeline, readiness, citations |
 | **Guard Devices** | Device status, arm state, telemetry, remote commands with a recorded reason |
-| **Live Guard Map** | Consent-based emergency locations, latest point only |
+| **Live Guard Map** | Consent-based emergency locations and a connected device/emergency map |
 | **Case Files** | Review, copy, download PDF, and open the official Online GD portal |
 | **Users** | Account and role administration |
+| **App Control** | APK releases, remote config, notifications, block/unblock, usage analytics |
+| **Tester Logs** | Live device log stream for field testing |
 | **Knowledge** | Verified source inventory and retrieval health |
 | **AI & ML Monitor** | Request count, fallback rate, latency, token usage, model status |
 | **Audit** | Administrative and AI interaction history |
 
+The next section explains how these pieces work together, including the AI Autopilot, its graphs and live map, the lockdown flow, and the TextBee SMS escalation.
+
 ### 9. Explainable ML, not a theft detector
 
 The ML pipeline classifies **device motion context** and detects **motion anomalies**. It does not label a person as a thief, identify a suspect, or claim that a phone was stolen. Metrics and limitations are documented in `ml/reports/model_card.md`.
+
+---
+
+## Admin panel deep dive
+
+The admin panel is a Next.js single-page operations console (`dashboard/src/app/page.tsx`) backed by FastAPI admin routers under `/api/v1/admin`. It is built around three promises: every action has a recorded reason, every AI output is labelled, and every emergency is one screen away.
+
+### What the admin can do
+
+| Area | Key capabilities |
+|---|---|
+| **Overview** | Live emergency card, fleet posture, review funnel, incident volume, category mix, AI health, Guard event pulse, case-file pipeline, command outcomes, system health |
+| **AI Command Center** | Rate-limited operations briefing, rule-based + AI triage queue (`critical`, `high`, `medium`, `low`), filters for review/missing GD, incident Agent dossiers, grounded Copilot with citations and Trust Layer badges |
+| **AI Autopilot** | Manual arm/disarm, autonomy mode, auto GD drafts, auto check-ins, admin notifications, consent-gated emergency-contact escalation, budget and model settings, live HUD and activity rail, handover summary |
+| **Lockdown Command Center** | Full-screen takeover when emergency exists; live Sentinel brief, device health, map mini-view, command timeline, typed release confirmation, emergency-contact escalation status |
+| **Incidents** | Queue, review workflow, evidence, timeline, readiness score with rule trace, missing information, draft case files |
+| **Guard fleet** | Online/offline/lockdown filters, battery, network, SIM, arm state, last seen, telemetry, command history, cancel pending commands, device delete with owner purge |
+| **Live Guard Map** | Consent-based device points, emergency overlays, auto-fit, popups with device state and links to case files |
+| **Tester Logs** | 2.5-second polling log tail with level/tester/device/tag filters, pause, copy, admin clear, 14-day retention |
+| **App Control** | Publish APK releases (version code, APK URL, SHA-256, release notes), remote config, push notification composer, block/unblock with audit reason, app-open/session/screen/login analytics |
+| **Users & roles** | `admin`, `reviewer`, `user` RBAC, role changes, block/unblock, permanent delete |
+| **Knowledge** | Ingest, enable/disable, and re-index verified RAG sources |
+| **AI & ML Monitor** | Requests, fallback rate, latency, tokens, provider/model status, ML model status, feature and provider breakdowns, recent interactions |
+| **Audit** | Reason-gated history of admin, Guard, and AI actions |
+
+Roles are enforced server-side: reviewers can review incidents and queue only low-risk device commands, while `engage_lockdown`, `end_lockdown`, `stop_siren`, and `request_location_ping` are admin-only and audited.
+
+### AI Autopilot
+
+The Autopilot is a manually armed, server-side AI duty officer. Admins hand over control from the header (“Hand over to AI”) or the Command Center panel; the state is persisted in `AutopilotConfig`, so the engine keeps working after the dashboard tab is closed. Arming is deliberately manual only. While armed, the dashboard shows a takeover HUD, a live activity rail, and auto-cycles real tabs every 15 seconds (pausing when an admin interacts). “Resume control” disarms it and generates a handover summary.
+
+**What it is allowed to do**
+
+- Watch new `GuardEvent`s, lockdowns, active incidents, stale devices, and incidents without a GD draft.
+- Notify admins.
+- Queue an audited `request_checkin` Guard command.
+- Draft a GD case file (`source="backend_ai"`, `is_official_gd=False`, always `DRAFT ONLY`).
+- Escalate to the consented primary emergency contact through **TextBee** SMS, but only when a backend-AI draft exists and the config/caps allow it.
+- Produce an activity feed with per-action token counts and a handover summary.
+
+**What it can never do:** approve or close incidents, delete devices, change roles, queue location pings, file an official GD, or act while `observe` mode is selected.
+
+```mermaid
+flowchart TD
+  T["Every 60 s: cheap DB scan<br/>(event-driven, no LLM)"] --> D{"New critical events,<br/>lockdowns, active incidents,<br/>or stale devices?"}
+  D -- "No" --> Z["Update last_tick_at<br/>0 tokens, 0 calls"]
+  D -- "Yes" --> R["Rules-first triage<br/>critical / warning / draft candidate"]
+  R --> B{"Budget OK?<br/>calls < 60/day<br/>tokens < 120K/day<br/>90 s min interval"}
+  B -- "No" --> F["Deterministic fallback<br/>0 tokens, still safe"]
+  B -- "Yes" --> L["One compact LLM triage call<br/>max_tokens 350"]
+  L --> A["Action ladder (each step audited)"]
+  A --> N["1. Notify admins"]
+  A --> C["2. Queue check-in command"]
+  A --> G["3. Draft GD case file"]
+  A --> S{"4. Auto emergency contact<br/>enabled, consent + AI draft?"}
+  S -- "Yes" --> X["TextBee SMS to primary contact"]
+  S -- "No" --> H["Record activity only"]
+```
+
+**Safety and audit rails**
+
+- Hourly action cap (6 by default) and per-device cooldown (10 minutes).
+- A mid-tick disarm is re-checked before every pending action.
+- Provider 429 sets a cooldown using `Retry-After`; the router makes one fallback attempt at most and then goes deterministic.
+- Every AI call is recorded in `AIInteraction` with the `autopilot_` feature prefix; every activity row stores tokens used.
+- Paid fallback and autopilot location pings are locked off by the API even if a client tries to enable them.
+
+### Graphs and operational telemetry
+
+The Overview tab is not decoration: it is the reviewer's picture of the whole response. The dashboard uses **Recharts** (`OverviewDashboard.tsx`) and renders:
+
+| Graph | Type | What it answers |
+|---|---|---|
+| **Incident volume** | Area chart | Are reports rising or falling day by day? |
+| **Review queue** | Donut chart | How much human review is waiting? |
+| **Fleet posture** | Donut chart | How many devices are armed, online, or in lockdown? |
+| **Category mix** | Bar chart | Which theft/snatching categories dominate? |
+| **AI health** | Radial bar | How healthy is live AI output? |
+| **Guard event pulse** | Stacked bar chart | What Guard severities fired over time? |
+| **Review funnel** | Funnel progress bars | Where incidents stall between report and GD |
+| **Case-file pipeline** | Stacked pipeline bar | How many drafts are pending, ready, or synced? |
+| **Command outcomes** | Outcome meters | Are remote commands acknowledged or failing? |
+| **Guard fleet / System health** | Telemetry panels | Battery, connectivity, API and AI provider state |
+
+The **AI & ML Monitor** adds KPI cards for total AI requests, fallback rate, average latency, and total tokens, plus provider cards (Groq/Gemini, model names, configured or missing), ML model status, feature/provider breakdown bars, and the latest 20 AI interactions with per-call token counts. **App Control** adds usage panels for app opens, sessions, screens, logins, and logouts.
+
+All graphs are deterministic projections of database state (`/admin/dashboard`, `/admin/usage/overview`, `/admin/ai-monitoring`, Guard events, audit logs), so a reviewer can drill from a graph into the underlying incident, device, or AI interaction. The AI writes the narrative (brief, triage, dossier); it does not invent the numbers.
+
+### The live Guard map
+
+The map is a **Leaflet** view over OpenStreetMap tiles (`LiveGuardMap.tsx`), fed by `GET /api/v1/admin/guard/live-map`:
+
+- Devices appear as colour-coded markers: emergency, armed/online, and offline states.
+- Online means seen within 10 minutes. An emergency is an incident with a Guard event in the last 30 minutes.
+- Coordinates are shown **only when the owner enabled location sharing**. The map displays the latest point, not a movement history.
+- Popups show label, battery, network, SIM, arm state, and location age, with a direct link to the case file.
+- The view auto-fits once, then refreshes every 12 seconds while the tab is visible.
+- The **Lockdown Command Center** embeds a single-marker mini-map and an “open live map” action, so an admin can move from the emergency card to the full map without losing context.
+- The same device identity connects Overview, Guard fleet, Live Map, Incident Review, Case Files, Tester Logs, and Audit. That is the “connecting map”: one device/incident context across every panel.
+
+> The map is a response aid. It is consent-based, latest-point only, and never a silent surveillance trail.
+
+### Full-screen Lockdown Command Center
+
+When a live emergency exists, the dashboard can take over the whole screen with `EmergencyMode.tsx` (2,000+ lines of purpose-built console):
+
+- Sentinel live brief with recommended actions, evidence, and a saved-fixture fallback if the backend is unreachable.
+- Emergency queue, device state, battery/network/SIM, location freshness, and command timeline.
+- Admin actions: `request_checkin`, `request_location_ping`, `sync_now`, `stop_siren`, `end_lockdown`.
+- Lockdown release requires the typed phrase: **“I verified the owner or emergency contact and authorise this release.”**
+- Releasing a lockdown does **not** disarm Guard.
+- Emergency-contact escalation status, masked recipient, SMS provider status, and error details are shown inline.
+- Every command carries a reason and is audited; commands are pushed by FCM when a token exists and otherwise wait for the next telemetry poll (up to the configured poll interval).
+
+Device delivery is deliberately boring and reliable:
+
+1. Admin queues a `GuardCommand` with a reason, expiry, and requester.
+2. Backend writes an audit row and sends a high-priority FCM data message (`type=guard_command`, `action=sync`).
+3. FCM is only a wake-up. The device also polls `GET /api/v1/guard/commands/pending` as the source of truth.
+4. `GuardRemoteCommandPolicy` accepts or rejects the command; `engage_lockdown` starts the alarm, siren, full-screen lockdown UI, and telemetry.
+5. The device acknowledges with `acknowledged`, `failed`, or `rejected`, and the dashboard updates.
+
+### TextBee: AI-controlled SMS escalation
+
+**TextBee** is the SMS gateway used to reach emergency contacts. It is configured server-side (`EMERGENCY_PROVIDER=textbee`) and is intentionally not called from the browser or from the stolen device:
+
+```dotenv
+EMERGENCY_PROVIDER=textbee
+TEXTBEE_API_KEY=...
+TEXTBEE_DEVICE_ID=...
+TEXTBEE_BASE_URL=https://api.textbee.dev
+```
+
+The backend posts to `{TEXTBEE_BASE_URL}/api/v1/gateway/send-sms` with the `x-api-key` header and a JSON body containing `recipients`, `message`, and `deviceId`. TextBee forwards the SMS through an Android SIM gateway. TextBee is SMS-only here; the adapter reports voice as unsupported instead of pretending a call happened. Twilio remains an optional voice+SMS alternative.
+
+**How the AI controls the SMS process**
+
+The Autopilot does not spray messages. Escalation is a gated chain:
+
+1. The owner must have saved a **primary emergency contact** with explicit `emergency_consent`; the phone is encrypted at rest and decrypted only server-side.
+2. A **backend-AI case-file draft must already exist** (`source="backend_ai"`, not an official GD).
+3. The escalation toggle, hourly action cap, and per-incident/per-contact dedupe must all allow it.
+4. The send is recorded in the Autopilot activity feed with tokens used and status.
+5. The SMS body is a deterministic bilingual template (incident reference, “this is not an official GD”, 999/nearest Thana guidance, expiring link). No LLM tokens are spent composing the SMS itself; the AI’s output is the linked draft.
+6. The link is a SHA-256-hashed, 72-hour token to `GET /api/v1/e/{token}`, where the contact can read and download the AI-drafted case file.
+7. Delivery status progresses through `pending` → `calling` → `draft_ready` / `call_failed` → `ready` / `sms_sent` / `sms_failed`, and the dashboard shows it.
+8. Admins can separately request a reveal of the full contact number for a **manual** call; that reveal is audited and never dials automatically.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Admin dashboard
+  participant B as FastAPI backend
+  participant E as AI Autopilot
+  participant G as Guard device
+  participant T as TextBee gateway
+  participant C as Emergency contact
+  A->>B: POST /admin/guard/commands (engage_lockdown + reason)
+  B->>B: Audit, queue GuardCommand, send FCM wake-up
+  B-->>G: FCM (fallback: next telemetry poll)
+  G->>B: GET /guard/commands/pending
+  B-->>G: engage_lockdown
+  G->>G: Alarm + siren + full-screen lockdown
+  G->>B: Ack + telemetry
+  E->>B: Detect critical event / lockdown
+  E->>E: Rules triage (LLM only if ambiguous and budget allows)
+  E->>B: Create DRAFT-ONLY AI case file
+  E->>B: Escalate (consent + AI draft + caps passed)
+  B->>T: POST /gateway/send-sms (template + expiring link)
+  T-->>C: SMS via Android SIM gateway
+  C->>B: Open /api/v1/e/{token}
+  B-->>C: AI draft case file + PDF
+```
+
+That is the key separation: **the AI decides when and whether an SMS may be sent, and the AI draft is what the SMS points to; the delivery itself is a deterministic, auditable TextBee transaction.** The stolen phone never broadcasts the contact list, and the SMS is not sent by an unverified device.
+
+### Token budgets and optimization
+
+Autopilot is designed for **free LLM tiers only**. The defaults in `AutopilotConfig` are hard operational rails, not suggestions:
+
+| Guard | Default | Why it exists |
+|---|---:|---|
+| Daily token budget | **120,000** | Leaves free-quota headroom for admin chat and dossiers |
+| Daily call budget | **60** | Prevents RPD burn on Gemini/Groq free tiers |
+| Minimum LLM interval | **90 s** | Debounces bursts; most ticks make zero calls |
+| Max actions per hour | **6** | Bounds side effects, not just spend |
+| Per-device cooldown | **10 min** | Stops one noisy device from consuming the budget |
+| Offline threshold | **30 min** | Defines when a device is stale |
+| Paid fallback | **locked `false`** | No surprise bills, ever |
+| Autonomy | **`draft`** or `observe` | The AI never exceeds a human reviewer’s authority |
+
+The optimization strategy is layered:
+
+1. **Event-driven scanning.** Every tick is a cheap database query. No delta means 0 calls and 0 tokens.
+2. **Deterministic first.** Rules classify severity; the LLM is used only for ambiguous batches and can always be skipped.
+3. **Model tiering.** The cheap free model (`gemini-3.5-flash-lite`) handles triage and drafts; Groq `gpt-oss-20b` is allowed only as a non-sensitive fallback.
+4. **Prompt compression.** The triage digest is capped at 10 events and 5 devices, note text is truncated to 240 characters, and outputs are capped at 350 tokens (triage) and 250 tokens (handover). The Sentinel evidence excerpt is capped at 240 characters.
+5. **Dedupe.** A persisted event cursor plus activity keys guarantee one action per event.
+6. **Budget guard.** Daily calls/tokens, the 90-second interval, hourly action cap, and per-device cooldown are checked before every call.
+7. **Cache and reuse.** The fleet digest is reused within a tick; Sentinel emergency briefs use a 45-second TTL cache keyed by a fact fingerprint (ages excluded, so freshness changes still invalidate correctly).
+8. **Hard fallback.** On a missing key, 429, provider error, or exhausted budget, the Autopilot continues with rules, deterministic GD drafts, and Guard commands at **zero tokens**.
+9. **Careful 429 handling.** The cooled provider is skipped, one fallback is attempted, and retries never loop.
+10. **Observability.** Every call is stored with provider, model, latency, prompt/completion tokens, and fallback flag; the HUD, panel, and AI Monitor expose usage against the caps.
+
+A quiet day costs nothing. A typical 8-hour absence was budgeted at roughly 89 calls and ~24K output tokens, around 18% of Gemini Flash-Lite’s free daily requests, and the defaults still cap it below that. If the budget runs out, the Autopilot does not go dark; it downgrades to deterministic mode and keeps protecting devices.
 
 ---
 
@@ -213,6 +470,12 @@ flowchart LR
     G["JWT auth and RBAC"] --> H["Incident, Guard, Case File APIs"]
     H --> I["Sentinel brief"]
     H --> J["Incident Agent dossier"]
+    H --> V["AI Autopilot engine"]
+    V --> W["Audited Guard command queue"]
+    W --> X["FCM wake-up or poll"]
+    V --> J
+    V --> Y["TextBee SMS escalation"]
+    Y --> Z["Emergency contact expiring link"]
     J --> K["Hybrid RAG"]
     J --> L["Trust Layer"]
     J --> M["LLM router"]
@@ -227,6 +490,7 @@ flowchart LR
     S["Incident Review and dossier"]
     T["Live Guard map"]
     U["Case Files, users, audit"]
+    AA["Autopilot HUD and Lockdown Command Center"]
   end
 
   D --> H
@@ -234,6 +498,8 @@ flowchart LR
   J --> S
   H --> T
   H --> U
+  V --> AA
+  W --> X
 ```
 
 ### Request path
@@ -254,7 +520,7 @@ flowchart LR
 - `protection` - checklists, emergency resources, readiness
 - `guard` - device registration, telemetry, live location, commands
 - `ai` - assistant, action plan, dossier, Sentinel, trust verification, monitoring
-- `admin` - operations, users, knowledge, AI logs, audit
+- `admin` - operations, users, knowledge, AI logs, audit, Guard fleet, lockdown commands, AI Autopilot, TextBee escalation status, app releases, usage analytics
 
 All routers are mounted under `/api/v1`. Interactive API documentation is available at `/docs` when the backend is running.
 
@@ -426,6 +692,30 @@ Use the bootstrap admin email and the password you set in `BOOTSTRAP_ADMIN_PASSW
 - Send a command and cancel it while it is still pending.
 - Remember that remote commands are reviewed actions, not silent surveillance.
 
+### Run a lockdown
+
+1. Open **Overview** or the **Lockdown Command Center** when a live emergency is present.
+2. Confirm the device, owner, incident, and location freshness.
+3. Queue `engage_lockdown` with a written reason. The command is FCM-woken and also delivered on the next telemetry poll.
+4. Watch the command timeline for `acknowledged`, `failed`, or `rejected`.
+5. Use `stop_siren` or `end_lockdown` only after the situation is verified. Releasing a lockdown requires the typed confirmation phrase and does not disarm Guard.
+
+### Hand over to AI Autopilot
+
+1. Open **AI Command Center** and review the Autopilot panel.
+2. Choose `observe` (recommendations only) or `draft` (drafts, check-ins, notifications, consent-gated SMS).
+3. Set budgets and limits, or keep the free-tier defaults (120K tokens/day, 60 calls/day, 90-second minimum interval, 6 actions/hour).
+4. Press **Hand over to AI**. The HUD and activity rail appear; tabs auto-cycle until you interact.
+5. Press **Resume control** to disarm and receive a handover summary.
+
+### Test the TextBee escalation (sandbox only)
+
+1. Save a primary emergency contact with consent from the Android app.
+2. Generate a backend-AI draft for an active incident.
+3. Enable `auto_emergency_contact` in the Autopilot panel, with a verified TextBee API key and device ID in `backend/.env`.
+4. Trigger a sandbox incident and confirm the activity feed records the escalation and the SMS status.
+5. Never test with a real victim's contact unless they have consented to the test.
+
 ### AI and ML monitoring
 
 - **AI & ML Monitor** shows request counts, fallback rate, latency, and token usage.
@@ -561,7 +851,7 @@ python -m pytest backend/app/tests/test_guardian_backend.py -q
 npm --prefix dashboard run build
 ```
 
-The backend suite is currently **12 passed**. The dashboard production build compiles and passes its lint and type checks. The Android release build succeeds with R8 shrinking and resource shrinking.
+The backend regression suite passes, the dashboard production build passes its lint and type checks, and the Android release build succeeds with R8 shrinking and resource shrinking. The readiness check (`backend/scripts/demo_check.py`) reports **9/9 checks passed**.
 
 ---
 
@@ -580,10 +870,19 @@ The backend suite is currently **12 passed**. The dashboard production build com
 | `BOOTSTRAP_ADMIN_PASSWORD` | Production | Password for the first admin. Required in production. |
 | `GROQ_API_KEY` | Optional | Primary LLM provider. |
 | `GEMINI_API_KEY` | Optional | Secondary LLM provider. |
+| `EMERGENCY_PROVIDER` | Optional | `textbee` (default), `twilio`, or `mock`. |
+| `TEXTBEE_API_KEY` | For SMS | TextBee API key. Without it, escalation fails visibly rather than faking success. |
+| `TEXTBEE_DEVICE_ID` | For SMS | TextBee Android gateway device ID. |
+| `TEXTBEE_BASE_URL` | Optional | Defaults to `https://api.textbee.dev`. |
+| `PUBLIC_BASE_URL` | For SMS links | Public backend origin used to build the expiring emergency link. |
+| `EMERGENCY_LINK_TTL_HOURS` | Optional | Emergency draft link lifetime, default 72 hours. |
+| `AUTOPILOT_DAILY_TOKEN_BUDGET` | Optional | Initial autopilot token cap, default 120,000. |
+| `AUTOPILOT_DAILY_CALL_BUDGET` | Optional | Initial autopilot call cap, default 60. |
+| `AUTOPILOT_PROVIDER` / `AUTOPILOT_MODEL` | Optional | Initial autopilot model seed; change later via the admin API. |
 | `ALLOWED_ORIGINS` | Optional | Comma-separated CORS origins for the dashboard. |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Optional | JWT access-token lifetime. |
 
-If no LLM key is configured, Guardian AI uses the deterministic grounded fallback. This is a supported mode, not an error.
+If no LLM key is configured, Guardian AI uses the deterministic grounded fallback. This is a supported mode, not an error. Autopilot settings are seeded from environment variables only on first creation; afterwards the admin API is the source of truth.
 
 ### Dashboard environment
 
@@ -868,16 +1167,53 @@ Re-run `backend/scripts/seed_demo.py`. It is idempotent and refreshes timestamps
 
 ---
 
+## Tools and AI stack
+
+### What the product is built with
+
+| Layer | Tools and services |
+|---|---|
+| **Android** | Kotlin, Jetpack Compose, Material 3, Room, WorkManager, DataStore, Retrofit/OkHttp/Moshi, Firebase Cloud Messaging, CameraX, ML Kit OCR, Android Keystore AES-256-GCM |
+| **Backend** | Python 3.11+, FastAPI, Uvicorn, SQLAlchemy 2, Alembic, Pydantic v2, JWT + RBAC, Fernet field encryption, httpx, reportlab, pytest |
+| **Dashboard** | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, Recharts, Leaflet + OpenStreetMap, lucide-react, jsPDF |
+| **Data** | PostgreSQL 16 + pgvector, Redis 7, SQLite for local development |
+| **Runtime AI** | Groq `openai/gpt-oss-120b`, Google Gemini `gemini-3.5-flash-lite`, hybrid BM25 + 128-d hashed-vector RAG, deterministic `rule-grounded-v1` fallback |
+| **ML** | scikit-learn (`LinearSVC`, `OneClassSVM`), NumPy, pandas, joblib, permutation-importance XAI |
+| **SMS escalation** | **TextBee** Android-SIM SMS gateway (`/api/v1/gateway/send-sms`), optional Twilio voice |
+| **Push and delivery** | Firebase Cloud Messaging HTTP v1 (manual `google-auth` + `requests` implementation), polled command inbox as fallback |
+| **Deployment** | Docker Compose, Render Blueprint, signed APK builds in `apk/`, GitHub Releases |
+| **Testing** | pytest, JUnit 4, Robolectric, TypeScript `tsc --noEmit`, `next build` |
+
+### AI tools used to create Guardian AI
+
+These are the AI-assisted development tools recorded in the project documentation (`docs/SUBMISSION_FORM_ANSWERS.md`, `docs/PROMPT_LIBRARY.md`, `PLAN_INTRUDER_PHOTOS.md`, and build config):
+
+- **Google AI Studio** — prompt engineering, system-instruction testing, Gemini API tuning, and structured JSON prompt iteration.
+- **opencode** — terminal AI coding agent used for implementation work, including the intruder-photo plan and repo-wide changes (`PLAN_INTRUDER_PHOTOS.md` records it as owner).
+- **Cursor / VS Code with AI assistance** — day-to-day editing of the FastAPI backend, Next.js dashboard, Docker setup, and ML scripts.
+- **Android Studio Ladybug / Meerkat** — Android, Kotlin, Jetpack Compose, and Robolectric work.
+- **StitchMCP** — UI design and screen-generation MCP server used to prototype and validate Compose and Next.js layouts against the obsidian/lime design language.
+- **Chrome DevTools MCP Server** — browser testing, accessibility checks (contrast and touch targets), and Core Web Vitals diagnosis on the Next.js dashboard.
+- **Filesystem & Codebase Tooling MCP Server** — structured repository inspection, test execution, and migration orchestration with access scoped to the workspace and localhost.
+
+The runtime AI (Groq, Gemini, scikit-learn, RAG) is separate from the development assistants: the shipped product never depends on the assistants used to write it.
+
+### How token use was managed during development
+
+- **Durable context files instead of repeated context.** `metadata.json`, `docs/API.md`, `docs/PROMPT_LIBRARY.md`, `AI_AUTOPILOT_PLAN.md`, `features-plan.md`, and `knowledge_base/metadata/sources.json` act as persistent project memory. AI assistants could resume from the plan and contracts instead of re-deriving the architecture on every prompt.
+- **Plan-first, verify-later workflow.** Large features were written as plans with acceptance checklists (`AI_AUTOPILOT_PLAN.md`, `ACTIVE_DEFENSE_PLAN.md`, `PLAN_INTRUDER_PHOTOS.md`). The plan doubles as a handoff document, so follow-up prompts stay short and targeted.
+- **Reusable prompt library.** System safety prompts, RAG prompts, GD-draft prompts, and evaluation prompts live in `docs/PROMPT_LIBRARY.md` and `backend/app/ai/`, so they are tuned once and reused.
+- **Scoped MCP tooling.** StitchMCP, Chrome DevTools MCP, and the Filesystem server were restricted to the workspace and localhost, which keeps tool output focused and avoids broad, expensive repo scans and unnecessary network context.
+- **Small-model-first production defaults.** Gemini Flash-Lite and Groq `gpt-oss`-class free models are the defaults; expensive models were not used as the routine path, and paid fallback is explicitly disabled.
+
+### How token use is optimized in the AI Autopilot
+
+The Autopilot is the strongest expression of the same discipline. Idle ticks cost **zero tokens**; LLM calls are debounced to a 90-second minimum; a daily budget of **120K tokens / 60 calls** is enforced from an `AIInteraction` ledger; prompts are compressed into compact JSON digests with explicit output caps; event cursors dedupe work; and the deterministic fallback keeps the duty officer functional at **zero token cost** when the free tier is exhausted. The HUD and AI & ML Monitor expose tokens per action and usage against the caps, so cost is observable instead of guessed. See [Token budgets and optimization](#token-budgets-and-optimization) for the full mechanism.
+
+---
+
 ## Credits
 
 Guardian AI combines an Android app, a FastAPI backend, a Next.js operations dashboard, a grounded RAG pipeline, and a scikit-learn ML pipeline. It was built as a hackathon project for the Bangladesh phone-theft response context.
-
-Built with:
-
-- Kotlin, Jetpack Compose, Android Keystore, Room, WorkManager, ML Kit
-- FastAPI, SQLAlchemy, Alembic, Pydantic, PostgreSQL, Redis
-- Next.js, React, TypeScript, Tailwind CSS, Leaflet
-- scikit-learn, NumPy, pandas, joblib
-- Groq and Google Gemini, with a deterministic offline fallback
 
 > **Guardian AI prepares the next safe action. It does not replace 999, the police, or your own judgment.**
