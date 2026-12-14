@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,10 +26,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -52,11 +58,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -403,6 +411,8 @@ fun AuthScreen(
     var email by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var acceptedLegal by remember { mutableStateOf(false) }
+    var openLegalDocument by remember { mutableStateOf<LegalDocumentType?>(null) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = SoftCharcoal,
@@ -503,6 +513,75 @@ fun AuthScreen(
                 singleLine = true,
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Checkbox(
+                    checked = acceptedLegal,
+                    onCheckedChange = { acceptedLegal = it },
+                    modifier = Modifier
+                        .testTag("auth_legal_checkbox")
+                        .padding(top = 2.dp),
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = SoftCharcoal,
+                        checkmarkColor = OnCharcoal,
+                        uncheckedColor = TextMuted,
+                    ),
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 6.dp, top = 8.dp),
+                ) {
+                    Text(
+                        text = if (bn) "আমি শর্তাবলি ও গোপনীয়তা নীতি পড়েছি এবং সম্মত।"
+                        else "I agree to the Terms & Conditions and Privacy Policy.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        TextButton(
+                            onClick = { openLegalDocument = LegalDocumentType.TERMS },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 28.dp)
+                                .testTag("auth_terms_link"),
+                            colors = ButtonDefaults.textButtonColors(contentColor = SoftCharcoal),
+                        ) {
+                            Text(
+                                text = if (bn) "শর্তাবলি" else "Terms & Conditions",
+                                style = MaterialTheme.typography.labelMedium,
+                                textDecoration = TextDecoration.Underline,
+                            )
+                        }
+                        Text("·", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+                        TextButton(
+                            onClick = { openLegalDocument = LegalDocumentType.PRIVACY },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 28.dp)
+                                .testTag("auth_privacy_link"),
+                            colors = ButtonDefaults.textButtonColors(contentColor = SoftCharcoal),
+                        ) {
+                            Text(
+                                text = if (bn) "গোপনীয়তা নীতি" else "Privacy Policy",
+                                style = MaterialTheme.typography.labelMedium,
+                                textDecoration = TextDecoration.Underline,
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (bn) "এগিয়ে যেতে অবশ্যই টিক দিন।" else "Tick this box to continue.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted,
+                    )
+                }
+            }
+
             if (showForgotMsg) {
                 GuardianCard(dottedBorder = true) {
                     Text(
@@ -516,13 +595,15 @@ fun AuthScreen(
 
             Button(
                 onClick = {
-                    if (isRegisterMode) {
-                        onRegister(fullName.ifBlank { "Guardian User" }, email, password, phone.ifBlank { null }, language)
-                    } else {
-                        onLogin(email, password)
+                    if (acceptedLegal) {
+                        if (isRegisterMode) {
+                            onRegister(fullName.ifBlank { "Guardian User" }, email, password, phone.ifBlank { null }, language)
+                        } else {
+                            onLogin(email, password)
+                        }
                     }
                 },
-                enabled = !isBusy && email.isNotBlank() && password.length >= 6,
+                enabled = !isBusy && acceptedLegal && email.isNotBlank() && password.length >= 6,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 54.dp)
@@ -563,7 +644,10 @@ fun AuthScreen(
 
             Spacer(Modifier.height(4.dp))
             OutlinedButton(
-                onClick = { onOfflineWorkspace(fullName.ifBlank { "Guardian User" }) },
+                onClick = {
+                    if (acceptedLegal) onOfflineWorkspace(fullName.ifBlank { "Guardian User" })
+                },
+                enabled = acceptedLegal && !isBusy,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 54.dp)
@@ -580,5 +664,101 @@ fun AuthScreen(
                 )
             }
         }
+
+        openLegalDocument?.let { type ->
+            LegalDocumentDialog(
+                type = type,
+                bn = bn,
+                onDismiss = { openLegalDocument = null },
+            )
+        }
     }
+}
+
+@Composable
+private fun LegalDocumentDialog(
+    type: LegalDocumentType,
+    bn: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val document = remember(type, bn) { GuardianLegalDocuments.get(type, bn) }
+    val uriHandler = LocalUriHandler.current
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("auth_legal_dialog"),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = if (type == LegalDocumentType.TERMS) Icons.Outlined.Gavel else Icons.Outlined.PrivacyTip,
+                    contentDescription = null,
+                    tint = SoftCharcoal,
+                )
+                Column {
+                    Text(
+                        text = document.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        text = document.effectiveDate,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted,
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = document.intro,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                document.sections.forEach { section ->
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = section.heading,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = section.body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                TextButton(
+                    onClick = { uriHandler.openUri(document.fullTextUrl) },
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = SoftCharcoal),
+                ) {
+                    Text(
+                        text = if (bn) "সম্পূর্ণ নথি অনলাইনে দেখুন" else "Open the full document online",
+                        style = MaterialTheme.typography.labelMedium,
+                        textDecoration = TextDecoration.Underline,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                colors = ButtonDefaults.textButtonColors(contentColor = SoftCharcoal),
+            ) {
+                Text(if (bn) "বন্ধ করুন" else "Close")
+            }
+        },
+        containerColor = SoftCreamSurface,
+        shape = RoundedCornerShape(28.dp),
+    )
 }
