@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import (
@@ -19,6 +19,11 @@ from app.api.v1 import (
 )
 from app.core.config import get_settings
 from app.core.database import Base, SessionLocal, engine
+from app.core.request_context import (
+    build_request_audit_context,
+    reset_request_audit_context,
+    set_request_audit_context,
+)
 from app.rag.pipeline import HybridRAGPipeline
 from app.services.autopilot import autopilot_engine
 from app.services.seed import seed_initial_data
@@ -56,6 +61,14 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def request_audit_context_middleware(request: Request, call_next):
+        token = set_request_audit_context(build_request_audit_context(request))
+        try:
+            return await call_next(request)
+        finally:
+            reset_request_audit_context(token)
 
     @app.get("/health")
     def health():

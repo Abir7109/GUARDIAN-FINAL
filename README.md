@@ -1298,7 +1298,7 @@ Open an issue at [github.com/Abir7109/GUARDIAN-FINAL/issues](https://github.com/
 
 ## Privacy Policy
 
-**Effective date:** 13 December 2026
+**Effective date:** 15 December 2026
 
 **Data controller.** The Guardian AI project team — **ABIR** and **Nishat** — reachable through the project repository.
 
@@ -1331,7 +1331,7 @@ Open an issue at [github.com/Abir7109/GUARDIAN-FINAL/issues](https://github.com/
 | **Optional tester diagnostics** | Device/tester/session IDs, app/Android version, level, tag, message, metadata | Debug field tests | **Disabled by default in production**; if enabled, retained 14 days and clearable by admins |
 | **AI interaction metadata** | Feature, provider, model, fallback flag, latency, prompt/completion tokens, status, linked user/incident ID | Monitor quality, cost, safety, and fallback rate | The AI ledger stores metadata only, not raw prompt or answer text |
 | **App activity analytics** | App open, session end, screen view, login, logout, duration, metadata, device fingerprint | Understand reliability and usage | Operational analytics; no screen content |
-| **Audit logs** | Actor, role, action, resource, details, timestamp | Security, accountability, and abuse prevention | Admin and AI actions are recorded |
+| **Audit logs** | Actor/attempted email, role, action, resource, IP address and forwarding source, user-agent, request path, details, timestamp | Security, accountability, and abuse prevention | Sign-in attempts, failed passwords, admin panel visits, and admin/AI actions are recorded; passwords and tokens are never logged |
 | **Notifications** | Title, body, kind, target device, read state | Deliver in-app and push notifications | Visible to the intended account and authorized admins |
 | **Emergency alert records** | Masked recipient, provider, status, SMS/call IDs, link hash, expiry, download count, error codes | Operate and audit SMS escalation | Recipient number masked in normal views |
 | **Session data** | Access token, refresh token, role | Keep you signed in securely | Dashboard uses `sessionStorage` (cleared when the tab closes); Android encrypts tokens in DataStore; access token 60 minutes, refresh 14 days |
@@ -1404,7 +1404,7 @@ Our providers may process data outside Bangladesh, including in Singapore (Rende
 | Intruder photo links | 24 hours; expired sessions are removed during cleanup; device copies are pruned after 3 days |
 | Emergency contact links | 72 hours by default (configurable 1–168 hours); alert metadata is retained for audit until deletion |
 | AI interaction metadata | Retained for monitoring and audit; no raw prompt/answer text |
-| Audit logs | Retained for security and accountability |
+| Audit logs | Retained for security and accountability, including sign-in and admin-panel IP/user-agent records |
 | Dashboard session | `sessionStorage` until the tab closes; access token 60 minutes; refresh token 14 days |
 | Sentinel brief cache | 45-second in-memory TTL |
 | Backups | Residual copies may persist for a limited period where backup infrastructure is used |
@@ -1422,6 +1422,7 @@ We maintain layered controls:
 - **AI privacy:** PII redaction before external calls, a sensitive-payload fallback guard, output safety checks, and a deterministic fallback.
 - **Minimization and expiry:** metadata-only AI ledger, 24-hour photo links, 72-hour emergency links, 14-day logs, and short-lived caches.
 - **Application hardening:** Pydantic validation, CORS allowlist, rate limiting on auth and AI endpoints, production configuration validation, fail-closed encryption, and secrets excluded from Git.
+- **Security logging:** sign-in successes, failed password attempts, blocked sign-ins, admin-panel visits, and other audited actions record the timestamp, account or attempted email, role, IP address and forwarding source, user-agent, and request path. Passwords and authorization tokens are never logged. Audit records are readable only by authorized admins/reviewers.
 - **Accountability:** audit logs, AI/ML monitoring, Guard event history, and DRAFT-ONLY watermarks.
 
 No system is perfectly secure. If you discover a vulnerability, report it privately through GitHub Security Advisories or the maintainers. Do not test against other people's accounts or devices.

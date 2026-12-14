@@ -287,6 +287,7 @@ export default function AdminDashboardPage() {
   const [autopilotError, setAutopilotError] = useState<string>("");
   const [autopilotPaused, setAutopilotPaused] = useState<boolean>(false);
   const autopilotPauseTimer = useRef<number | null>(null);
+  const dashboardVisitLogged = useRef<boolean>(false);
 
   const [aiAssessment, setAiAssessment] = useState<AIAssessment | null>(null);
   const [aiAssessmentBusy, setAiAssessmentBusy] = useState<boolean>(false);
@@ -560,6 +561,22 @@ export default function AdminDashboardPage() {
       loadAllData(token);
     }
   }, [token, loadAllData]);
+
+  useEffect(() => {
+    if (!token) {
+      dashboardVisitLogged.current = false;
+      return;
+    }
+    if (dashboardVisitLogged.current) return;
+    dashboardVisitLogged.current = true;
+    void apiFetch<{ recorded: boolean }>(
+      "/admin/visit?view=dashboard",
+      { method: "POST" },
+      token
+    ).catch(() => {
+      dashboardVisitLogged.current = false;
+    });
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;
@@ -1482,6 +1499,17 @@ export default function AdminDashboardPage() {
       : status === "on_device_draft" || status === "manual_draft"
         ? "bg-[#B58234]/15 text-[#8C6226]"
         : "bg-[#1F2421]/[0.05] text-[#5F6862]";
+  const auditActionClass = (action: string) =>
+    action.includes("failed") || action.includes("blocked")
+      ? "text-[#9E3B3B]"
+      : action === "admin.panel_visited"
+        ? "text-[#8C6226]"
+        : "text-[#4E6351]";
+  const formatAuditTime = (value: string) => {
+    const normalized = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`;
+    const date = new Date(normalized);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  };
 
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
     { id: "overview", label: "Overview", icon: <Activity className="h-4 w-4" /> },
@@ -4142,22 +4170,88 @@ export default function AdminDashboardPage() {
 
         {tab === "audit" && (
           <div className="panel p-5">
-            <div className="space-y-2 text-xs">
-              {auditLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/65 px-4 py-3"
-                >
-                  <div>
-                    <span className="font-mono font-semibold text-[#4E6351]">{log.action}</span>
-                    <span className="ml-2 text-[#5F6862]">
-                      by {log.actor_role} ({log.resource_type})
-                    </span>
-                  </div>
-                  <span className="font-mono text-[11px] text-[#5F6862]">{log.created_at}</span>
-                </div>
-              ))}
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[#1F2421]">Security activity</h2>
+                <p className="mt-1 text-xs text-[#5F6862]">
+                  Latest panel visits, sign-ins, failed password attempts, and audited actions.
+                </p>
+              </div>
+              <span className="font-mono text-[11px] text-[#5F6862]">
+                {auditLogs.length} events
+              </span>
             </div>
+            {auditLogs.length === 0 ? (
+              <p className="rounded-xl bg-white/65 px-4 py-3 text-xs text-[#5F6862]">
+                No audit events loaded yet.
+              </p>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {auditLogs.map((log) => {
+                  const details = log.details ?? {};
+                  const ip = typeof details.ip === "string" ? details.ip : "";
+                  const ipSource =
+                    typeof details.ip_source === "string" ? details.ip_source : "";
+                  const forwardedFor =
+                    typeof details.forwarded_for === "string" ? details.forwarded_for : "";
+                  const path = typeof details.path === "string" ? details.path : "";
+                  const userAgent =
+                    typeof details.user_agent === "string" ? details.user_agent : "";
+                  const view = typeof details.view === "string" ? details.view : "";
+                  const attemptedEmail =
+                    typeof details.email === "string" ? details.email : "";
+                  const actorLabel =
+                    log.actor_email || (log.actor_role === "anonymous" ? attemptedEmail : "");
+                  const resourceLabel = `${log.resource_type}${
+                    log.resource_id ? `:${log.resource_id}` : ""
+                  }`;
+                  return (
+                    <div
+                      key={log.id}
+                      className="rounded-xl bg-white/65 px-4 py-3"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span
+                              className={`font-mono font-semibold ${auditActionClass(log.action)}`}
+                            >
+                              {log.action}
+                            </span>
+                            {actorLabel && (
+                              <span className="font-medium text-[#1F2421]">
+                                {log.actor_role === "anonymous" ? "attempted " : "by "}
+                                {actorLabel}
+                              </span>
+                            )}
+                            <span className="text-[#5F6862]">
+                              {log.actor_role} ({resourceLabel})
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] text-[#5F6862]">
+                            {ip && (
+                              <span title={forwardedFor ? `X-Forwarded-For: ${forwardedFor}` : undefined}>
+                                IP {ip}
+                                {ipSource ? ` · ${ipSource}` : ""}
+                              </span>
+                            )}
+                            {view && <span>view {view}</span>}
+                            {path && <span>path {path}</span>}
+                            {userAgent && <span className="max-w-full break-all">UA {userAgent}</span>}
+                          </div>
+                        </div>
+                        <span
+                          className="shrink-0 font-mono text-[11px] text-[#5F6862]"
+                          title={log.created_at}
+                        >
+                          {formatAuditTime(log.created_at)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
       </main>

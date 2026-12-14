@@ -707,6 +707,7 @@ export interface AdminGuardEvent {
 export interface AuditLogEntry {
   id: string;
   actor_user_id?: string;
+  actor_email?: string | null;
   actor_role: string;
   action: string;
   resource_type: string;

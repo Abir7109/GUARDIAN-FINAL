@@ -1683,6 +1683,27 @@ async def get_emergency_brief(
     )
 
 
+@router.post("/visit")
+def record_admin_visit(
+    view: str = Query(default="dashboard", min_length=1, max_length=40),
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    cleaned = "".join(ch for ch in view.strip().lower() if ch.isalnum() or ch in "-_")[:40]
+    cleaned = cleaned or "dashboard"
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.panel_visited",
+        resource_type="admin_panel",
+        resource_id=cleaned,
+        details={"view": cleaned},
+    )
+    db.commit()
+    return {"recorded": True, "view": cleaned}
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
     limit: int = Query(default=100, ge=1, le=500),
@@ -1690,15 +1711,27 @@ def list_audit_logs(
     db: Session = Depends(get_db),
 ):
     logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit).all()
+    actor_ids = {log.actor_user_id for log in logs if log.actor_user_id}
+    actor_emails = (
+        {
+            user_id: email
+            for user_id, email in db.query(User.id, User.email)
+            .filter(User.id.in_(actor_ids))
+            .all()
+        }
+        if actor_ids
+        else {}
+    )
     return [
         {
             "id": l.id,
             "actor_user_id": l.actor_user_id,
+            "actor_email": actor_emails.get(l.actor_user_id),
             "actor_role": l.actor_role,
             "action": l.action,
             "resource_type": l.resource_type,
             "resource_id": l.resource_id,
-            "details": l.details,
+            "details": l.details or {},
             "created_at": l.created_at.isoformat(),
         }
         for l in logs

@@ -3223,3 +3223,79 @@ def test_extended_guard_remote_commands_and_permissions(client: TestClient):
     commands = listed.json()
     assert any(item["command"] == "engage_lockdown" for item in commands)
     assert any(item["command"] == "stop_siren" for item in commands)
+
+
+def test_security_audit_captures_ip_user_agent_and_admin_visits(client: TestClient):
+    failed = client.post(
+        "/api/v1/auth/login",
+        headers={
+            "X-Forwarded-For": "203.0.113.77, 10.0.0.1",
+            "X-Real-IP": "198.51.100.9",
+            "User-Agent": "GuardianAuditTest/1.0",
+        },
+        json={"email": "admin@guardianai.app", "password": "DefinitelyWrong!2026"},
+    )
+    assert failed.status_code == 401
+
+    login = client.post(
+        "/api/v1/auth/login",
+        headers={
+            "X-Forwarded-For": "198.51.100.44",
+            "User-Agent": "GuardianAdminBrowser/2.0",
+        },
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert login.status_code == 200
+    token = login.json()["access_token"]
+
+    unauthorised_visit = client.post("/api/v1/admin/visit?view=audit")
+    assert unauthorised_visit.status_code == 401
+
+    visit = client.post(
+        "/api/v1/admin/visit?view=audit",
+        headers={
+            **_auth_header(token),
+            "X-Forwarded-For": "198.51.100.44",
+            "User-Agent": "GuardianAdminBrowser/2.0",
+        },
+    )
+    assert visit.status_code == 200
+    assert visit.json() == {"recorded": True, "view": "audit"}
+
+    logs = client.get("/api/v1/admin/audit-logs?limit=50", headers=_auth_header(token))
+    assert logs.status_code == 200
+    entries = logs.json()
+
+    failed_entry = next(
+        entry
+        for entry in entries
+        if entry["action"] == "auth.login_failed"
+        and entry["details"].get("ip") == "203.0.113.77"
+    )
+    assert failed_entry["actor_email"] == "admin@guardianai.app"
+    assert failed_entry["details"]["ip_source"] == "x-forwarded-for"
+    assert failed_entry["details"]["user_agent"] == "GuardianAuditTest/1.0"
+    assert failed_entry["details"]["path"] == "/api/v1/auth/login"
+    assert failed_entry["details"]["method"] == "POST"
+    assert failed_entry["details"]["email"] == "admin@guardianai.app"
+    assert "password" not in json.dumps(failed_entry["details"]).lower()
+
+    login_entry = next(
+        entry
+        for entry in entries
+        if entry["action"] == "auth.login"
+        and entry["details"].get("ip") == "198.51.100.44"
+    )
+    assert login_entry["actor_email"] == "admin@guardianai.app"
+    assert login_entry["details"]["user_agent"] == "GuardianAdminBrowser/2.0"
+
+    visit_entry = next(
+        entry
+        for entry in entries
+        if entry["action"] == "admin.panel_visited"
+        and entry["details"].get("ip") == "198.51.100.44"
+    )
+    assert visit_entry["actor_email"] == "admin@guardianai.app"
+    assert visit_entry["details"]["view"] == "audit"
+    assert visit_entry["details"]["path"] == "/api/v1/admin/visit"
+    assert visit_entry["details"]["method"] == "POST"
