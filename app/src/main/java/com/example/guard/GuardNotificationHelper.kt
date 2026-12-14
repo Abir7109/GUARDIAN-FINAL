@@ -15,6 +15,10 @@ import com.example.MainActivity
 import com.example.R
 
 object GuardNotificationHelper {
+    private const val ADMIN_DEDUPE_PREFS = "guard_admin_notification_dedupe"
+    private const val KEY_SHOWN_IDS = "shown_ids"
+    private const val MAX_SHOWN_IDS = 100
+
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -111,11 +115,15 @@ object GuardNotificationHelper {
         title: String,
         body: String,
         notificationId: String?,
-    ) {
+    ): Boolean {
+        val dedupeKey = notificationId?.trim().orEmpty()
+        if (dedupeKey.isNotEmpty() && wasAdminNotificationShown(context, dedupeKey)) {
+            return false
+        }
         val openGuard = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val id = GuardConstants.NOTIFICATION_ID_ADMIN_BASE +
-            (notificationId?.hashCode()?.and(0x0FFF) ?: 1)
+            (dedupeKey.hashCode().and(0x0FFF))
         val pending = PendingIntent.getActivity(
             context,
             id,
@@ -132,11 +140,41 @@ object GuardNotificationHelper {
             .setContentIntent(pending)
             .setAutoCancel(true)
             .build()
-        try {
+        return try {
             NotificationManagerCompat.from(context).notify(id, notification)
+            if (dedupeKey.isNotEmpty()) rememberAdminNotificationShown(context, dedupeKey)
+            true
         } catch (e: SecurityException) {
             Log.w("GuardNotification", "Unable to post admin notification", e)
+            false
         }
+    }
+
+    @Synchronized
+    fun wasAdminNotificationShown(context: Context, notificationId: String): Boolean {
+        return readShownAdminIds(context).contains(notificationId)
+    }
+
+    @Synchronized
+    private fun rememberAdminNotificationShown(context: Context, notificationId: String) {
+        val ids = readShownAdminIds(context)
+            .filter { it != notificationId }
+            .plus(notificationId)
+            .takeLast(MAX_SHOWN_IDS)
+        context.applicationContext
+            .getSharedPreferences(ADMIN_DEDUPE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SHOWN_IDS, ids.joinToString("\n"))
+            .apply()
+    }
+
+    private fun readShownAdminIds(context: Context): List<String> {
+        return context.applicationContext
+            .getSharedPreferences(ADMIN_DEDUPE_PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_SHOWN_IDS, "")
+            .orEmpty()
+            .split('\n')
+            .filter { it.isNotBlank() }
     }
 
     fun showBlockedNotification(context: Context, detail: String) {

@@ -162,8 +162,16 @@ def register_push_token(
     db: Session = Depends(get_db),
 ):
     fingerprint = body.device_fingerprint.strip()
+    token = body.fcm_token.strip()
     device = _claim_device(db, user, fingerprint)
-    device.fcm_token = body.fcm_token.strip()
+    db.query(GuardDevice).filter(
+        GuardDevice.fcm_token == token,
+        GuardDevice.id != device.id,
+    ).update(
+        {GuardDevice.fcm_token: None, GuardDevice.push_token_updated_at: _utcnow()},
+        synchronize_session=False,
+    )
+    device.fcm_token = token
     device.push_token_updated_at = _utcnow()
     record_audit(
         db,

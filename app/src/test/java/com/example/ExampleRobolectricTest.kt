@@ -205,6 +205,10 @@ class ExampleRobolectricTest {
             }
         }
 
+        if (composeRule.onAllNodesWithTag("auth_legal_checkbox").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithTag("auth_legal_checkbox").performScrollTo().performClick()
+        }
+
         if (composeRule.onAllNodesWithTag("offline_workspace_button").fetchSemanticsNodes().isNotEmpty()) {
             composeRule.onNodeWithTag("offline_workspace_button").performScrollTo().performClick()
             composeRule.waitUntil(5000) {

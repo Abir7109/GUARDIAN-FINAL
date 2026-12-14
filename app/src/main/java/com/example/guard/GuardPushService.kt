@@ -1,7 +1,14 @@
 package com.example.guard
 
+import com.example.data.local.UserPreferencesRepository
+import com.example.data.remote.GuardianApiService
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class GuardPushService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
@@ -11,16 +18,19 @@ class GuardPushService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
         when (data["type"]) {
-            "admin_notification" -> GuardNotificationHelper.showAdminNotification(
-                context = applicationContext,
-                title = data["title"]
-                    ?: message.notification?.title
-                    ?: "Guardian AI",
-                body = data["body"]
-                    ?: message.notification?.body
-                    ?: "You have a new message from the Guardian AI team.",
-                notificationId = data["notification_id"],
-            )
+            "admin_notification" -> {
+                GuardNotificationHelper.showAdminNotification(
+                    context = applicationContext,
+                    title = data["title"]
+                        ?: message.notification?.title
+                        ?: "Guardian AI",
+                    body = data["body"]
+                        ?: message.notification?.body
+                        ?: "You have a new message from the Guardian AI team.",
+                    notificationId = data["notification_id"],
+                )
+                acknowledgeNotification(data["notification_id"])
+            }
             "guard_command" -> GuardTelemetryWorker.enqueue(applicationContext)
             else -> {
                 val title = message.notification?.title ?: data["title"]
@@ -32,8 +42,33 @@ class GuardPushService : FirebaseMessagingService() {
                         body = body ?: "New message from Guardian AI.",
                         notificationId = data["notification_id"],
                     )
+                    acknowledgeNotification(data["notification_id"])
                 }
             }
         }
+    }
+
+    private fun acknowledgeNotification(notificationId: String?) {
+        if (notificationId.isNullOrBlank()) return
+        scope.launch {
+            runCatching {
+                val prefs = UserPreferencesRepository(applicationContext).prefsFlow.first()
+                if (prefs.accessToken.isBlank()) return@launch
+                GuardianApiService.create(applicationContext).markNotificationRead(
+                    "Bearer ${prefs.accessToken}",
+                    notificationId,
+                )
+            }.onFailure {
+                GuardRemoteLogger.logWarn(
+                    applicationContext,
+                    "push",
+                    "Unable to acknowledge admin notification: ${it.javaClass.simpleName}",
+                )
+            }
+        }
+    }
+
+    companion object {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

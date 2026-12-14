@@ -250,6 +250,10 @@ export default function AdminDashboardPage() {
   const [appControlBusy, setAppControlBusy] = useState<string>("");
   const [appControlNotice, setAppControlNotice] = useState<string>("");
   const [appControlError, setAppControlError] = useState<string>("");
+  const [appControlSection, setAppControlSection] = useState<
+    "overview" | "message" | "release" | "settings"
+  >("overview");
+  const [showAdvancedRelease, setShowAdvancedRelease] = useState<boolean>(false);
   const [usageDays, setUsageDays] = useState<string>("7");
   const [releaseForm, setReleaseForm] = useState({
     version_code: "",
@@ -272,13 +276,11 @@ export default function AdminDashboardPage() {
     target_id: string;
     title: string;
     body: string;
-    high_priority: boolean;
   }>({
     target_type: "all",
     target_id: "",
     title: "",
     body: "",
-    high_priority: false,
   });
 
   const [autopilotStatus, setAutopilotStatus] = useState<AutopilotStatus | null>(null);
@@ -1118,7 +1120,7 @@ export default function AdminDashboardPage() {
             title: notifyForm.title.trim(),
             body: notifyForm.body.trim(),
             data: {},
-            high_priority: notifyForm.high_priority,
+            high_priority: true,
           }),
         },
         token
@@ -1441,6 +1443,7 @@ export default function AdminDashboardPage() {
   const emergencies = liveMap?.emergencies ?? [];
   const isAdmin = role === "admin";
   const usageDaily = appUsage?.daily ?? [];
+  const activeAppRelease = appReleases.find((release) => release.is_active) ?? null;
   const usageDailyMax = Math.max(
     1,
     ...usageDaily.map((item) => Math.max(item.active_users, item.sessions))
@@ -2317,6 +2320,95 @@ export default function AdminDashboardPage() {
               </div>
             ) : (
               <>
+                <div className="panel p-3 sm:p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3 px-1 py-1">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#78817B]">
+                        App control
+                      </p>
+                      <h2 className="mt-1 text-base font-semibold">Everything in one place</h2>
+                      <p className="mt-1 text-xs text-[#5F6862]">
+                        Pick a task below — only the controls you need are shown.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 text-[10px]">
+                      <span className="rounded-full bg-[#5F7562]/10 px-2.5 py-1 font-medium text-[#4E6351]">
+                        {activeAppRelease
+                          ? `Live v${activeAppRelease.version_name}`
+                          : "No live release"}
+                      </span>
+                      <span className="rounded-full bg-[#1F2421]/[0.05] px-2.5 py-1 font-medium text-[#5F6862]">
+                        {appUsage?.device_online ?? 0} online
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    {([
+                      {
+                        id: "overview",
+                        label: "Overview",
+                        hint: "Usage & shortcuts",
+                        icon: <Activity className="h-4 w-4" />,
+                      },
+                      {
+                        id: "message",
+                        label: "Message",
+                        hint: "Notify people",
+                        icon: <Bell className="h-4 w-4" />,
+                      },
+                      {
+                        id: "release",
+                        label: "Release",
+                        hint: "Publish an APK",
+                        icon: <Download className="h-4 w-4" />,
+                      },
+                      {
+                        id: "settings",
+                        label: "Settings",
+                        hint: "App defaults",
+                        icon: <Cpu className="h-4 w-4" />,
+                      },
+                    ] as const).map((section) => (
+                      <button
+                        key={section.id}
+                        type="button"
+                        onClick={() => setAppControlSection(section.id)}
+                        className={`flex items-center gap-2 rounded-xl px-3 py-2.5 text-left transition ${
+                          appControlSection === section.id
+                            ? "bg-[#5F7562] text-[#FAFBF9] shadow-sm"
+                            : "bg-white/55 text-[#2C322E] hover:bg-white/85"
+                        }`}
+                      >
+                        <span
+                          className={
+                            appControlSection === section.id
+                              ? "text-[#FAFBF9]"
+                              : "text-[#4E6351]"
+                          }
+                        >
+                          {section.icon}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[11px] font-semibold">
+                            {section.label}
+                          </span>
+                          <span
+                            className={`block truncate text-[10px] ${
+                              appControlSection === section.id
+                                ? "text-[#FAFBF9]/75"
+                                : "text-[#78817B]"
+                            }`}
+                          >
+                            {section.hint}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {appControlSection === "overview" && (
+                  <div className="space-y-5">
                 <div className="panel p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -2446,6 +2538,59 @@ export default function AdminDashboardPage() {
                   </div>
                 </div>
 
+                    <div className="panel p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                          Quick actions
+                        </p>
+                        <p className="text-[11px] text-[#78817B]">Jump straight to what you need.</p>
+                      </div>
+                      <div className="mt-2 grid gap-1.5 sm:grid-cols-3">
+                        <button
+                          type="button"
+                          onClick={() => setAppControlSection("message")}
+                          className="flex items-center gap-2 rounded-xl border border-[#1F2421]/[0.07] bg-white/70 px-3 py-2.5 text-left transition hover:border-[#5F7562]/40 hover:bg-white"
+                        >
+                          <Bell className="h-4 w-4 shrink-0 text-[#4E6351]" />
+                          <span className="min-w-0">
+                            <span className="block text-[11px] font-semibold">Send a message</span>
+                            <span className="block truncate text-[10px] text-[#78817B]">
+                              Notify users or one device
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAppControlSection("release")}
+                          className="flex items-center gap-2 rounded-xl border border-[#1F2421]/[0.07] bg-white/70 px-3 py-2.5 text-left transition hover:border-[#5F7562]/40 hover:bg-white"
+                        >
+                          <Download className="h-4 w-4 shrink-0 text-[#4E6351]" />
+                          <span className="min-w-0">
+                            <span className="block text-[11px] font-semibold">Publish an APK</span>
+                            <span className="block truncate text-[10px] text-[#78817B]">
+                              Ship the latest build
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAppControlSection("settings")}
+                          className="flex items-center gap-2 rounded-xl border border-[#1F2421]/[0.07] bg-white/70 px-3 py-2.5 text-left transition hover:border-[#5F7562]/40 hover:bg-white"
+                        >
+                          <Cpu className="h-4 w-4 shrink-0 text-[#4E6351]" />
+                          <span className="min-w-0">
+                            <span className="block text-[11px] font-semibold">Edit app settings</span>
+                            <span className="block truncate text-[10px] text-[#78817B]">
+                              Defaults and messages
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {appControlSection === "release" && (
                 <div className="grid gap-5 xl:grid-cols-2">
                   <div className="panel p-5">
                     <h2 className="text-sm font-semibold">APK releases</h2>
@@ -2463,18 +2608,22 @@ export default function AdminDashboardPage() {
                             className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1F2421]/[0.07] bg-white/65 px-3 py-2"
                           >
                             <div className="min-w-0">
-                              <p className="text-xs font-medium">
-                                v{release.version_name}{" "}
-                                <span className="font-mono text-[10px] text-[#78817B]">
-                                  (code {release.version_code})
+                              <p className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
+                                v{release.version_name}
+                                {release.is_active && (
+                                  <span className="rounded-full bg-[#5F7562]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[#4E6351]">
+                                    Live
+                                  </span>
+                                )}
+                                <span className="font-mono text-[10px] font-normal text-[#78817B]">
+                                  code {release.version_code}
                                 </span>
                               </p>
                               <p className="truncate text-[10px] text-[#5F6862]">
-                                min {release.min_supported_version_code} ·{" "}
+                                min supported {release.min_supported_version_code}
                                 {release.size_bytes
-                                  ? `${Math.round(release.size_bytes / 1024 / 1024)} MB · `
+                                  ? ` · ${Math.round(release.size_bytes / 1024 / 1024)} MB`
                                   : ""}
-                                {release.is_active ? "active" : "inactive"}
                               </p>
                             </div>
                             <div className="flex items-center gap-2">
@@ -2490,13 +2639,13 @@ export default function AdminDashboardPage() {
                                 type="button"
                                 onClick={() => toggleAppRelease(release)}
                                 disabled={appControlBusy === `release:${release.id}`}
-                                className={`rounded-lg px-2.5 py-1 text-[10px] font-medium transition disabled:opacity-50 ${
+                                className={`rounded-lg px-2.5 py-1.5 text-[10px] font-medium transition disabled:opacity-50 ${
                                   release.is_active
-                                    ? "bg-[#5F7562]/15 text-[#4E6351]"
-                                    : "bg-[#1F2421]/[0.05] text-[#5F6862]"
+                                    ? "border border-[#1F2421]/[0.10] bg-white text-[#5F6862] hover:text-[#9E3B3B]"
+                                    : "bg-[#5F7562] text-[#FAFBF9] hover:brightness-105"
                                 }`}
                               >
-                                {release.is_active ? "Active" : "Inactive"}
+                                {release.is_active ? "Deactivate" : "Activate"}
                               </button>
                             </div>
                           </div>
@@ -2505,9 +2654,18 @@ export default function AdminDashboardPage() {
                     </div>
 
                     <form onSubmit={publishAppRelease} className="mt-4 space-y-2 border-t border-[#1F2421]/[0.07] pt-4">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
-                        Register / update release
-                      </p>
+                      <div className="flex items-center justify-between">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                          Publish a release
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setShowAdvancedRelease((current) => !current)}
+                          className="text-[10px] font-medium text-[#4E6351] hover:underline"
+                        >
+                          {showAdvancedRelease ? "Hide advanced" : "Advanced options"}
+                        </button>
+                      </div>
                       <div className="grid gap-2 sm:grid-cols-2">
                         <input
                           type="number"
@@ -2535,32 +2693,6 @@ export default function AdminDashboardPage() {
                           placeholder="Version name (e.g. 1.2.0)"
                           className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
                         />
-                        <input
-                          type="number"
-                          min={1}
-                          value={releaseForm.min_supported_version_code}
-                          onChange={(e) =>
-                            setReleaseForm((current) => ({
-                              ...current,
-                              min_supported_version_code: e.target.value,
-                            }))
-                          }
-                          placeholder="Min supported code (defaults to version)"
-                          className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
-                        />
-                        <input
-                          type="number"
-                          min={0}
-                          value={releaseForm.size_bytes}
-                          onChange={(e) =>
-                            setReleaseForm((current) => ({
-                              ...current,
-                              size_bytes: e.target.value,
-                            }))
-                          }
-                          placeholder="APK size in bytes (optional)"
-                          className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
-                        />
                       </div>
                       <input
                         required
@@ -2568,49 +2700,122 @@ export default function AdminDashboardPage() {
                         onChange={(e) =>
                           setReleaseForm((current) => ({ ...current, apk_url: e.target.value }))
                         }
-                        placeholder="https://github.com/.../releases/download/v1.2.0/guardian.apk"
+                        placeholder="APK link (GitHub Releases URL)"
                         className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
                       />
-                      <input
-                        value={releaseForm.sha256}
-                        onChange={(e) =>
-                          setReleaseForm((current) => ({ ...current, sha256: e.target.value }))
-                        }
-                        placeholder="SHA-256 checksum (optional)"
-                        className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
-                      />
-                      <textarea
-                        value={releaseForm.release_notes}
-                        onChange={(e) =>
-                          setReleaseForm((current) => ({
-                            ...current,
-                            release_notes: e.target.value,
-                          }))
-                        }
-                        rows={2}
-                        placeholder="Release notes shown in the app"
-                        className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
-                      />
+                      {showAdvancedRelease && (
+                        <div className="space-y-2 rounded-xl border border-[#1F2421]/[0.07] bg-white/50 p-3">
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <input
+                              type="number"
+                              min={1}
+                              value={releaseForm.min_supported_version_code}
+                              onChange={(e) =>
+                                setReleaseForm((current) => ({
+                                  ...current,
+                                  min_supported_version_code: e.target.value,
+                                }))
+                              }
+                              placeholder="Min supported code (optional)"
+                              className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={releaseForm.size_bytes}
+                              onChange={(e) =>
+                                setReleaseForm((current) => ({
+                                  ...current,
+                                  size_bytes: e.target.value,
+                                }))
+                              }
+                              placeholder="APK size in bytes (optional)"
+                              className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
+                            />
+                          </div>
+                          <input
+                            value={releaseForm.sha256}
+                            onChange={(e) =>
+                              setReleaseForm((current) => ({ ...current, sha256: e.target.value }))
+                            }
+                            placeholder="SHA-256 checksum (optional)"
+                            className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
+                          />
+                          <textarea
+                            value={releaseForm.release_notes}
+                            onChange={(e) =>
+                              setReleaseForm((current) => ({
+                                ...current,
+                                release_notes: e.target.value,
+                              }))
+                            }
+                            rows={2}
+                            placeholder="Release notes shown in the app (optional)"
+                            className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
+                          />
+                        </div>
+                      )}
                       <button
                         type="submit"
                         disabled={appControlBusy === "release:publish"}
-                        className="flex items-center gap-1.5 rounded-lg bg-[#5F7562] px-3 py-2 text-[11px] font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50"
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#5F7562] px-3 py-2.5 text-[11px] font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50 sm:w-auto"
                       >
                         <Send className="h-3 w-3" />
                         {appControlBusy === "release:publish" ? "Publishing..." : "Publish release"}
                       </button>
                     </form>
                   </div>
+                </div>
+                )}
 
-                  <div className="panel p-5">
+                {appControlSection === "settings" && (
+                  <div className="panel p-5 max-w-3xl">
                     <h2 className="text-sm font-semibold">Remote config</h2>
                     <p className="text-xs text-[#5F6862]">
                       Applied by devices on their next sync or push wake. Command polling is
                       clamped to 5-60 minutes.
                     </p>
-                    <form onSubmit={saveAppConfig} className="mt-3 space-y-3">
+                    <form onSubmit={saveAppConfig} className="mt-4 space-y-3">
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <label className="flex items-center justify-between gap-3 rounded-xl bg-white/65 px-3 py-2.5 text-xs">
+                          <span>
+                            Admin messages
+                            <span className="block text-[10px] text-[#78817B]">
+                              Allow push and inbox delivery
+                            </span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={configForm.admin_messages_enabled}
+                            onChange={(e) =>
+                              setConfigForm((current) => ({
+                                ...current,
+                                admin_messages_enabled: e.target.checked,
+                              }))
+                            }
+                          />
+                        </label>
+                        <label className="flex items-center justify-between gap-3 rounded-xl bg-white/65 px-3 py-2.5 text-xs">
+                          <span>
+                            Photo on trigger
+                            <span className="block text-[10px] text-[#78817B]">
+                              Default for new installs
+                            </span>
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={configForm.photo_capture_default}
+                            onChange={(e) =>
+                              setConfigForm((current) => ({
+                                ...current,
+                                photo_capture_default: e.target.checked,
+                              }))
+                            }
+                          />
+                        </label>
+                      </div>
                       <label className="block text-[11px] text-[#5F6862]">
-                        Command poll interval (minutes)
+                        Command poll interval (5-60 minutes)
                         <input
                           type="number"
                           min={5}
@@ -2653,116 +2858,102 @@ export default function AdminDashboardPage() {
                           className="mt-1 w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
                         />
                       </label>
-                      <label className="flex items-center justify-between rounded-lg bg-white/65 px-3 py-2 text-xs">
-                        <span>Admin messages enabled</span>
-                        <input
-                          type="checkbox"
-                          checked={configForm.admin_messages_enabled}
-                          onChange={(e) =>
-                            setConfigForm((current) => ({
-                              ...current,
-                              admin_messages_enabled: e.target.checked,
-                            }))
-                          }
-                        />
-                      </label>
-                      <label className="flex items-center justify-between rounded-lg bg-white/65 px-3 py-2 text-xs">
-                        <span>Capture photo on trigger by default</span>
-                        <input
-                          type="checkbox"
-                          checked={configForm.photo_capture_default}
-                          onChange={(e) =>
-                            setConfigForm((current) => ({
-                              ...current,
-                              photo_capture_default: e.target.checked,
-                            }))
-                          }
-                        />
-                      </label>
                       <button
                         type="submit"
                         disabled={appControlBusy === "config"}
-                        className="rounded-lg bg-[#5F7562] px-3 py-2 text-[11px] font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50"
+                        className="w-full rounded-lg bg-[#5F7562] px-3 py-2.5 text-[11px] font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50 sm:w-auto"
                       >
                         {appControlBusy === "config" ? "Saving..." : "Save config"}
                       </button>
                     </form>
                   </div>
-                </div>
+                )}
 
+                {appControlSection === "message" && (
                 <div className="grid gap-5 xl:grid-cols-2">
                   <div className="panel p-5">
-                    <h2 className="text-sm font-semibold">Send admin notification</h2>
+                    <h2 className="text-sm font-semibold">Send a message</h2>
                     <p className="text-xs text-[#5F6862]">
                       Stored in the in-app inbox for every recipient. Push is best-effort and
                       falls back to inbox polling when FCM is not configured.
                     </p>
                     <form onSubmit={sendAdminPush} className="mt-3 space-y-2">
-                      <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#1F2421]/[0.04] p-1">
+                        {([
+                          { id: "all", label: "Everyone" },
+                          { id: "user", label: "One user" },
+                          { id: "device", label: "One device" },
+                        ] as const).map((option) => (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() =>
+                              setNotifyForm((current) => ({
+                                ...current,
+                                target_type: option.id,
+                                target_id: "",
+                              }))
+                            }
+                            className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                              notifyForm.target_type === option.id
+                                ? "bg-white text-[#2C322E] shadow-sm"
+                                : "text-[#5F6862] hover:text-[#2C322E]"
+                            }`}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                      {notifyForm.target_type === "user" && (
                         <select
-                          value={notifyForm.target_type}
+                          value={notifyForm.target_id}
                           onChange={(e) =>
                             setNotifyForm((current) => ({
                               ...current,
-                              target_type: e.target.value as "all" | "user" | "device",
-                              target_id: "",
+                              target_id: e.target.value,
                             }))
                           }
-                          className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
+                          className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
                         >
-                          <option value="all">All active users</option>
-                          <option value="user">One user</option>
-                          <option value="device">One device</option>
+                          <option value="">Select user</option>
+                          {users.map((user) => (
+                            <option key={user.id} value={user.id}>
+                              {user.email}
+                            </option>
+                          ))}
                         </select>
-                        {notifyForm.target_type === "user" ? (
-                          <select
-                            value={notifyForm.target_id}
-                            onChange={(e) =>
-                              setNotifyForm((current) => ({
-                                ...current,
-                                target_id: e.target.value,
-                              }))
-                            }
-                            className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
-                          >
-                            <option value="">Select user</option>
-                            {users.map((user) => (
-                              <option key={user.id} value={user.id}>
-                                {user.email}
-                              </option>
-                            ))}
-                          </select>
-                        ) : notifyForm.target_type === "device" ? (
-                          <select
-                            value={notifyForm.target_id}
-                            onChange={(e) =>
-                              setNotifyForm((current) => ({
-                                ...current,
-                                target_id: e.target.value,
-                              }))
-                            }
-                            className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
-                          >
-                            <option value="">Select device</option>
-                            {guardDevices.map((device) => (
-                              <option key={device.id} value={device.id}>
-                                {device.label || device.device_fingerprint.slice(0, 12)}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <div className="rounded-lg bg-white/50 px-3 py-2 text-[11px] text-[#78817B]">
-                            Every active account receives an inbox message.
-                          </div>
-                        )}
-                      </div>
+                      )}
+                      {notifyForm.target_type === "device" && (
+                        <select
+                          value={notifyForm.target_id}
+                          onChange={(e) =>
+                            setNotifyForm((current) => ({
+                              ...current,
+                              target_id: e.target.value,
+                            }))
+                          }
+                          className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
+                        >
+                          <option value="">Select device</option>
+                          {guardDevices.map((device) => (
+                            <option key={device.id} value={device.id}>
+                              {device.label || device.device_fingerprint.slice(0, 12)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {notifyForm.target_type === "all" && (
+                        <p className="rounded-lg bg-white/60 px-3 py-2 text-[11px] text-[#5F6862]">
+                          Sent to every active account.
+                        </p>
+                      )}
                       <input
                         required
                         value={notifyForm.title}
                         onChange={(e) =>
                           setNotifyForm((current) => ({ ...current, title: e.target.value }))
                         }
-                        placeholder="Title"
+                        placeholder="Notification title"
                         className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
                       />
                       <textarea
@@ -2772,26 +2963,31 @@ export default function AdminDashboardPage() {
                         onChange={(e) =>
                           setNotifyForm((current) => ({ ...current, body: e.target.value }))
                         }
-                        placeholder="Message body"
+                        placeholder="Write the message people will see"
                         className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
                       />
-                      <label className="flex items-center gap-2 text-[11px] text-[#5F6862]">
-                        <input
-                          type="checkbox"
-                          checked={notifyForm.high_priority}
-                          onChange={(e) =>
-                            setNotifyForm((current) => ({
-                              ...current,
-                              high_priority: e.target.checked,
-                            }))
-                          }
-                        />
-                        High priority push
-                      </label>
+                      <div className="rounded-xl border border-[#1F2421]/[0.07] bg-white/70 p-3">
+                        <p className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                          Preview on phone
+                        </p>
+                        <div className="mt-2 rounded-xl bg-[#1F2421]/[0.05] p-3">
+                          <div className="flex items-center gap-2">
+                            <span className="grid h-6 w-6 place-items-center rounded-full bg-[#5F7562] text-[#FAFBF9]">
+                              <Shield className="h-3 w-3" />
+                            </span>
+                            <p className="text-[11px] font-semibold text-[#2C322E]">
+                              {notifyForm.title.trim() || "Notification title"}
+                            </p>
+                          </div>
+                          <p className="mt-1.5 text-[11px] text-[#5F6862]">
+                            {notifyForm.body.trim() || "Your message will show here."}
+                          </p>
+                        </div>
+                      </div>
                       <button
                         type="submit"
                         disabled={appControlBusy === "notify"}
-                        className="flex items-center gap-1.5 rounded-lg bg-[#5F7562] px-3 py-2 text-[11px] font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50"
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#5F7562] px-3 py-2.5 text-[11px] font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50"
                       >
                         <Bell className="h-3 w-3" />
                         {appControlBusy === "notify" ? "Sending..." : "Send notification"}
@@ -2824,7 +3020,7 @@ export default function AdminDashboardPage() {
                                   : "bg-[#5F7562]/15 text-[#4E6351]"
                               }`}
                             >
-                              {item.is_read ? "read" : "unread"}
+                              {item.is_read ? "delivered" : "pending"}
                             </span>
                           </li>
                         ))}
@@ -2832,6 +3028,7 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
                 </div>
+                )}
               </>
             )}
           </div>

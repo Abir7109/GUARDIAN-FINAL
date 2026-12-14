@@ -150,17 +150,17 @@ def send_to_tokens(
         return result
 
     settings = get_settings()
+    payload_data = _stringify(data)
+    if title is not None and body is not None:
+        # Data-only messages: the app renders the notification itself so the
+        # system tray and the in-app inbox fallback never show it twice.
+        payload_data["title"] = title
+        payload_data["body"] = body
     payload: dict[str, Any] = {
-        "data": _stringify(data),
+        "data": payload_data,
         "android": {"priority": "HIGH" if high_priority else "NORMAL"},
     }
-    if title is not None and body is not None:
-        payload["notification"] = {"title": title, "body": body}
-        payload["android"]["notification"] = {
-            "channel_id": "guard_admin",
-            "sound": "default",
-        }
-    else:
+    if title is None or body is None:
         payload["android"]["ttl"] = "600s"
 
     try:

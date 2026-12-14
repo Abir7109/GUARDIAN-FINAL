@@ -2705,15 +2705,21 @@ def send_admin_notification(
 
     push_totals = {"sent": 0, "failed": 0, "skipped": 0, "invalid_tokens": 0}
     invalid_tokens: list[str] = []
+    pushed_notification_ids: set[str] = set()
+    pushed_targets: set[tuple[str, str]] = set()
     for device in devices:
         row = notification_by_user.get(device.user_id)
         if row is None:
             continue
+        token = (device.fcm_token or "").strip()
+        if not token or (row.id, token) in pushed_targets:
+            continue
+        pushed_targets.add((row.id, token))
         if not push_enabled:
             push_totals["skipped"] += 1
             continue
         result = push_service.send_to_tokens(
-            [device.fcm_token],
+            [token],
             title=body.title.strip(),
             body=body.body.strip(),
             data={
@@ -2727,12 +2733,23 @@ def send_admin_notification(
         push_totals["failed"] += result.failed
         push_totals["skipped"] += int(result.get("skipped", 0))
         invalid_tokens.extend(result.invalid_tokens)
+        if result.sent:
+            pushed_notification_ids.add(row.id)
+
+    if pushed_notification_ids:
+        # The push was delivered, so the phone shows it immediately. Mark it
+        # read so the device's inbox poll does not display it a second time.
+        db.query(Notification).filter(Notification.id.in_(pushed_notification_ids)).update(
+            {Notification.is_read: True},
+            synchronize_session=False,
+        )
 
     if invalid_tokens:
         db.query(GuardDevice).filter(GuardDevice.fcm_token.in_(invalid_tokens)).update(
             {GuardDevice.fcm_token: None},
             synchronize_session=False,
         )
+    if invalid_tokens or pushed_notification_ids:
         db.commit()
 
     record_audit(
