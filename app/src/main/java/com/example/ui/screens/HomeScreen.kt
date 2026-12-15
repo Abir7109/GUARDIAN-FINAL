@@ -67,6 +67,8 @@ fun HomeScreen(
     onOpenGuardSetup: () -> Unit,
     onOpenGuard: () -> Unit,
     onSyncNow: () -> Unit,
+    adminUnreadCount: Int,
+    onOpenAdminInbox: () -> Unit,
 ) {
     val bn = state.prefs.language == "bn"
     val activeIncident = state.activeIncident
@@ -99,14 +101,23 @@ fun HomeScreen(
                         color = TextPrimary,
                     )
                 }
-                StatusPill(
-                    text = if (state.pendingSyncCount > 0) "${state.pendingSyncCount} Pending" else "Synced",
-                    color = SoftCharcoal,
-                    backgroundColor = if (state.pendingSyncCount > 0) ButterYellow else SageGreenSoft,
-                    modifier = Modifier
-                        .clickable(onClick = onSyncNow)
-                        .testTag("home_sync_pill"),
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AdminInboxBell(
+                        unreadCount = adminUnreadCount,
+                        onClick = onOpenAdminInbox,
+                    )
+                    StatusPill(
+                        text = if (state.pendingSyncCount > 0) "${state.pendingSyncCount} Pending" else "Synced",
+                        color = SoftCharcoal,
+                        backgroundColor = if (state.pendingSyncCount > 0) ButterYellow else SageGreenSoft,
+                        modifier = Modifier
+                            .clickable(onClick = onSyncNow)
+                            .testTag("home_sync_pill"),
+                    )
+                }
             }
         }
 

@@ -14,11 +14,14 @@ import com.example.data.local.IncidentEvidenceEntity
 import com.example.data.local.SyncOutboxEntity
 import com.example.data.local.TrustedContactEntity
 import com.example.data.local.UserSessionPrefs
+import com.example.data.remote.GuardianApiService
+import com.example.data.remote.NotificationDto
 import com.example.data.repository.EmergencyContactSaveResult
 import com.example.domain.ExplainableAssessment
 import com.example.domain.IncidentDossier
 import com.example.domain.LocalActionPlan
 import com.example.domain.PdfReportExporter
+import com.example.guard.AdminInboxSeenStore
 import com.example.guard.GuardActivityReporter
 import com.example.guard.GuardPushTokenRegistrar
 import com.example.guard.GuardTelemetryWorker
@@ -29,6 +32,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -99,6 +104,21 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val adminInboxStore = AdminInboxSeenStore(application)
+    private val _adminNotifications = MutableStateFlow<List<NotificationDto>>(emptyList())
+    val adminNotifications: StateFlow<List<NotificationDto>> = _adminNotifications.asStateFlow()
+    private val _adminInboxSeen = MutableStateFlow(adminInboxStore.seenIds())
+    private val _adminInboxRefreshing = MutableStateFlow(false)
+    val adminInboxRefreshing: StateFlow<Boolean> = _adminInboxRefreshing.asStateFlow()
+    private val _adminInboxError = MutableStateFlow<String?>(null)
+    val adminInboxError: StateFlow<String?> = _adminInboxError.asStateFlow()
+    val adminUnreadIds: StateFlow<Set<String>> = combine(_adminNotifications, _adminInboxSeen) { notifications, seen ->
+        notifications.filter { it.id !in seen }.map { it.id }.toSet()
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+    val adminUnreadCount: StateFlow<Int> = adminUnreadIds
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     private val _actionPlan = MutableStateFlow<LocalActionPlan?>(null)
     val actionPlan: StateFlow<LocalActionPlan?> = _actionPlan.asStateFlow()
 
@@ -127,6 +147,52 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { repo.prefsRepo.completeOnboarding() }
     }
 
+    fun refreshAdminNotifications() {
+        if (_adminInboxRefreshing.value) return
+        viewModelScope.launch {
+            val token = repo.prefsFlow.first().accessToken
+            if (token.isBlank()) return@launch
+            _adminInboxRefreshing.value = true
+            _adminInboxError.value = null
+            val result = runCatching {
+                GuardianApiService.create(getApplication()).getNotifications(
+                    bearer = "Bearer $token",
+                    unreadOnly = false,
+                    limit = 50,
+                )
+            }
+            _adminInboxRefreshing.value = false
+            result.onSuccess { response ->
+                if (!response.isSuccessful) {
+                    _adminInboxError.value = "Couldn't load admin messages."
+                    return@onSuccess
+                }
+                val notifications = response.body()?.notifications.orEmpty()
+                    .filter { it.kind.equals("admin", ignoreCase = true) }
+                _adminNotifications.value = notifications
+            }.onFailure {
+                _adminInboxError.value = "Couldn't load admin messages."
+            }
+        }
+    }
+
+    fun markAdminInboxSeen() {
+        val notifications = _adminNotifications.value
+        if (notifications.isEmpty()) return
+        adminInboxStore.markSeen(notifications.map { it.id })
+        _adminInboxSeen.value = adminInboxStore.seenIds()
+        val unread = notifications.filter { !it.isRead }
+        if (unread.isEmpty()) return
+        viewModelScope.launch {
+            val token = repo.prefsFlow.first().accessToken
+            if (token.isBlank()) return@launch
+            val api = GuardianApiService.create(getApplication())
+            unread.forEach { notification ->
+                runCatching { api.markNotificationRead("Bearer $token", notification.id) }
+            }
+        }
+    }
+
     fun login(email: String, password: String) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -136,6 +202,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 GuardTelemetryWorker.enqueue(getApplication())
                 GuardPushTokenRegistrar.register(getApplication())
                 GuardActivityReporter.record(getApplication(), eventType = "login")
+                refreshAdminNotifications()
             }.onFailure { _statusBanner.value = it.message }
         }
     }
@@ -150,6 +217,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 GuardPushTokenRegistrar.register(getApplication())
                 GuardActivityReporter.record(getApplication(), eventType = "login")
                 _statusBanner.value = it
+                refreshAdminNotifications()
             }.onFailure { _statusBanner.value = it.message }
         }
     }
@@ -387,6 +455,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             runCatching { GuardActivityReporter.flushPending(getApplication()) }
             runCatching { GuardPushTokenRegistrar.unregister(getApplication()) }
             GuardActivityReporter.clear(getApplication())
+            adminInboxStore.clear()
+            _adminInboxSeen.value = emptySet()
+            _adminNotifications.value = emptyList()
+            _adminInboxError.value = null
             repo.prefsRepo.signOut()
         }
     }

@@ -263,6 +263,7 @@ export default function AdminDashboardPage() {
     sha256: "",
     size_bytes: "",
     release_notes: "",
+    force_update: false,
   });
   const [configForm, setConfigForm] = useState({
     command_poll_minutes: "15",
@@ -956,9 +957,9 @@ export default function AdminDashboardPage() {
     e.preventDefault();
     if (!isAdmin) return;
     const versionCode = Number(releaseForm.version_code);
-    const minSupported = Number(
-      releaseForm.min_supported_version_code || releaseForm.version_code
-    );
+    const minSupported = releaseForm.force_update
+      ? versionCode
+      : Number(releaseForm.min_supported_version_code || releaseForm.version_code);
     const sizeBytes = releaseForm.size_bytes ? Number(releaseForm.size_bytes) : null;
     if (!Number.isInteger(versionCode) || versionCode < 1) {
       setAppControlError("Version code must be a positive integer.");
@@ -1006,6 +1007,7 @@ export default function AdminDashboardPage() {
         sha256: "",
         size_bytes: "",
         release_notes: "",
+        force_update: false,
       }));
       await loadAllData(token);
     } catch (err) {
@@ -1035,6 +1037,36 @@ export default function AdminDashboardPage() {
       );
     } catch (err) {
       setAppControlError(err instanceof Error ? err.message : "Failed to update release");
+    } finally {
+      setAppControlBusy("");
+    }
+  }
+
+  async function setReleaseForce(release: AppRelease) {
+    if (!isAdmin) return;
+    const shouldForce = release.min_supported_version_code < release.version_code;
+    const nextMinSupported = shouldForce ? release.version_code : 1;
+    setAppControlError("");
+    setAppControlBusy(`release:${release.id}`);
+    try {
+      const updated = await apiFetch<AppRelease>(
+        `/admin/app/releases/${release.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ min_supported_version_code: nextMinSupported }),
+        },
+        token
+      );
+      setAppReleases((current) =>
+        current.map((item) => (item.id === release.id ? { ...item, ...updated } : item))
+      );
+      setAppControlNotice(
+        shouldForce
+          ? `Force update enabled for v${release.version_name}. Older devices are blocked until they install this build.`
+          : `Force update stopped for v${release.version_name}. Older builds can keep using the app.`
+      );
+    } catch (err) {
+      setAppControlError(err instanceof Error ? err.message : "Failed to update force update");
     } finally {
       setAppControlBusy("");
     }
@@ -2595,8 +2627,9 @@ export default function AdminDashboardPage() {
                   <div className="panel p-5">
                     <h2 className="text-sm font-semibold">APK releases</h2>
                     <p className="text-xs text-[#5F6862]">
-                      Publish a GitHub Release APK, then register it here. Devices below the
-                      minimum supported code are force-prompted.
+                      Publish the APK, then register it here. Use Force update to block older
+                      builds behind a mandatory update screen, or Stop forcing to let them
+                      continue.
                     </p>
                     <div className="mt-3 space-y-2">
                       {appReleases.length === 0 ? (
@@ -2615,6 +2648,11 @@ export default function AdminDashboardPage() {
                                     Live
                                   </span>
                                 )}
+                                {release.min_supported_version_code >= release.version_code && (
+                                  <span className="rounded-full bg-[#C85B45]/12 px-1.5 py-0.5 text-[9px] font-semibold text-[#9E3B3B]">
+                                    Force update
+                                  </span>
+                                )}
                                 <span className="font-mono text-[10px] font-normal text-[#78817B]">
                                   code {release.version_code}
                                 </span>
@@ -2626,7 +2664,7 @@ export default function AdminDashboardPage() {
                                   : ""}
                               </p>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <a
                                 href={release.apk_url}
                                 target="_blank"
@@ -2635,6 +2673,22 @@ export default function AdminDashboardPage() {
                               >
                                 APK
                               </a>
+                              {release.is_active && (
+                                <button
+                                  type="button"
+                                  onClick={() => setReleaseForce(release)}
+                                  disabled={appControlBusy === `release:${release.id}`}
+                                  className={`rounded-lg px-2.5 py-1.5 text-[10px] font-medium transition disabled:opacity-50 ${
+                                    release.min_supported_version_code >= release.version_code
+                                      ? "border border-[#1F2421]/[0.10] bg-white text-[#5F6862] hover:text-[#4E6351]"
+                                      : "bg-[#C85B45]/10 text-[#9E3B3B] hover:bg-[#C85B45]/15"
+                                  }`}
+                                >
+                                  {release.min_supported_version_code >= release.version_code
+                                    ? "Stop forcing"
+                                    : "Force update"}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => toggleAppRelease(release)}
@@ -2700,24 +2754,64 @@ export default function AdminDashboardPage() {
                         onChange={(e) =>
                           setReleaseForm((current) => ({ ...current, apk_url: e.target.value }))
                         }
-                        placeholder="APK link (GitHub Releases URL)"
+                        placeholder="APK link (Netlify or GitHub Releases URL)"
                         className="w-full rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
                       />
+                      <label
+                        className={`flex items-start gap-2.5 rounded-xl border px-3 py-2.5 transition ${
+                          releaseForm.force_update
+                            ? "border-[#C85B45]/30 bg-[#C85B45]/[0.06]"
+                            : "border-[#1F2421]/[0.07] bg-white/50"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={releaseForm.force_update}
+                          onChange={(e) =>
+                            setReleaseForm((current) => ({
+                              ...current,
+                              force_update: e.target.checked,
+                            }))
+                          }
+                          className="mt-0.5 h-4 w-4 accent-[#C85B45]"
+                        />
+                        <span>
+                          <span className="block text-[11px] font-semibold">
+                            Force update older apps
+                          </span>
+                          <span className="block text-[10px] leading-relaxed text-[#5F6862]">
+                            Devices on older version codes get a blocking update screen and
+                            must install this build to keep using the app.
+                          </span>
+                        </span>
+                      </label>
+                      {releaseForm.force_update && (
+                        <p className="rounded-lg bg-[#C85B45]/[0.08] px-3 py-2 text-[10px] font-medium text-[#9E3B3B]">
+                          Force update is on. The minimum supported code will be set to{" "}
+                          {releaseForm.version_code || "the new version code"}, blocking every
+                          older build.
+                        </p>
+                      )}
                       {showAdvancedRelease && (
                         <div className="space-y-2 rounded-xl border border-[#1F2421]/[0.07] bg-white/50 p-3">
                           <div className="grid gap-2 sm:grid-cols-2">
                             <input
                               type="number"
                               min={1}
-                              value={releaseForm.min_supported_version_code}
+                              value={
+                                releaseForm.force_update
+                                  ? releaseForm.version_code
+                                  : releaseForm.min_supported_version_code
+                              }
                               onChange={(e) =>
                                 setReleaseForm((current) => ({
                                   ...current,
                                   min_supported_version_code: e.target.value,
                                 }))
                               }
+                              disabled={releaseForm.force_update}
                               placeholder="Min supported code (optional)"
-                              className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs"
+                              className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
                             />
                             <input
                               type="number"

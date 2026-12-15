@@ -2,10 +2,18 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,17 +30,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -42,12 +58,14 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -67,6 +86,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -78,6 +99,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.ui.screens.AccountProtectionScreen
 import com.example.ui.screens.ActivityScreen
+import com.example.ui.screens.AdminInboxSheet
 import com.example.ui.screens.AssistantScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.GuardScreen
@@ -94,10 +116,15 @@ import com.example.ui.screens.ResourcesDirectoryScreen
 import com.example.ui.screens.TrustedContactsScreen
 import com.example.ui.splash.SplashBrandedView
 import com.example.ui.theme.ButterYellow
+import com.example.ui.theme.ButterYellowSoft
 import com.example.ui.theme.GuardianAITheme
+import com.example.ui.theme.OliveTrack
 import com.example.ui.theme.OnCharcoal
 import com.example.ui.theme.SoftCharcoal
+import com.example.ui.theme.SoftCreamSurface
+import com.example.ui.theme.SoftOutline
 import com.example.ui.theme.SoftShadow
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.WarmIvory
 import com.example.ui.viewmodel.GuardianViewModel
 import kotlinx.coroutines.delay
@@ -176,15 +203,43 @@ fun GuardianAppRoot(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val banner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val adminNotifications by viewModel.adminNotifications.collectAsStateWithLifecycle()
+    val adminUnreadCount by viewModel.adminUnreadCount.collectAsStateWithLifecycle()
+    val adminUnreadIds by viewModel.adminUnreadIds.collectAsStateWithLifecycle()
+    val adminInboxRefreshing by viewModel.adminInboxRefreshing.collectAsStateWithLifecycle()
+    val adminInboxError by viewModel.adminInboxError.collectAsStateWithLifecycle()
     val app = LocalContext.current.applicationContext as GuardianApplication
     val guardPrefs by app.guardPreferencesRepository.settingsFlow
         .collectAsStateWithLifecycle(initialValue = null)
     val snackbarHostState = remember { SnackbarHostState() }
     var requiredUpdate by remember { mutableStateOf(GuardUpdateManager.requiredUpdate(app)) }
+    var showAdminInbox by rememberSaveable { mutableStateOf(false) }
+    var inboxNewIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val scope = rememberCoroutineScope()
+
+    fun recheckUpdateState() {
+        scope.launch {
+            runCatching { GuardUpdateManager.check(app) }
+            requiredUpdate = GuardUpdateManager.requiredUpdate(app)
+        }
+    }
 
     LaunchedEffect(Unit) {
         runCatching { GuardUpdateManager.check(app) }
         requiredUpdate = GuardUpdateManager.requiredUpdate(app)
+    }
+
+    LaunchedEffect(state.prefs.accessToken, state.prefs.isLoggedIn) {
+        if (state.prefs.isLoggedIn && state.prefs.accessToken.isNotBlank()) {
+            viewModel.refreshAdminNotifications()
+        } else if (!state.prefs.isLoggedIn) {
+            showAdminInbox = false
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        recheckUpdateState()
+        viewModel.refreshAdminNotifications()
     }
 
     LaunchedEffect(banner) {
@@ -210,7 +265,11 @@ fun GuardianAppRoot(
 
     val blockingUpdate = requiredUpdate ?: GuardUpdateManager.requiredUpdate(app)
     if (blockingUpdate != null) {
-        ForceUpdateScreen(app, blockingUpdate)
+        ForceUpdateScreen(
+            app = app,
+            update = blockingUpdate,
+            onRecheck = { recheckUpdateState() },
+        )
         return
     }
 
@@ -365,6 +424,13 @@ fun GuardianAppRoot(
                                         onOpenGuardSetup = { navController.navigate(GuardianRoutes.GUARD_SETUP) },
                                         onOpenGuard = { navController.navigate(GuardianRoutes.GUARD) },
                                         onSyncNow = { viewModel.triggerSyncNow() },
+                                        adminUnreadCount = adminUnreadCount,
+                                        onOpenAdminInbox = {
+                                            inboxNewIds = adminUnreadIds
+                                            showAdminInbox = true
+                                            viewModel.markAdminInboxSeen()
+                                            viewModel.refreshAdminNotifications()
+                                        },
                                     )
                                 }
                                 composable(GuardianRoutes.ACTIVITY) {
@@ -462,6 +528,18 @@ fun GuardianAppRoot(
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .padding(horizontal = 18.dp, vertical = 12.dp),
+                )
+            }
+
+            if (showAdminInbox) {
+                AdminInboxSheet(
+                    notifications = adminNotifications,
+                    newIds = inboxNewIds,
+                    isRefreshing = adminInboxRefreshing,
+                    error = adminInboxError,
+                    language = state.prefs.language,
+                    onDismiss = { showAdminInbox = false },
+                    onRefresh = { viewModel.refreshAdminNotifications() },
                 )
             }
         }
@@ -563,10 +641,14 @@ private fun WellnessNavBarItem(
 private fun ForceUpdateScreen(
     app: GuardianApplication,
     update: GuardUpdateManager.AvailableUpdate,
+    onRecheck: () -> Unit,
 ) {
     var downloaded by remember(update.versionCode) {
         mutableStateOf(GuardUpdateManager.apkFile(app, update.versionCode).isFile)
     }
+    var downloadStarted by rememberSaveable(update.versionCode) { mutableStateOf(false) }
+
+    BackHandler(enabled = true) { }
 
     LaunchedEffect(update.versionCode) {
         while (!downloaded) {
@@ -575,66 +657,208 @@ private fun ForceUpdateScreen(
         }
     }
 
-    Column(
+    val pulse = rememberInfiniteTransition(label = "force_update_pulse")
+    val iconScale by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "force_update_icon_scale",
+    )
+    val haloAlpha by pulse.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "force_update_halo_alpha",
+    )
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(WarmIvory)
-            .padding(horizontal = 32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = Icons.Outlined.AutoAwesome,
-            contentDescription = null,
-            tint = SoftCharcoal,
-            modifier = Modifier.size(56.dp),
-        )
-        Spacer(Modifier.height(20.dp))
-        Text(
-            text = "Update required",
-            fontSize = 28.sp,
-            fontWeight = FontWeight.Bold,
-            color = SoftCharcoal,
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "Version ${update.versionName} is required to keep using Guardian AI.",
-            fontSize = 15.sp,
-            color = SoftCharcoal,
-            textAlign = TextAlign.Center,
-        )
-        if (update.message.isNotBlank()) {
-            Spacer(Modifier.height(10.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = ButterYellowSoft,
+                border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.10f)),
+            ) {
+                Text(
+                    text = "SECURITY UPDATE",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SoftCharcoal.copy(alpha = 0.72f),
+                    letterSpacing = 1.2.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+            Spacer(Modifier.height(26.dp))
+            Box(
+                modifier = Modifier.size(120.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(112.dp)
+                        .graphicsLayer {
+                            scaleX = iconScale
+                            scaleY = iconScale
+                            alpha = haloAlpha
+                        }
+                        .background(ButterYellow, CircleShape),
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = ButterYellowSoft,
+                    border = BorderStroke(1.dp, SoftCharcoal.copy(alpha = 0.10f)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Box(
+                        modifier = Modifier.size(84.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SystemUpdate,
+                            contentDescription = null,
+                            tint = SoftCharcoal,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
             Text(
-                text = update.message,
-                fontSize = 14.sp,
-                color = SoftCharcoal.copy(alpha = 0.75f),
+                text = "Update required",
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Bold,
+                color = SoftCharcoal,
                 textAlign = TextAlign.Center,
             )
-        }
-        Spacer(Modifier.height(24.dp))
-        Button(
-            onClick = { GuardUpdateManager.installOrDownload(app) },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = SoftCharcoal,
-                contentColor = WarmIvory,
-            ),
-        ) {
+            Spacer(Modifier.height(10.dp))
             Text(
-                text = if (downloaded) "Install update" else "Download update",
-                fontWeight = FontWeight.SemiBold,
+                text = "Guardian AI ${update.versionName} is required to keep using the app.",
+                fontSize = 15.sp,
+                color = SoftCharcoal.copy(alpha = 0.82f),
+                textAlign = TextAlign.Center,
             )
+            if (update.message.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = SoftCreamSurface,
+                    border = BorderStroke(1.dp, SoftOutline),
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text(
+                            text = "From the Guardian AI team",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextMuted,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = update.message,
+                            fontSize = 13.sp,
+                            color = SoftCharcoal.copy(alpha = 0.82f),
+                            textAlign = TextAlign.Start,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(26.dp))
+            Button(
+                onClick = {
+                    downloadStarted = true
+                    GuardUpdateManager.installOrDownload(app)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("force_update_action"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SoftCharcoal,
+                    contentColor = WarmIvory,
+                ),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Icon(
+                    imageVector = if (downloaded) Icons.Outlined.SystemUpdate else Icons.Outlined.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    text = if (downloaded) "Install update" else "Download update",
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (!downloaded && downloadStarted) {
+                Spacer(Modifier.height(16.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape),
+                    color = SoftCharcoal,
+                    trackColor = OliveTrack,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Downloading securely in the background...",
+                    fontSize = 11.sp,
+                    color = TextMuted,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = if (downloaded) {
+                    "Android may ask you to allow installs from Guardian AI."
+                } else {
+                    "This screen stays locked until the update is installed."
+                },
+                fontSize = 12.sp,
+                color = SoftCharcoal.copy(alpha = 0.62f),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            TextButton(
+                onClick = onRecheck,
+                modifier = Modifier.testTag("force_update_recheck"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = SoftCharcoal.copy(alpha = 0.72f),
+                )
+                Spacer(Modifier.size(6.dp))
+                Text(
+                    text = "Check again",
+                    fontSize = 12.sp,
+                    color = SoftCharcoal.copy(alpha = 0.72f),
+                )
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = if (downloaded) {
-                "Android may ask you to allow installs from Guardian AI."
-            } else {
-                "The download continues in the background. This screen unlocks after the update installs."
-            },
-            fontSize = 12.sp,
-            color = SoftCharcoal.copy(alpha = 0.65f),
-            textAlign = TextAlign.Center,
-        )
     }
 }
