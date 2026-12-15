@@ -19,6 +19,7 @@ import com.example.data.local.GuardMediaQueueStatus
 import com.example.data.local.GuardianDatabase
 import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
+import com.example.guard.AdminInboxSeenStore
 import com.example.guard.GuardCaseFileBuilder
 import com.example.guard.GuardConstants
 import com.example.guard.GuardContactAlerter
@@ -343,6 +344,25 @@ class GuardCoreTest {
         } finally {
             store.clearAlarm()
         }
+    }
+
+    @Test
+    fun adminInboxSeenStoreTracksSeenMessagesAndClears() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = AdminInboxSeenStore(context)
+        try {
+            store.clear()
+            assertTrue(store.seenIds().isEmpty())
+
+            store.markSeen(listOf("message-a", "message-b"))
+            assertEquals(setOf("message-a", "message-b"), store.seenIds())
+
+            store.markSeen(listOf("message-c"))
+            assertEquals(setOf("message-a", "message-b", "message-c"), store.seenIds())
+        } finally {
+            store.clear()
+        }
+        assertTrue(store.seenIds().isEmpty())
     }
 
     @Test

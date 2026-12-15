@@ -959,7 +959,7 @@ export default function AdminDashboardPage() {
     const versionCode = Number(releaseForm.version_code);
     const minSupported = releaseForm.force_update
       ? versionCode
-      : Number(releaseForm.min_supported_version_code || releaseForm.version_code);
+      : Number(releaseForm.min_supported_version_code || 1);
     const sizeBytes = releaseForm.size_bytes ? Number(releaseForm.size_bytes) : null;
     if (!Number.isInteger(versionCode) || versionCode < 1) {
       setAppControlError("Version code must be a positive integer.");
@@ -996,7 +996,9 @@ export default function AdminDashboardPage() {
         token
       );
       setAppControlNotice(
-        `Published v${releaseForm.version_name.trim()} (code ${versionCode}). Devices receive it through update checks and push.`
+        releaseForm.force_update
+          ? `Published v${releaseForm.version_name.trim()} (code ${versionCode}). Force update is active: older devices are blocked until they install it.`
+          : `Published v${releaseForm.version_name.trim()} (code ${versionCode}). Devices receive it through update checks and push.`
       );
       setReleaseForm((current) => ({
         ...current,
@@ -2810,7 +2812,7 @@ export default function AdminDashboardPage() {
                                 }))
                               }
                               disabled={releaseForm.force_update}
-                              placeholder="Min supported code (optional)"
+                              placeholder="Min supported code (blank = 1)"
                               className="rounded-lg border border-[#1F2421]/[0.08] bg-white px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-60"
                             />
                             <input
@@ -2873,9 +2875,9 @@ export default function AdminDashboardPage() {
                       <div className="grid gap-2 sm:grid-cols-2">
                         <label className="flex items-center justify-between gap-3 rounded-xl bg-white/65 px-3 py-2.5 text-xs">
                           <span>
-                            Admin messages
+                            Admin push notifications
                             <span className="block text-[10px] text-[#78817B]">
-                              Allow push and inbox delivery
+                              System alerts only; the in-app inbox always updates
                             </span>
                           </span>
                           <input
