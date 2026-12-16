@@ -110,11 +110,17 @@ object GuardNotificationHelper {
         )
     }
 
+    @JvmStatic
+    fun adminNotificationId(notificationId: String): Int {
+        return GuardConstants.NOTIFICATION_ID_ADMIN_BASE + notificationId.hashCode().and(0x0FFF)
+    }
+
     fun showAdminNotification(
         context: Context,
         title: String,
         body: String,
         notificationId: String?,
+        batchId: String? = null,
     ): Boolean {
         val dedupeKey = notificationId?.trim().orEmpty()
         if (dedupeKey.isNotEmpty() && wasAdminNotificationShown(context, dedupeKey)) {
@@ -122,14 +128,21 @@ object GuardNotificationHelper {
         }
         val openGuard = Intent(context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        val id = GuardConstants.NOTIFICATION_ID_ADMIN_BASE +
-            (dedupeKey.hashCode().and(0x0FFF))
+            .putExtra(GuardConstants.EXTRA_OPEN_ADMIN_INBOX, true)
+            .putExtra(GuardConstants.EXTRA_ADMIN_NOTIFICATION_ID, dedupeKey)
+            .putExtra(GuardConstants.EXTRA_ADMIN_BATCH_ID, batchId?.trim().orEmpty())
+        val id = if (dedupeKey.isNotBlank()) {
+            adminNotificationId(dedupeKey)
+        } else {
+            GuardConstants.NOTIFICATION_ID_ADMIN_BASE + (System.currentTimeMillis().and(0x0FF).toInt())
+        }
         val pending = PendingIntent.getActivity(
             context,
             id,
             openGuard,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val cleanBatch = batchId?.trim().orEmpty()
         val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_ADMIN)
             .setSmallIcon(R.drawable.ic_guard_shield)
             .setContentTitle(title)
@@ -139,6 +152,12 @@ object GuardNotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(pending)
             .setAutoCancel(true)
+            .apply {
+                if (cleanBatch.isNotBlank()) {
+                    setGroup("guard_admin_batch_$cleanBatch")
+                    setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                }
+            }
             .build()
         return try {
             NotificationManagerCompat.from(context).notify(id, notification)
@@ -148,6 +167,40 @@ object GuardNotificationHelper {
             Log.w("GuardNotification", "Unable to post admin notification", e)
             false
         }
+    }
+
+    fun cancelAdminNotification(context: Context, notificationId: String) {
+        val clean = notificationId.trim()
+        if (clean.isEmpty()) return
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(adminNotificationId(clean))
+        }
+        forgetAdminNotificationShown(context, clean)
+    }
+
+    fun reconcileAdminNotifications(context: Context, activeIds: Set<String>) {
+        val shown = readShownAdminIds(context)
+        if (shown.isEmpty()) return
+        shown.filter { it !in activeIds }.forEach { stale ->
+            runCatching {
+                NotificationManagerCompat.from(context).cancel(adminNotificationId(stale))
+            }
+        }
+        writeShownAdminIds(context, shown.filter { it in activeIds }.takeLast(MAX_SHOWN_IDS))
+    }
+
+    @Synchronized
+    private fun forgetAdminNotificationShown(context: Context, notificationId: String) {
+        writeShownAdminIds(context, readShownAdminIds(context).filter { it != notificationId })
+    }
+
+    @Synchronized
+    private fun writeShownAdminIds(context: Context, ids: List<String>) {
+        context.applicationContext
+            .getSharedPreferences(ADMIN_DEDUPE_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SHOWN_IDS, ids.joinToString("\n"))
+            .apply()
     }
 
     @Synchronized

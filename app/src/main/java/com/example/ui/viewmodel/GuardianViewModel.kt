@@ -22,7 +22,9 @@ import com.example.domain.IncidentDossier
 import com.example.domain.LocalActionPlan
 import com.example.domain.PdfReportExporter
 import com.example.guard.AdminInboxSeenStore
+import com.example.guard.AdminNotificationDeleteStore
 import com.example.guard.GuardActivityReporter
+import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardPushTokenRegistrar
 import com.example.guard.GuardTelemetryWorker
 import com.example.security.KeystoreCryptoManager
@@ -105,6 +107,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     private val adminInboxStore = AdminInboxSeenStore(application)
+    private val adminDeleteStore = AdminNotificationDeleteStore(application)
     private val _adminNotifications = MutableStateFlow<List<NotificationDto>>(emptyList())
     val adminNotifications: StateFlow<List<NotificationDto>> = _adminNotifications.asStateFlow()
     private val _adminInboxSeen = MutableStateFlow(adminInboxStore.seenIds())
@@ -154,9 +157,18 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             if (token.isBlank()) return@launch
             _adminInboxRefreshing.value = true
             _adminInboxError.value = null
+            val api = GuardianApiService.create(getApplication())
+            val bearer = "Bearer $token"
+            adminDeleteStore.pendingIds().forEach { pendingId ->
+                val deleteResult = runCatching { api.deleteNotification(bearer, pendingId) }
+                val response = deleteResult.getOrNull()
+                if (response != null && (response.isSuccessful || response.code() == 404)) {
+                    adminDeleteStore.remove(pendingId)
+                }
+            }
             val result = runCatching {
-                GuardianApiService.create(getApplication()).getNotifications(
-                    bearer = "Bearer $token",
+                api.getNotifications(
+                    bearer = bearer,
                     unreadOnly = false,
                     limit = 50,
                 )
@@ -167,11 +179,40 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                     _adminInboxError.value = "Couldn't load admin messages."
                     return@onSuccess
                 }
+                val pendingDeletes = adminDeleteStore.pendingIds()
                 val notifications = response.body()?.notifications.orEmpty()
                     .filter { it.kind.equals("admin", ignoreCase = true) }
+                    .filterNot { it.id in pendingDeletes }
                 _adminNotifications.value = notifications
             }.onFailure {
                 _adminInboxError.value = "Couldn't load admin messages."
+            }
+        }
+    }
+
+    fun deleteAdminNotification(notificationId: String) {
+        val clean = notificationId.trim()
+        if (clean.isEmpty()) return
+        adminDeleteStore.add(clean)
+        _adminNotifications.value = _adminNotifications.value.filterNot { it.id == clean }
+        GuardNotificationHelper.cancelAdminNotification(getApplication(), clean)
+        adminInboxStore.forget(listOf(clean))
+        _adminInboxSeen.value = adminInboxStore.seenIds()
+        viewModelScope.launch {
+            val token = repo.prefsFlow.first().accessToken
+            if (token.isBlank()) {
+                _adminInboxError.value = "Delete saved; it will retry when you're signed in."
+                return@launch
+            }
+            val result = runCatching {
+                GuardianApiService.create(getApplication())
+                    .deleteNotification("Bearer $token", clean)
+            }
+            val response = result.getOrNull()
+            if (response != null && (response.isSuccessful || response.code() == 404)) {
+                adminDeleteStore.remove(clean)
+            } else {
+                _adminInboxError.value = "Delete queued and will retry on refresh."
             }
         }
     }

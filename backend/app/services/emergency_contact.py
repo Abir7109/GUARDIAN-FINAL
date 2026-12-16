@@ -416,6 +416,12 @@ def _provider():
     return TwilioEmergencyProvider()
 
 
+async def send_plain_sms(phone: str, body: str) -> ProviderResult:
+    """Send an SMS without trusted-contact/emergency-alert context."""
+    provider = _provider()
+    return await provider.sms(None, None, phone, body)  # type: ignore[arg-type]
+
+
 def _alert_payload(alert: EmergencyContactAlert) -> dict[str, Any]:
     return {
         "id": alert.id,

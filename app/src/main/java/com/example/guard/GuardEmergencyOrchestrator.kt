@@ -31,6 +31,11 @@ object GuardEmergencyOrchestrator {
         val validSender = sender
             ?.takeIf { GuardSmsSender.isValidPhone(it) }
             ?.takeIf { !GuardSmsSender.isOwnNumber(context, it) }
+        val replyContext = notificationContext ?: GuardNotificationReplyStore.get()
+        val triggerSenderMasked = replyContext?.sender
+            ?.takeIf { it.isNotBlank() }
+            ?: sender?.takeIf { it.isNotBlank() }?.let { GuardSmsSender.maskPhone(it) }
+            ?: ""
 
         val incidentId = store.recentIncidentId() ?: run {
             try {
@@ -55,6 +60,10 @@ object GuardEmergencyOrchestrator {
                     longitude = location?.longitude,
                     accuracy = location?.accuracy,
                     locationConsent = location != null,
+                    triggerChannel = source.label,
+                    triggerSenderMasked = triggerSenderMasked,
+                    triggerSenderPhone = validSender,
+                    triggerPackage = replyContext?.packageName,
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Unable to create guard incident", e)
@@ -65,6 +74,19 @@ object GuardEmergencyOrchestrator {
         if (!incidentId.isNullOrBlank()) {
             store.setActiveIncident(incidentId)
             store.rememberRecentIncident(incidentId)
+            GuardTriggerContextStore(context).save(
+                GuardTriggerContext(
+                    incidentId = incidentId,
+                    channel = source.label,
+                    senderMasked = triggerSenderMasked,
+                    senderPhone = validSender.orEmpty(),
+                    packageName = replyContext?.packageName.orEmpty(),
+                    notificationKey = replyContext?.notificationKey.orEmpty(),
+                    hasReplyAction = replyContext?.replyAction != null,
+                    savedAtMillis = System.currentTimeMillis(),
+                ),
+            )
+            GdIntakeLinkWorker.enqueue(context, incidentId)
             GuardEventLogger.log(
                 context,
                 GuardEventLogger.Types.INCIDENT_CREATED,
@@ -84,7 +106,6 @@ object GuardEmergencyOrchestrator {
         }
 
         val replyText = GuardContactAlerter.buildMessage(source, device, location, incidentId)
-        val replyContext = notificationContext ?: GuardNotificationReplyStore.get()
         if (!incidentId.isNullOrBlank() && replyContext != null) {
             GuardNotificationReplyStore.rememberForIncident(incidentId, replyContext)
         }

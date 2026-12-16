@@ -160,6 +160,10 @@ class GuardianRepository(
         accuracy: Float?,
         locationConsent: Boolean,
         status: String = "active",
+        triggerChannel: String? = null,
+        triggerSenderMasked: String? = null,
+        triggerSenderPhone: String? = null,
+        triggerPackage: String? = null,
     ): String {
         val now = System.currentTimeMillis()
         val cleanImei = rawImei.filter { it.isDigit() }
@@ -217,6 +221,14 @@ class GuardianRepository(
                 put("latitude", latitude)
                 put("longitude", longitude)
             }
+            if (!triggerChannel.isNullOrBlank()) put("trigger_channel", triggerChannel)
+            if (!triggerSenderMasked.isNullOrBlank()) {
+                put("trigger_sender_masked", triggerSenderMasked)
+            }
+            if (!triggerSenderPhone.isNullOrBlank()) {
+                put("trigger_sender_phone", triggerSenderPhone)
+            }
+            if (!triggerPackage.isNullOrBlank()) put("trigger_package", triggerPackage)
         }
         db.syncOutboxDao().enqueue(
             SyncOutboxEntity(

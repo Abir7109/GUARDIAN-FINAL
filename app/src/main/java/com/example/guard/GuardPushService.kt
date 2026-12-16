@@ -28,8 +28,17 @@ class GuardPushService : FirebaseMessagingService() {
                         ?: message.notification?.body
                         ?: "You have a new message from the Guardian AI team.",
                     notificationId = data["notification_id"],
+                    batchId = data["batch_id"],
                 )
                 acknowledgeNotification(data["notification_id"])
+            }
+            "admin_notification_revoked" -> {
+                val notificationId = data["notification_id"].orEmpty()
+                if (notificationId.isNotBlank()) {
+                    GuardNotificationHelper.cancelAdminNotification(applicationContext, notificationId)
+                    AdminInboxSeenStore(applicationContext).forget(listOf(notificationId))
+                }
+                GuardTelemetryWorker.enqueue(applicationContext)
             }
             "guard_command" -> GuardTelemetryWorker.enqueue(applicationContext)
             else -> {
@@ -41,6 +50,7 @@ class GuardPushService : FirebaseMessagingService() {
                         title = title ?: "Guardian AI",
                         body = body ?: "New message from Guardian AI.",
                         notificationId = data["notification_id"],
+                        batchId = data["batch_id"],
                     )
                     acknowledgeNotification(data["notification_id"])
                 }

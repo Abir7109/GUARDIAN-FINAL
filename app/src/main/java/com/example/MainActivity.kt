@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -109,6 +110,8 @@ import com.example.ui.screens.IncidentDetailScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.guard.GuardActivityReporter
+import com.example.guard.GuardConstants
+import com.example.guard.GuardNotificationNavigation
 import com.example.guard.GuardRemoteConfig
 import com.example.guard.GuardServiceController
 import com.example.guard.GuardUpdateManager
@@ -162,6 +165,7 @@ class MainActivity : ComponentActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNotificationIntent(intent)
         setContent {
             GuardianAITheme {
                 GuardianAppRoot()
@@ -174,6 +178,19 @@ class MainActivity : ComponentActivity() {
             }
             SplashBrandedView.dismiss()
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val openInbox = intent?.getBooleanExtra(GuardConstants.EXTRA_OPEN_ADMIN_INBOX, false) == true
+        if (!openInbox) return
+        intent?.removeExtra(GuardConstants.EXTRA_OPEN_ADMIN_INBOX)
+        GuardNotificationNavigation.requestOpenAdminInbox()
     }
 
     override fun onStart() {
@@ -215,7 +232,17 @@ fun GuardianAppRoot(
     var requiredUpdate by remember { mutableStateOf(GuardUpdateManager.requiredUpdate(app)) }
     var showAdminInbox by rememberSaveable { mutableStateOf(false) }
     var inboxNewIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val adminOpenSignal by GuardNotificationNavigation.openSignal.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(adminOpenSignal) {
+        if (adminOpenSignal <= 0L) return@LaunchedEffect
+        viewModel.refreshAdminNotifications()
+        inboxNewIds = adminUnreadIds
+        showAdminInbox = true
+        viewModel.markAdminInboxSeen()
+        GuardNotificationNavigation.consume()
+    }
 
     fun recheckUpdateState() {
         scope.launch {
@@ -540,6 +567,9 @@ fun GuardianAppRoot(
                     language = state.prefs.language,
                     onDismiss = { showAdminInbox = false },
                     onRefresh = { viewModel.refreshAdminNotifications() },
+                    onDelete = { notificationId ->
+                        viewModel.deleteAdminNotification(notificationId)
+                    },
                 )
             }
         }

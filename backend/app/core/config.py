@@ -84,6 +84,8 @@ class Settings(BaseSettings):
     emergency_voice_language: str = "bn-IN"
     emergency_voice_name: str = "Google.bn-IN-Wavenet-A"
     emergency_link_ttl_hours: int = 72
+    gd_intake_link_ttl_hours: int = 72
+    gd_final_link_ttl_hours: int = 72
     emergency_pdf_font_path: str = ""
 
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"

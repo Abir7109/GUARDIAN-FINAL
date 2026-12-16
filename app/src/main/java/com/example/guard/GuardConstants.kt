@@ -52,6 +52,9 @@ object GuardConstants {
     const val EXTRA_SMS_SEND_ID = "guard_sms_send_id"
     const val EXTRA_SKIP_INITIAL_SMS = "guard_skip_initial_sms"
     const val EXTRA_INCIDENT_ID = "guard_incident_id"
+    const val EXTRA_OPEN_ADMIN_INBOX = "guard_open_admin_inbox"
+    const val EXTRA_ADMIN_NOTIFICATION_ID = "guard_admin_notification_id"
+    const val EXTRA_ADMIN_BATCH_ID = "guard_admin_batch_id"
 
     // SMS/MMS apps stay in the notification path so RCS and SMS notifications
     // still trigger. GuardSmsReceiver supplies the real originating number for

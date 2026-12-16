@@ -23,6 +23,13 @@ class AdminInboxSeenStore(context: Context) {
         prefs.edit().putString(KEY_SEEN, merged.joinToString("\n")).apply()
     }
 
+    fun forget(ids: Collection<String>) {
+        val removeIds = ids.filter { it.isNotBlank() }.toSet()
+        if (removeIds.isEmpty()) return
+        val remaining = seenIds().filterNot { it in removeIds }
+        prefs.edit().putString(KEY_SEEN, remaining.joinToString("\n")).apply()
+    }
+
     fun clear() {
         prefs.edit().remove(KEY_SEEN).apply()
     }

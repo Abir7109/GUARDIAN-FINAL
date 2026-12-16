@@ -20,7 +20,7 @@ import {
   Layers,
   Lock,
   LogOut,
-  Map,
+  Map as MapIcon,
   MapPin,
   Moon,
   Power,
@@ -56,11 +56,14 @@ import {
   CaseFileDetail,
   CaseFileListItem,
   DashboardResponse,
+  GdIntakeResponse,
+  GdIntakeSubmissionRow,
   GuardCommand,
   GuardCommandCreateResponse,
   KnowledgeDoc,
   LiveMapResponse,
   NotificationSendResult,
+  NotificationUnsendResult,
   REFRESH_STORAGE_KEY,
   TOKEN_STORAGE_KEY,
   UsageOverview,
@@ -247,6 +250,13 @@ export default function AdminDashboardPage() {
   const [appConfig, setAppConfig] = useState<AppConfigValues | null>(null);
   const [appUsage, setAppUsage] = useState<UsageOverview | null>(null);
   const [sentNotifications, setSentNotifications] = useState<AdminNotificationRow[]>([]);
+  const [gdIntake, setGdIntake] = useState<GdIntakeResponse>({ submissions: [], links: [] });
+  const [gdIntakeLoading, setGdIntakeLoading] = useState<boolean>(false);
+  const [gdIntakeError, setGdIntakeError] = useState<string>("");
+  const [gdIntakeNotice, setGdIntakeNotice] = useState<string>("");
+  const [selectedGdSubmission, setSelectedGdSubmission] =
+    useState<GdIntakeSubmissionRow | null>(null);
+  const [gdIntakeBusy, setGdIntakeBusy] = useState<string>("");
   const [appControlBusy, setAppControlBusy] = useState<string>("");
   const [appControlNotice, setAppControlNotice] = useState<string>("");
   const [appControlError, setAppControlError] = useState<string>("");
@@ -516,6 +526,28 @@ export default function AdminDashboardPage() {
     [role]
   );
 
+  const refreshGdIntake = useCallback(async (authToken: string) => {
+    if (!authToken) return;
+    setGdIntakeLoading(true);
+    setGdIntakeError("");
+    try {
+      const data = await apiFetch<GdIntakeResponse>(
+        "/admin/gd-intake?limit=100",
+        {},
+        authToken
+      );
+      setGdIntake(data);
+      setSelectedGdSubmission((current) => {
+        if (!current) return current;
+        return data.submissions.find((row) => row.id === current.id) || current;
+      });
+    } catch (err) {
+      setGdIntakeError(err instanceof Error ? err.message : "Failed to load GD intake");
+    } finally {
+      setGdIntakeLoading(false);
+    }
+  }, []);
+
   const loadAllData = useCallback(async (authToken: string) => {
     setLoading(true);
     setError("");
@@ -564,6 +596,12 @@ export default function AdminDashboardPage() {
       loadAllData(token);
     }
   }, [token, loadAllData]);
+
+  useEffect(() => {
+    if (token && tab === "gdintake") {
+      void refreshGdIntake(token);
+    }
+  }, [token, tab, refreshGdIntake]);
 
   useEffect(() => {
     if (!token) {
@@ -1175,6 +1213,134 @@ export default function AdminDashboardPage() {
     }
   }
 
+  async function unsendNotificationBatch(batchId: string, sampleTitle: string) {
+    if (!isAdmin || !batchId) return;
+    const confirmed = window.confirm(
+      `Unsend "${sampleTitle}"? This removes the message from every recipient's inbox and asks devices to clear the notification.`
+    );
+    if (!confirmed) return;
+    setAppControlBusy(`unsend:${batchId}`);
+    setAppControlError("");
+    setAppControlNotice("");
+    try {
+      const result = await apiFetch<NotificationUnsendResult>(
+        `/admin/notifications/batches/${encodeURIComponent(batchId)}/unsend`,
+        { method: "POST" },
+        token
+      );
+      const revokedAt = new Date().toISOString();
+      setSentNotifications((current) =>
+        current.map((row) =>
+          (row.batch_id || row.id) === batchId
+            ? { ...row, revoked_at: row.revoked_at || revokedAt }
+            : row
+        )
+      );
+      setAppControlNotice(
+        `Unsent for ${result.revoked} recipient${result.revoked === 1 ? "" : "s"}. ` +
+          `Push cleared ${result.push.sent}, failed ${result.push.failed}.`
+      );
+    } catch (err) {
+      setAppControlError(err instanceof Error ? err.message : "Failed to unsend notification");
+    } finally {
+      setAppControlBusy("");
+    }
+  }
+
+  async function loadGdSubmission(submissionId: string) {
+    if (!submissionId) return;
+    setGdIntakeBusy(`detail:${submissionId}`);
+    setGdIntakeError("");
+    try {
+      const detail = await apiFetch<GdIntakeSubmissionRow>(
+        `/admin/gd-intake/submissions/${encodeURIComponent(submissionId)}`,
+        {},
+        token
+      );
+      setSelectedGdSubmission(detail);
+    } catch (err) {
+      setGdIntakeError(err instanceof Error ? err.message : "Failed to load GD submission");
+    } finally {
+      setGdIntakeBusy("");
+    }
+  }
+
+  async function gdLinkAction(
+    linkId: string,
+    action: "resend" | "revoke",
+    submissionId: string
+  ) {
+    if (!linkId || !isAdmin) return;
+    setGdIntakeBusy(`${action}:${linkId}`);
+    setGdIntakeError("");
+    setGdIntakeNotice("");
+    try {
+      await apiFetch(
+        `/admin/gd-intake/links/${encodeURIComponent(linkId)}/${action}`,
+        { method: "POST" },
+        token
+      );
+      setGdIntakeNotice(action === "revoke" ? "Link revoked." : "Link resent.");
+      await refreshGdIntake(token);
+      await loadGdSubmission(submissionId);
+    } catch (err) {
+      setGdIntakeError(err instanceof Error ? err.message : `Failed to ${action} link`);
+    } finally {
+      setGdIntakeBusy("");
+    }
+  }
+
+  async function gdSubmissionAction(
+    submission: GdIntakeSubmissionRow,
+    action: "finalize" | "resend-final"
+  ) {
+    if (!isAdmin) return;
+    setGdIntakeBusy(`${action}:${submission.id}`);
+    setGdIntakeError("");
+    setGdIntakeNotice("");
+    try {
+      const updated = await apiFetch<GdIntakeSubmissionRow>(
+        `/admin/gd-intake/submissions/${encodeURIComponent(submission.id)}/${action}`,
+        { method: "POST" },
+        token
+      );
+      setSelectedGdSubmission(updated);
+      setGdIntakeNotice(
+        action === "finalize" ? "Finalization retried." : "Final PDF link resent by SMS."
+      );
+      await refreshGdIntake(token);
+    } catch (err) {
+      setGdIntakeError(
+        err instanceof Error ? err.message : `Failed to ${action} submission`
+      );
+    } finally {
+      setGdIntakeBusy("");
+    }
+  }
+
+  async function downloadGdAttachment(attachmentId: string, fileName: string) {
+    setGdIntakeError("");
+    try {
+      const base = process.env.NEXT_PUBLIC_API_BASE || "/api/backend";
+      const response = await fetch(
+        `${base}/admin/gd-intake/attachments/${encodeURIComponent(attachmentId)}`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }
+      );
+      if (!response.ok) throw new Error(`Download failed (${response.status})`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = fileName || "gd-attachment";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setGdIntakeError(err instanceof Error ? err.message : "Failed to download attachment");
+    }
+  }
+
   async function refreshLiveMap() {
     try {
       const live = await apiFetch<LiveMapResponse>("/admin/guard/live-map", {}, token);
@@ -1553,9 +1719,10 @@ export default function AdminDashboardPage() {
     { id: "command", label: "AI Command Center", icon: <BrainCircuit className="h-4 w-4" /> },
     { id: "incidents", label: "Incident Review", icon: <FileWarning className="h-4 w-4" /> },
     { id: "guard", label: "Guard Devices", icon: <Smartphone className="h-4 w-4" /> },
-    { id: "live", label: "Live Map", icon: <Map className="h-4 w-4" /> },
+    { id: "live", label: "Live Map", icon: <MapIcon className="h-4 w-4" /> },
     { id: "logs", label: "Tester Logs", icon: <ScrollText className="h-4 w-4" /> },
     { id: "casefiles", label: "Case Files", icon: <FileText className="h-4 w-4" /> },
+    { id: "gdintake", label: "GD Intake", icon: <FileText className="h-4 w-4" /> },
     { id: "users", label: "Users & Roles", icon: <Users className="h-4 w-4" /> },
     { id: "appcontrol", label: "App Control", icon: <Bell className="h-4 w-4" /> },
     { id: "knowledge", label: "Knowledge Base", icon: <BookOpen className="h-4 w-4" /> },
@@ -1564,6 +1731,51 @@ export default function AdminDashboardPage() {
   ];
   const primaryNav = navItems.slice(0, 6);
   const systemNav = navItems.slice(6);
+
+  const notificationGroups = (() => {
+    const groups = new Map<
+      string,
+      {
+        batchId: string;
+        title: string;
+        body: string;
+        recipients: number;
+        revoked: boolean;
+        latest: string;
+      }
+    >();
+    for (const row of sentNotifications) {
+      const batchId = row.batch_id || row.id;
+      const existing = groups.get(batchId);
+      if (existing) {
+        existing.recipients += 1;
+        existing.revoked = existing.revoked || Boolean(row.revoked_at);
+        const stamp = row.sent_at || row.created_at || "";
+        if (stamp > existing.latest) existing.latest = stamp;
+      } else {
+        groups.set(batchId, {
+          batchId,
+          title: row.title,
+          body: row.body,
+          recipients: 1,
+          revoked: Boolean(row.revoked_at),
+          latest: row.sent_at || row.created_at || "",
+        });
+      }
+    }
+    return Array.from(groups.values());
+  })();
+
+  const gdStatusClass = (status: string) => {
+    if (status === "finalized") return "bg-[#5F7562]/15 text-[#4E6351]";
+    if (status === "processing" || status === "submitted") {
+      return "bg-[#C9A227]/15 text-[#7A6418]";
+    }
+    if (status === "failed" || status === "revoked" || status === "expired") {
+      return "bg-[#B85C4A]/12 text-[#9B4636]";
+    }
+    return "bg-[#1F2421]/[0.05] text-[#5F6862]";
+  };
 
   return (
     <div className="relative flex min-h-screen overflow-hidden text-[#1F2421]">
@@ -3096,28 +3308,53 @@ export default function AdminDashboardPage() {
                     <p className="text-xs text-[#5F6862]">
                       Latest inbox items created from this dashboard.
                     </p>
-                    {sentNotifications.length === 0 ? (
+                    {notificationGroups.length === 0 ? (
                       <p className="mt-3 text-xs text-[#5F6862]">No admin messages sent yet.</p>
                     ) : (
                       <ul className="mt-3 divide-y divide-[#1F2421]/[0.06]">
-                        {sentNotifications.slice(0, 12).map((item) => (
-                          <li key={item.id} className="flex items-start justify-between gap-3 py-2.5">
+                        {notificationGroups.slice(0, 12).map((group) => (
+                          <li
+                            key={group.batchId}
+                            className="flex items-start justify-between gap-3 py-2.5"
+                          >
                             <div className="min-w-0">
-                              <p className="truncate text-xs font-medium">{item.title}</p>
+                              <p className="truncate text-xs font-medium">{group.title}</p>
                               <p className="truncate text-[10px] text-[#5F6862]">
-                                {item.user_email || item.user_id.slice(0, 8)}
-                                {item.target_device_id ? " · device target" : ""}
+                                {group.recipients} recipient
+                                {group.recipients === 1 ? "" : "s"} ·{" "}
+                                {group.latest
+                                  ? new Date(group.latest).toLocaleString()
+                                  : "just now"}
+                              </p>
+                              <p className="mt-0.5 truncate text-[10px] text-[#78817B]">
+                                {group.body}
                               </p>
                             </div>
-                            <span
-                              className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium ${
-                                item.is_read
-                                  ? "bg-[#1F2421]/[0.05] text-[#5F6862]"
-                                  : "bg-[#5F7562]/15 text-[#4E6351]"
-                              }`}
-                            >
-                              {item.is_read ? "delivered" : "pending"}
-                            </span>
+                            <div className="flex shrink-0 flex-col items-end gap-1.5">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${
+                                  group.revoked
+                                    ? "bg-[#B85C4A]/12 text-[#9B4636]"
+                                    : "bg-[#5F7562]/15 text-[#4E6351]"
+                                }`}
+                              >
+                                {group.revoked ? "unsent" : "active"}
+                              </span>
+                              {isAdmin && !group.revoked && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    unsendNotificationBatch(group.batchId, group.title)
+                                  }
+                                  disabled={appControlBusy === `unsend:${group.batchId}`}
+                                  className="rounded-md border border-[#B85C4A]/30 px-1.5 py-0.5 text-[9px] font-semibold text-[#9B4636] hover:bg-[#B85C4A]/10 disabled:opacity-50"
+                                >
+                                  {appControlBusy === `unsend:${group.batchId}`
+                                    ? "Unsending..."
+                                    : "Unsend"}
+                                </button>
+                              )}
+                            </div>
                           </li>
                         ))}
                       </ul>
@@ -3127,6 +3364,351 @@ export default function AdminDashboardPage() {
                 )}
               </>
             )}
+          </div>
+        )}
+
+        {tab === "gdintake" && (
+          <div className="space-y-5">
+            {gdIntakeNotice && (
+              <div className="rounded-xl border border-[#5F7562]/30 bg-[#5F7562]/10 px-4 py-2.5 text-xs text-[#4E6351]">
+                {gdIntakeNotice}
+              </div>
+            )}
+            {gdIntakeError && (
+              <div className="rounded-xl border border-[#B85C4A]/30 bg-[#B85C4A]/10 px-4 py-2.5 text-xs text-[#9B4636]">
+                {gdIntakeError}
+              </div>
+            )}
+            <div className="panel flex flex-wrap items-center justify-between gap-3 p-4">
+              <div>
+                <h2 className="text-sm font-semibold">GD intake</h2>
+                <p className="text-xs text-[#5F6862]">
+                  Reporter submissions, secure links, AI draft finalization, and SMS delivery.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => refreshGdIntake(token)}
+                disabled={gdIntakeLoading}
+                className="flex items-center gap-1.5 rounded-lg bg-[#5F7562] px-3 py-2 text-[11px] font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${gdIntakeLoading ? "animate-spin" : ""}`} />
+                Refresh
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[
+                {
+                  label: "Submissions",
+                  value: gdIntake.submissions.length,
+                  hint: "Reporter forms received",
+                },
+                {
+                  label: "Awaiting reporter",
+                  value: gdIntake.links.filter((link) =>
+                    ["created", "awaiting_chat", "link_sent", "opened"].includes(link.status)
+                  ).length,
+                  hint: "Open secure links",
+                },
+                {
+                  label: "Finalized",
+                  value: gdIntake.submissions.filter((row) => row.status === "finalized").length,
+                  hint: "Draft PDFs ready",
+                },
+              ].map((card) => (
+                <div key={card.label} className="panel p-4">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#78817B]">
+                    {card.label}
+                  </p>
+                  <p className="mt-1 text-2xl font-semibold text-[#2C322E]">{card.value}</p>
+                  <p className="text-[10px] text-[#78817B]">{card.hint}</p>
+                </div>
+              ))}
+            </div>
+
+            <div className="grid items-start gap-5 xl:grid-cols-[1.05fr_1fr]">
+              <div className="panel p-4">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.1em] text-[#78817B]">
+                  Submissions
+                </h3>
+                {gdIntake.submissions.length === 0 ? (
+                  <p className="mt-3 text-xs text-[#5F6862]">
+                    No GD intake submissions yet. A lockdown trigger creates the secure link.
+                  </p>
+                ) : (
+                  <ul className="mt-3 divide-y divide-[#1F2421]/[0.06]">
+                    {gdIntake.submissions.map((row) => (
+                      <li key={row.id}>
+                        <button
+                          type="button"
+                          onClick={() => loadGdSubmission(row.id)}
+                          className={`flex w-full items-start justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition hover:bg-white/70 ${
+                            selectedGdSubmission?.id === row.id ? "bg-white/80" : ""
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-medium">
+                              {row.reporter_name || "Unknown reporter"} ·{" "}
+                              {row.device_brand || "Device"}{" "}
+                              {row.device_model || ""}
+                            </p>
+                            <p className="truncate text-[10px] text-[#5F6862]">
+                              {row.district || "District?"} · {row.thana || "Thana?"} ·{" "}
+                              {row.submitted_at
+                                ? formatAuditTime(row.submitted_at)
+                                : "not submitted"}
+                            </p>
+                            <p className="truncate text-[10px] text-[#78817B]">
+                              IMEI {row.imei_masked || "missing"} ·{" "}
+                              {row.attachments.length} attachment
+                              {row.attachments.length === 1 ? "" : "s"}
+                            </p>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium ${gdStatusClass(
+                              row.status
+                            )}`}
+                          >
+                            {row.status}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="panel p-4">
+                {!selectedGdSubmission ? (
+                  <div className="py-10 text-center">
+                    <FileText className="mx-auto h-8 w-8 text-[#78817B]" />
+                    <p className="mt-2 text-xs font-medium">Select a submission</p>
+                    <p className="mt-1 text-[10px] text-[#78817B]">
+                      Review reporter details, links, attachments, and finalization state.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold">
+                          {selectedGdSubmission.reporter_name || "Unknown reporter"}
+                        </h3>
+                        <p className="text-[10px] text-[#5F6862]">
+                          Incident {selectedGdSubmission.incident_id.slice(0, 8)} ·{" "}
+                          {selectedGdSubmission.reporter_phone_masked || "phone hidden"}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium ${gdStatusClass(
+                          selectedGdSubmission.status
+                        )}`}
+                      >
+                        {selectedGdSubmission.status}
+                      </span>
+                    </div>
+
+                    {selectedGdSubmission.processing_error && (
+                      <p className="rounded-lg border border-[#B85C4A]/25 bg-[#B85C4A]/10 px-3 py-2 text-[10px] text-[#9B4636]">
+                        {selectedGdSubmission.processing_error}
+                      </p>
+                    )}
+
+                    <dl className="grid grid-cols-2 gap-2 text-[10px]">
+                      <div>
+                        <dt className="text-[#78817B]">IMEI</dt>
+                        <dd className="font-medium">{selectedGdSubmission.imei_masked || "—"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#78817B]">NID</dt>
+                        <dd className="font-medium">
+                          {selectedGdSubmission.nid_present ? "provided" : "not provided"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#78817B]">Occurred</dt>
+                        <dd className="font-medium">
+                          {selectedGdSubmission.occurred_at
+                            ? formatAuditTime(selectedGdSubmission.occurred_at)
+                            : "—"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#78817B]">Location</dt>
+                        <dd className="font-medium">
+                          {selectedGdSubmission.location_label || "—"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#78817B]">Already filed GD</dt>
+                        <dd className="font-medium">
+                          {selectedGdSubmission.already_filed_gd
+                            ? selectedGdSubmission.gd_number || "yes"
+                            : "no"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#78817B]">Final link expires</dt>
+                        <dd className="font-medium">
+                          {selectedGdSubmission.final_expires_at
+                            ? formatAuditTime(selectedGdSubmission.final_expires_at)
+                            : "—"}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {selectedGdSubmission.narrative && (
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#78817B]">
+                          Narrative
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap rounded-lg bg-white/70 px-3 py-2 text-[11px] text-[#3C433E]">
+                          {selectedGdSubmission.narrative}
+                        </p>
+                      </div>
+                    )}
+
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#78817B]">
+                        Secure links
+                      </p>
+                      <ul className="mt-1.5 space-y-1.5">
+                        {selectedGdSubmission.links.map((link) => (
+                          <li
+                            key={link.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/70 px-2.5 py-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[10px] font-medium">
+                                {link.channel} · {link.recipient_kind} ·{" "}
+                                {link.recipient_masked || "hidden"}
+                              </p>
+                              <p className="text-[9px] text-[#78817B]">
+                                {link.status}
+                                {link.delivery_via ? ` · ${link.delivery_via}` : ""}
+                                {link.expires_at
+                                  ? ` · expires ${formatAuditTime(link.expires_at)}`
+                                  : ""}
+                              </p>
+                            </div>
+                            <div className="flex gap-1">
+                              {isAdmin &&
+                                !["submitted", "processing", "finalized", "revoked"].includes(
+                                  link.status
+                                ) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    gdLinkAction(link.id, "resend", selectedGdSubmission.id)
+                                  }
+                                  disabled={gdIntakeBusy === `resend:${link.id}`}
+                                  className="rounded border border-[#5F7562]/30 px-1.5 py-0.5 text-[9px] font-semibold text-[#4E6351] hover:bg-[#5F7562]/10 disabled:opacity-50"
+                                >
+                                  Resend
+                                </button>
+                              )}
+                              {isAdmin && link.status !== "revoked" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    gdLinkAction(link.id, "revoke", selectedGdSubmission.id)
+                                  }
+                                  disabled={gdIntakeBusy === `revoke:${link.id}`}
+                                  className="rounded border border-[#B85C4A]/30 px-1.5 py-0.5 text-[9px] font-semibold text-[#9B4636] hover:bg-[#B85C4A]/10 disabled:opacity-50"
+                                >
+                                  Revoke
+                                </button>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#78817B]">
+                        Attachments
+                      </p>
+                      {selectedGdSubmission.attachments.length === 0 ? (
+                        <p className="mt-1 text-[10px] text-[#78817B]">No attachments.</p>
+                      ) : (
+                        <ul className="mt-1.5 space-y-1">
+                          {selectedGdSubmission.attachments.map((attachment) => (
+                            <li
+                              key={attachment.id}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-white/70 px-2.5 py-1.5"
+                            >
+                              <span className="min-w-0 truncate text-[10px]">
+                                {attachment.file_name} ·{" "}
+                                {(attachment.size_bytes / 1024).toFixed(0)} KB
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadGdAttachment(attachment.id, attachment.file_name)
+                                }
+                                className="shrink-0 rounded border border-[#5F7562]/30 px-1.5 py-0.5 text-[9px] font-semibold text-[#4E6351] hover:bg-[#5F7562]/10"
+                              >
+                                Download
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {selectedGdSubmission.messages.length > 0 && (
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[#78817B]">
+                          SMS / delivery log
+                        </p>
+                        <ul className="mt-1.5 space-y-1 text-[10px] text-[#5F6862]">
+                          {selectedGdSubmission.messages.map((message) => (
+                            <li key={message.id}>
+                              {message.kind} · {message.status}
+                              {message.provider ? ` · ${message.provider}` : ""}
+                              {message.error ? ` · ${message.error}` : ""}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {isAdmin && (
+                      <div className="flex flex-wrap gap-2 border-t border-[#1F2421]/[0.06] pt-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            gdSubmissionAction(selectedGdSubmission, "finalize")
+                          }
+                          disabled={gdIntakeBusy === `finalize:${selectedGdSubmission.id}`}
+                          className="rounded-lg bg-[#5F7562] px-3 py-1.5 text-[10px] font-semibold text-[#FAFBF9] hover:brightness-105 disabled:opacity-50"
+                        >
+                          {gdIntakeBusy === `finalize:${selectedGdSubmission.id}`
+                            ? "Finalizing..."
+                            : "Retry finalize"}
+                        </button>
+                        {selectedGdSubmission.status === "finalized" && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              gdSubmissionAction(selectedGdSubmission, "resend-final")
+                            }
+                            disabled={
+                              gdIntakeBusy === `resend-final:${selectedGdSubmission.id}`
+                            }
+                            className="rounded-lg border border-[#5F7562]/40 px-3 py-1.5 text-[10px] font-semibold text-[#4E6351] hover:bg-[#5F7562]/10 disabled:opacity-50"
+                          >
+                            Resend final SMS
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         )}
 

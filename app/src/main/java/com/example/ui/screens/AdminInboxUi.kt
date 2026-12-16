@@ -43,9 +43,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -59,7 +61,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -194,8 +198,10 @@ fun AdminInboxSheet(
     language: String,
     onDismiss: () -> Unit,
     onRefresh: () -> Unit,
+    onDelete: (String) -> Unit,
 ) {
     val bn = language == "bn"
+    var pendingDelete by remember { mutableStateOf<NotificationDto?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val refreshSpin = rememberInfiniteTransition(label = "admin_inbox_refresh")
     val spin by refreshSpin.animateFloat(
@@ -304,11 +310,41 @@ fun AdminInboxSheet(
                             notifications = notifications,
                             newIds = newIds,
                             isRefreshing = isRefreshing,
+                            onDeleteRequest = { pendingDelete = it },
                         )
                     }
                 }
             }
         }
+    }
+
+    val deleteTarget = pendingDelete
+    if (deleteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(if (bn) "বার্তাটি মুছবেন?" else "Delete this message?") },
+            text = {
+                Text(
+                    if (bn) "এটি আপনার ইনবক্স থেকে সরে যাবে এবং আর দেখানো হবে না।"
+                    else "It will be removed from your inbox and won't be shown again.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDelete = null
+                        onDelete(deleteTarget.id)
+                    },
+                ) {
+                    Text(if (bn) "মুছুন" else "Delete", color = WarmCoral)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(if (bn) "বাতিল" else "Cancel", color = SoftCharcoal)
+                }
+            },
+        )
     }
 }
 
@@ -426,6 +462,7 @@ private fun InboxMessageList(
     notifications: List<NotificationDto>,
     newIds: Set<String>,
     isRefreshing: Boolean,
+    onDeleteRequest: (NotificationDto) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier
@@ -448,6 +485,7 @@ private fun InboxMessageList(
             AdminInboxMessageRow(
                 notification = notification,
                 isNew = notification.id in newIds,
+                onDeleteRequest = { onDeleteRequest(notification) },
             )
         }
     }
@@ -457,6 +495,7 @@ private fun InboxMessageList(
 private fun AdminInboxMessageRow(
     notification: NotificationDto,
     isNew: Boolean,
+    onDeleteRequest: () -> Unit,
 ) {
     Surface(
         modifier = Modifier
@@ -534,6 +573,19 @@ private fun AdminInboxMessageRow(
                         color = TextMuted,
                     )
                 }
+            }
+            IconButton(
+                onClick = onDeleteRequest,
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("admin_inbox_delete_${notification.id}"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "Delete admin message",
+                    tint = TextMuted,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

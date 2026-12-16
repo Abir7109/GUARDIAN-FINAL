@@ -95,17 +95,25 @@ class GuardTelemetryWorker(
 
             if (GuardRemoteConfig.current(applicationContext).adminMessagesEnabled) {
                 runCatching {
-                    val inbox = api.getNotifications(bearer, unreadOnly = true, limit = 20)
+                    val inbox = api.getNotifications(bearer, unreadOnly = false, limit = 200)
                     if (inbox.isSuccessful) {
-                        inbox.body()?.notifications.orEmpty().forEach { notification ->
+                        val notifications = inbox.body()?.notifications.orEmpty()
+                            .filter { it.kind.equals("admin", ignoreCase = true) }
+                        val unread = notifications.filter { !it.isRead }
+                        unread.forEach { notification ->
                             GuardNotificationHelper.showAdminNotification(
                                 applicationContext,
                                 notification.title,
                                 notification.body,
                                 notification.id,
+                                notification.batchId,
                             )
                             runCatching { api.markNotificationRead(bearer, notification.id) }
                         }
+                        GuardNotificationHelper.reconcileAdminNotifications(
+                            applicationContext,
+                            notifications.map { it.id }.toSet(),
+                        )
                     }
                 }
             }

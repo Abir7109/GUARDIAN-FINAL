@@ -267,6 +267,9 @@ data class NotificationDto(
     val data: Map<String, String> = emptyMap(),
     @Json(name = "is_read") val isRead: Boolean = false,
     @Json(name = "target_device_id") val targetDeviceId: String? = null,
+    @Json(name = "batch_id") val batchId: String? = null,
+    @Json(name = "revoked_at") val revokedAt: String? = null,
+    @Json(name = "deleted_by_user_at") val deletedByUserAt: String? = null,
     @Json(name = "sent_at") val sentAt: String? = null,
     @Json(name = "created_at") val createdAt: String? = null,
 )
@@ -275,6 +278,55 @@ data class NotificationDto(
 data class NotificationsRes(
     val notifications: List<NotificationDto> = emptyList(),
     @Json(name = "server_time") val serverTime: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GdIntakeLinkReq(
+    @Json(name = "incident_id") val incidentId: String? = null,
+    @Json(name = "client_incident_id") val clientIncidentId: String? = null,
+    @Json(name = "trigger_channel") val triggerChannel: String? = null,
+    @Json(name = "trigger_sender_masked") val triggerSenderMasked: String? = null,
+    @Json(name = "trigger_sender_phone") val triggerSenderPhone: String? = null,
+    @Json(name = "trigger_package") val triggerPackage: String? = null,
+    @Json(name = "chat_available") val chatAvailable: Boolean = true,
+)
+
+@JsonClass(generateAdapter = true)
+data class GdIntakeLinkDto(
+    val id: String,
+    @Json(name = "incident_id") val incidentId: String? = null,
+    val status: String? = null,
+    @Json(name = "recipient_kind") val recipientKind: String? = null,
+    @Json(name = "recipient_masked") val recipientMasked: String? = null,
+    @Json(name = "delivery_via") val deliveryVia: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GdIntakeLinkRes(
+    val link: GdIntakeLinkDto,
+    val token: String? = null,
+    @Json(name = "intake_url") val intakeUrl: String? = null,
+    val created: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class GdIntakeDeliveryReq(
+    val success: Boolean,
+    @Json(name = "message_id") val messageId: String? = null,
+    val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GdSmsFallbackRes(
+    val ok: Boolean = false,
+    val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class GdIntakeDeliveryRes(
+    val link: GdIntakeLinkDto,
+    val status: String? = null,
+    @Json(name = "sms_fallback") val smsFallback: GdSmsFallbackRes? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -648,6 +700,25 @@ interface GuardianApiService {
         @Header("Authorization") bearer: String,
         @Path("notificationId") notificationId: String,
     ): Response<Map<String, Any>>
+
+    @DELETE("api/v1/notifications/{notificationId}")
+    suspend fun deleteNotification(
+        @Header("Authorization") bearer: String,
+        @Path("notificationId") notificationId: String,
+    ): Response<Map<String, Any>>
+
+    @POST("api/v1/guard/gd-intake/links")
+    suspend fun createGdIntakeLink(
+        @Header("Authorization") bearer: String,
+        @Body req: GdIntakeLinkReq,
+    ): Response<GdIntakeLinkRes>
+
+    @POST("api/v1/guard/gd-intake/links/{linkId}/delivery")
+    suspend fun reportGdIntakeDelivery(
+        @Header("Authorization") bearer: String,
+        @Path("linkId") linkId: String,
+        @Body req: GdIntakeDeliveryReq,
+    ): Response<GdIntakeDeliveryRes>
 
     @POST("api/v1/app/activity")
     suspend fun sendAppActivity(

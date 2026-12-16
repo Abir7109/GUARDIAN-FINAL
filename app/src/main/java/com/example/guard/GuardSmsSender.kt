@@ -42,6 +42,12 @@ object GuardSmsSender {
 
     fun isValidPhone(number: String): Boolean = number.matches(Regex("^\\+?[0-9]{7,15}$"))
 
+    fun maskPhone(number: String): String {
+        val digits = number.filter(Char::isDigit)
+        if (digits.length < 4) return "****"
+        return "*".repeat(digits.length - 4) + digits.takeLast(4)
+    }
+
     fun sameNumber(first: String, second: String): Boolean {
         val left = comparableDigits(first)
         val right = comparableDigits(second)

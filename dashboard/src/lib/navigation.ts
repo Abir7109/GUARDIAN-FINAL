@@ -6,6 +6,7 @@ export type TabId =
   | "live"
   | "logs"
   | "casefiles"
+  | "gdintake"
   | "users"
   | "appcontrol"
   | "knowledge"

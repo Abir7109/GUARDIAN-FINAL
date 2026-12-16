@@ -177,8 +177,95 @@ export interface AdminNotificationRow {
   title: string;
   body: string;
   is_read: boolean;
+  batch_id?: string | null;
+  revoked_at?: string | null;
+  deleted_by_user_at?: string | null;
   sent_at?: string | null;
   created_at?: string | null;
+}
+
+export interface NotificationUnsendResult {
+  batch_id: string;
+  revoked: number;
+  push: {
+    sent: number;
+    failed: number;
+    skipped: number;
+    invalid_tokens: number;
+  };
+}
+
+export interface GdIntakeLinkRow {
+  id: string;
+  incident_id: string;
+  user_id: string;
+  report_draft_id?: string | null;
+  channel: string;
+  recipient_kind: string;
+  recipient_masked?: string | null;
+  delivery_via?: string | null;
+  status: string;
+  expires_at?: string | null;
+  opened_at?: string | null;
+  revoked_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface GdIntakeAttachmentRow {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256?: string | null;
+  kind: string;
+  created_at?: string | null;
+}
+
+export interface GdIntakeMessageRow {
+  id: string;
+  kind: string;
+  status: string;
+  recipient_masked?: string | null;
+  provider?: string | null;
+  error?: string | null;
+  created_at?: string | null;
+}
+
+export interface GdIntakeSubmissionRow {
+  id: string;
+  link_id: string;
+  incident_id: string;
+  reporter_name?: string | null;
+  reporter_phone_masked?: string | null;
+  imei_masked?: string | null;
+  device_brand?: string | null;
+  device_model?: string | null;
+  occurred_at?: string | null;
+  location_label?: string | null;
+  thana?: string | null;
+  district?: string | null;
+  narrative?: string | null;
+  nid_present: boolean;
+  already_filed_gd: boolean;
+  gd_number?: string | null;
+  gd_date?: string | null;
+  gd_thana?: string | null;
+  notes?: string | null;
+  status: string;
+  processing_error?: string | null;
+  final_report_draft_id?: string | null;
+  final_expires_at?: string | null;
+  submitted_at?: string | null;
+  processed_at?: string | null;
+  links: GdIntakeLinkRow[];
+  attachments: GdIntakeAttachmentRow[];
+  messages: GdIntakeMessageRow[];
+}
+
+export interface GdIntakeResponse {
+  submissions: GdIntakeSubmissionRow[];
+  links: GdIntakeLinkRow[];
 }
 
 export interface NotificationSendResult {

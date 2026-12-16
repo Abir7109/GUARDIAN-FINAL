@@ -100,6 +100,11 @@ class Incident(Base):
     device_model: Mapped[Optional[str]] = mapped_column(String(120))
     imei_encrypted: Mapped[Optional[str]] = mapped_column(Text)
     imei_last4: Mapped[Optional[str]] = mapped_column(String(4))
+    trigger_channel: Mapped[Optional[str]] = mapped_column(String(32))
+    trigger_sender_encrypted: Mapped[Optional[str]] = mapped_column(Text)
+    trigger_sender_masked: Mapped[Optional[str]] = mapped_column(String(120))
+    trigger_sender_phone_encrypted: Mapped[Optional[str]] = mapped_column(Text)
+    trigger_package: Mapped[Optional[str]] = mapped_column(String(120))
     ai_summary: Mapped[Optional[str]] = mapped_column(Text)
     missing_fields: Mapped[list] = mapped_column(JSON, default=list)
     review_status: Mapped[str] = mapped_column(String(48), default="not_submitted")
@@ -412,7 +417,124 @@ class Notification(Base):
     kind: Mapped[str] = mapped_column(String(32), default="admin", index=True)
     data_json: Mapped[dict] = mapped_column(JSON, default=dict)
     target_device_id: Mapped[Optional[str]] = mapped_column(String(36), index=True)
+    batch_id: Mapped[Optional[str]] = mapped_column(String(36), index=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    revoked_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
+    deleted_by_user_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GdIntakeLink(Base):
+    __tablename__ = "gd_intake_links"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    incident_id: Mapped[str] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    report_draft_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("report_drafts.id", ondelete="SET NULL"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    token_encrypted: Mapped[Optional[str]] = mapped_column(Text)
+    channel: Mapped[str] = mapped_column(String(32), default="sms", nullable=False)
+    recipient_kind: Mapped[str] = mapped_column(String(32), default="none", nullable=False)
+    recipient_masked: Mapped[Optional[str]] = mapped_column(String(120))
+    recipient_phone_encrypted: Mapped[Optional[str]] = mapped_column(Text)
+    delivery_via: Mapped[Optional[str]] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(32), default="created", index=True, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    opened_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class GdIntakeSubmission(Base):
+    __tablename__ = "gd_intake_submissions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    link_id: Mapped[str] = mapped_column(
+        ForeignKey("gd_intake_links.id", ondelete="CASCADE"), unique=True, index=True, nullable=False
+    )
+    incident_id: Mapped[str] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    reporter_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    reporter_phone_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    reporter_phone_masked: Mapped[str] = mapped_column(String(64), nullable=False)
+    imei_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    imei_last4: Mapped[str] = mapped_column(String(4), nullable=False)
+    device_brand: Mapped[Optional[str]] = mapped_column(String(80))
+    device_model: Mapped[Optional[str]] = mapped_column(String(120))
+    occurred_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    location_label: Mapped[Optional[str]] = mapped_column(String(255))
+    thana: Mapped[Optional[str]] = mapped_column(String(120))
+    district: Mapped[Optional[str]] = mapped_column(String(120))
+    narrative: Mapped[Optional[str]] = mapped_column(Text)
+    nid_encrypted: Mapped[Optional[str]] = mapped_column(Text)
+    already_filed_gd: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    gd_number: Mapped[Optional[str]] = mapped_column(String(120))
+    gd_date: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    gd_thana: Mapped[Optional[str]] = mapped_column(String(120))
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+    structured_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(32), default="submitted", index=True, nullable=False)
+    final_report_draft_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("report_drafts.id", ondelete="SET NULL"), index=True
+    )
+    final_token_hash: Mapped[Optional[str]] = mapped_column(String(64), unique=True, index=True)
+    final_token_encrypted: Mapped[Optional[str]] = mapped_column(Text)
+    final_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    processing_error: Mapped[Optional[str]] = mapped_column(Text)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class GdIntakeAttachment(Base):
+    __tablename__ = "gd_intake_attachments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("gd_intake_submissions.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    incident_id: Mapped[str] = mapped_column(
+        ForeignKey("incidents.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(32), default="other", nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GdIntakeMessage(Base):
+    __tablename__ = "gd_intake_messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    link_id: Mapped[str] = mapped_column(
+        ForeignKey("gd_intake_links.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    submission_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("gd_intake_submissions.id", ondelete="SET NULL"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    recipient_masked: Mapped[Optional[str]] = mapped_column(String(120))
+    provider: Mapped[Optional[str]] = mapped_column(String(32))
+    provider_message_id: Mapped[Optional[str]] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(32), default="failed", nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

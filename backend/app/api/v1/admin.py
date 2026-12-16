@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -2627,6 +2628,11 @@ def list_admin_notifications(
             "title": row.title,
             "body": row.body,
             "is_read": row.is_read,
+            "batch_id": row.batch_id or row.id,
+            "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+            "deleted_by_user_at": (
+                row.deleted_by_user_at.isoformat() if row.deleted_by_user_at else None
+            ),
             "sent_at": row.sent_at.isoformat() if row.sent_at else None,
             "created_at": row.created_at.isoformat() if row.created_at else None,
         }
@@ -2674,6 +2680,7 @@ def send_admin_notification(
         recipients = [target_user]
 
     notifications: list[Notification] = []
+    batch_id = str(uuid.uuid4())
     for recipient in recipients:
         row = Notification(
             user_id=recipient.id,
@@ -2682,6 +2689,7 @@ def send_admin_notification(
             kind="admin",
             data_json=body.data,
             target_device_id=target_device.id if target_device else None,
+            batch_id=batch_id,
             sent_at=now,
         )
         db.add(row)
@@ -2773,6 +2781,87 @@ def send_admin_notification(
         "push": push_totals,
         "push_enabled": push_enabled,
         "fcm_configured": push_service.is_configured(),
+    }
+
+
+@router.post("/notifications/batches/{batch_id}/unsend")
+def unsend_admin_notification_batch(
+    batch_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    if not batch_id or len(batch_id) > 64:
+        raise HTTPException(status_code=400, detail="Invalid batch id")
+    rows = (
+        db.query(Notification)
+        .filter(
+            Notification.kind == "admin",
+            (Notification.batch_id == batch_id) | (Notification.id == batch_id),
+        )
+        .all()
+    )
+    if not rows:
+        raise HTTPException(status_code=404, detail="Notification batch not found")
+
+    now = datetime.now(timezone.utc)
+    newly_revoked = [row for row in rows if row.revoked_at is None]
+    for row in newly_revoked:
+        row.revoked_at = now
+        row.revoked_by_user_id = admin.id
+
+    push_totals = {"sent": 0, "failed": 0, "skipped": 0, "invalid_tokens": 0}
+    tokens_by_user: dict[str, set[str]] = {}
+    for row in newly_revoked:
+        tokens_by_user.setdefault(row.user_id, set())
+    if tokens_by_user:
+        devices = (
+            db.query(GuardDevice)
+            .filter(
+                GuardDevice.user_id.in_(list(tokens_by_user.keys())),
+                GuardDevice.fcm_token.isnot(None),
+            )
+            .all()
+        )
+        for device in devices:
+            token = (device.fcm_token or "").strip()
+            if token:
+                tokens_by_user.setdefault(device.user_id, set()).add(token)
+        for row in newly_revoked:
+            tokens = tokens_by_user.get(row.user_id) or set()
+            if not tokens:
+                push_totals["skipped"] += 1
+                continue
+            result = push_service.send_to_tokens(
+                tokens,
+                title=None,
+                body=None,
+                data={
+                    "type": "admin_notification_revoked",
+                    "notification_id": row.id,
+                    "batch_id": row.batch_id or row.id,
+                },
+                high_priority=True,
+            )
+            push_totals["sent"] += result.sent
+            push_totals["failed"] += result.failed
+            push_totals["skipped"] += int(result.get("skipped", 0))
+            push_totals["invalid_tokens"] += len(result.invalid_tokens)
+
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.notification_batch_unsent",
+        resource_type="notification",
+        resource_id=batch_id,
+        details={"revoked": len(newly_revoked), "push": push_totals},
+    )
+    db.commit()
+    return {
+        "batch_id": batch_id,
+        "revoked": len(newly_revoked),
+        "already_revoked": len(rows) - len(newly_revoked),
+        "push": push_totals,
     }
 
 

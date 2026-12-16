@@ -216,7 +216,11 @@ def list_notifications(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Notification).filter(Notification.user_id == user.id)
+    query = db.query(Notification).filter(
+        Notification.user_id == user.id,
+        Notification.deleted_by_user_at.is_(None),
+        Notification.revoked_at.is_(None),
+    )
     if unread_only:
         query = query.filter(Notification.is_read.is_(False))
     aware_after = _as_utc(after)
@@ -233,6 +237,7 @@ def list_notifications(
                 "data": row.data_json or {},
                 "is_read": row.is_read,
                 "target_device_id": row.target_device_id,
+                "batch_id": row.batch_id or row.id,
                 "sent_at": _iso(row.sent_at),
                 "created_at": _iso(row.created_at),
             }
@@ -250,7 +255,12 @@ def mark_notification_read(
 ):
     row = (
         db.query(Notification)
-        .filter(Notification.id == notification_id, Notification.user_id == user.id)
+        .filter(
+            Notification.id == notification_id,
+            Notification.user_id == user.id,
+            Notification.deleted_by_user_at.is_(None),
+            Notification.revoked_at.is_(None),
+        )
         .first()
     )
     if row is None:
@@ -260,6 +270,43 @@ def mark_notification_read(
     return {"id": row.id, "is_read": True}
 
 
+@router.delete("/notifications/{notification_id}")
+def delete_notification(
+    notification_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    row = (
+        db.query(Notification)
+        .filter(
+            Notification.id == notification_id,
+            Notification.user_id == user.id,
+            Notification.deleted_by_user_at.is_(None),
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    row.deleted_by_user_at = _utcnow()
+    if row.is_read is False:
+        row.is_read = True
+    record_audit(
+        db,
+        actor_user_id=user.id,
+        actor_role=user.role,
+        action="notification.deleted_by_user",
+        resource_type="notification",
+        resource_id=row.id,
+        details={"batch_id": row.batch_id or row.id, "kind": row.kind},
+    )
+    db.commit()
+    return {
+        "id": row.id,
+        "deleted": True,
+        "batch_id": row.batch_id or row.id,
+    }
+
+
 @router.post("/notifications/read-all")
 def mark_all_notifications_read(
     user: User = Depends(get_current_user),
@@ -267,7 +314,12 @@ def mark_all_notifications_read(
 ):
     updated = (
         db.query(Notification)
-        .filter(Notification.user_id == user.id, Notification.is_read.is_(False))
+        .filter(
+            Notification.user_id == user.id,
+            Notification.is_read.is_(False),
+            Notification.deleted_by_user_at.is_(None),
+            Notification.revoked_at.is_(None),
+        )
         .update({Notification.is_read: True}, synchronize_session=False)
     )
     db.commit()

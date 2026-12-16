@@ -32,6 +32,7 @@ from app.schemas.dto import (
 )
 from app.services.audit import record_audit
 from app.services.case_file import enhance_case_file, handle_incident_case_file_sync
+from app.services.gd_intake import mask_sender
 
 router = APIRouter(tags=["Incidents & Sync"])
 
@@ -383,6 +384,26 @@ def _encrypted_coordinates(payload: dict) -> Optional[str]:
     return encrypt_sensitive(coords_json)
 
 
+def _apply_trigger_context(inc: Incident, payload: dict) -> None:
+    channel = str(payload.get("trigger_channel") or "").strip()
+    if channel:
+        inc.trigger_channel = channel[:32]
+    sender = str(
+        payload.get("trigger_sender_masked")
+        or payload.get("trigger_sender")
+        or ""
+    ).strip()
+    if sender:
+        inc.trigger_sender_encrypted = encrypt_sensitive(sender)
+        inc.trigger_sender_masked = mask_sender(sender)
+    phone = str(payload.get("trigger_sender_phone") or "").strip()
+    if phone:
+        inc.trigger_sender_phone_encrypted = encrypt_sensitive(phone)
+    package = str(payload.get("trigger_package") or "").strip()
+    if package:
+        inc.trigger_package = package[:120]
+
+
 def _sync_incident_upsert(
     db: Session,
     user: User,
@@ -414,6 +435,7 @@ def _sync_incident_upsert(
         )
         db.add(inc)
         db.flush()
+        _apply_trigger_context(inc, p)
         coords_encrypted = _encrypted_coordinates(p)
         if p.get("location_label") or coords_encrypted:
             loc_obj = IncidentLocation(
@@ -446,6 +468,7 @@ def _sync_incident_upsert(
         inc.device_brand = str(p["device_brand"]) or None
     if p.get("device_model") is not None:
         inc.device_model = str(p["device_model"]) or None
+    _apply_trigger_context(inc, p)
 
     imei_raw = str(p.get("imei") or "")
     if imei_raw:

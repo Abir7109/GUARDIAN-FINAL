@@ -12,6 +12,7 @@ from app.api.v1 import (
     auth,
     diagnostics,
     emergency,
+    gd_intake,
     guard,
     incidents,
     protection,
@@ -84,6 +85,9 @@ def create_app() -> FastAPI:
     app.include_router(ai.router, prefix="/api/v1")
     app.include_router(admin.router, prefix="/api/v1")
     app.include_router(diagnostics.router, prefix="/api/v1")
+    app.include_router(gd_intake.public_router)
+    app.include_router(gd_intake.app_router, prefix="/api/v1")
+    app.include_router(gd_intake.admin_router, prefix="/api/v1")
     return app
 
 

@@ -3299,3 +3299,231 @@ def test_security_audit_captures_ip_user_agent_and_admin_visits(client: TestClie
     assert visit_entry["details"]["view"] == "audit"
     assert visit_entry["details"]["path"] == "/api/v1/admin/visit"
     assert visit_entry["details"]["method"] == "POST"
+
+def test_notification_delete_and_admin_unsend(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "unsend-target@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Unsend Target",
+        },
+    )
+    assert reg.status_code == 201
+    user_id = reg.json()["user_id"]
+    user_headers = _auth_header(reg.json()["access_token"])
+
+    sent = client.post(
+        "/api/v1/admin/notifications/send",
+        headers=admin_headers,
+        json={
+            "target_type": "user",
+            "target_id": user_id,
+            "title": "Can be unsent",
+            "body": "This notification should be revocable.",
+        },
+    )
+    assert sent.status_code == 201, sent.text
+    inbox = client.get("/api/v1/notifications", headers=user_headers).json()["notifications"]
+    row = next(item for item in inbox if item["title"] == "Can be unsent")
+    notification_id = row["id"]
+    batch_id = row["batch_id"]
+    assert batch_id
+
+    deleted = client.delete(f"/api/v1/notifications/{notification_id}", headers=user_headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted"] is True
+    inbox_after_delete = client.get("/api/v1/notifications", headers=user_headers).json()
+    assert all(item["id"] != notification_id for item in inbox_after_delete["notifications"])
+    marked_deleted = client.post(
+        f"/api/v1/notifications/{notification_id}/read", headers=user_headers
+    )
+    assert marked_deleted.status_code == 404
+
+    sent_second = client.post(
+        "/api/v1/admin/notifications/send",
+        headers=admin_headers,
+        json={
+            "target_type": "user",
+            "target_id": user_id,
+            "title": "Admin unsend",
+            "body": "Admin will revoke this notification.",
+        },
+    )
+    assert sent_second.status_code == 201
+    inbox = client.get("/api/v1/notifications", headers=user_headers).json()["notifications"]
+    second = next(item for item in inbox if item["title"] == "Admin unsend")
+    unsend = client.post(
+        f"/api/v1/admin/notifications/batches/{second['batch_id']}/unsend",
+        headers=admin_headers,
+    )
+    assert unsend.status_code == 200, unsend.text
+    assert unsend.json()["revoked"] == 1
+    inbox_after_unsend = client.get("/api/v1/notifications", headers=user_headers).json()
+    assert all(item["id"] != second["id"] for item in inbox_after_unsend["notifications"])
+    admin_rows = client.get("/api/v1/admin/notifications", headers=admin_headers).json()
+    revoked_row = next(item for item in admin_rows if item["id"] == second["id"])
+    assert revoked_row["revoked_at"] is not None
+
+
+def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
+    from app.core.security import decrypt_sensitive
+    from app.models.entities import GdIntakeLink, GdIntakeSubmission
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gd-intake@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "GD Reporter",
+        },
+    )
+    assert reg.status_code == 201
+    user_headers = _auth_header(reg.json()["access_token"])
+
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=user_headers,
+        json={
+            "client_incident_id": "gd-intake-incident-001",
+            "category": "lost_phone",
+            "status": "active",
+            "title": "Phone lost at Mirpur",
+            "description": "The phone was lost while travelling to Mirpur.",
+            "device_brand": "Samsung",
+            "device_model": "Galaxy A15",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+    incident_id = incident.json()["id"]
+
+    link_resp = client.post(
+        "/api/v1/guard/gd-intake/links",
+        headers=user_headers,
+        json={
+            "incident_id": incident_id,
+            "trigger_channel": "whatsapp",
+            "trigger_sender_masked": "+8801712345678",
+            "trigger_sender_phone": "01712345678",
+            "trigger_package": "com.whatsapp",
+            "chat_available": True,
+        },
+    )
+    assert link_resp.status_code == 200, link_resp.text
+    link_data = link_resp.json()
+    assert link_data["created"] is True
+    assert link_data["link"]["recipient_kind"] == "trigger_sender"
+    assert link_data["link"]["status"] == "awaiting_chat"
+    assert "+8801712345678" not in str(link_data["link"]["recipient_masked"])
+    assert str(link_data["link"]["recipient_masked"]).endswith("5678")
+    token = link_data["token"]
+    link_id = link_data["link"]["id"]
+
+    delivery = client.post(
+        f"/api/v1/guard/gd-intake/links/{link_id}/delivery",
+        headers=user_headers,
+        json={"success": True, "message_id": "wamid.test"},
+    )
+    assert delivery.status_code == 200, delivery.text
+    assert delivery.json()["link"]["status"] == "chat_sent"
+
+    form = client.get(f"/gd/{token}")
+    assert form.status_code == 200, form.text
+    assert "Submit information" in form.text
+    assert form.headers["x-content-type-options"] == "nosniff"
+    assert f'action="{token}"' in form.text
+
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    submitted = client.post(
+        f"/gd/{token}",
+        data={
+            "reporter_name": "GD Reporter",
+            "reporter_phone": "01712345678",
+            "imei": "490154203237518",
+            "device_brand": "Samsung",
+            "device_model": "Galaxy A15",
+            "occurred_at": "2026-12-01T10:30",
+            "location_label": "Mirpur 10, Dhaka",
+            "thana": "Mirpur",
+            "district": "Dhaka",
+            "narrative": "My mobile phone was lost near Mirpur 10 while travelling by bus.",
+            "notes": "Box and purchase receipt are available.",
+        },
+        files=[("files", ("receipt.png", png, "image/png"))],
+    )
+    assert submitted.status_code == 200, submitted.text
+    assert "Thank you" in submitted.text
+
+    db = SessionLocal()
+    try:
+        link = db.get(GdIntakeLink, link_id)
+        submission = (
+            db.query(GdIntakeSubmission)
+            .filter(GdIntakeSubmission.link_id == link_id)
+            .first()
+        )
+        assert link is not None and submission is not None
+        assert submission.status == "finalized"
+        assert submission.processing_error is None
+        final_token = decrypt_sensitive(submission.final_token_encrypted)
+        assert final_token
+        assert submission.final_report_draft_id
+    finally:
+        db.close()
+
+    final_pdf = client.get(f"/gd-final/{final_token}")
+    assert final_pdf.status_code == 200, final_pdf.text
+    assert final_pdf.content.startswith(b"%PDF-")
+    assert final_pdf.headers["content-type"].startswith("application/pdf")
+
+    resent = client.post(
+        f"/api/v1/admin/gd-intake/submissions/{submission.id}/resend-final",
+        headers=admin_headers,
+    )
+    assert resent.status_code == 200, resent.text
+    db = SessionLocal()
+    try:
+        refreshed = db.get(GdIntakeSubmission, submission.id)
+        assert refreshed is not None
+        assert decrypt_sensitive(refreshed.final_token_encrypted) == final_token
+    finally:
+        db.close()
+
+    admin_list = client.get("/api/v1/admin/gd-intake", headers=admin_headers)
+    assert admin_list.status_code == 200, admin_list.text
+    assert any(item["id"] == submission.id for item in admin_list.json()["submissions"])
+
+    detail = client.get(
+        f"/api/v1/admin/gd-intake/submissions/{submission.id}", headers=admin_headers
+    )
+    assert detail.status_code == 200, detail.text
+    detail_data = detail.json()
+    assert detail_data["status"] == "finalized"
+    assert detail_data["attachments"][0]["mime_type"] == "image/png"
+    attachment_id = detail_data["attachments"][0]["id"]
+    attachment = client.get(
+        f"/api/v1/admin/gd-intake/attachments/{attachment_id}", headers=admin_headers
+    )
+    assert attachment.status_code == 200
+    assert attachment.content == png
+
+    retry = client.post(
+        f"/api/v1/admin/gd-intake/submissions/{submission.id}/finalize",
+        headers=admin_headers,
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["status"] == "finalized"
