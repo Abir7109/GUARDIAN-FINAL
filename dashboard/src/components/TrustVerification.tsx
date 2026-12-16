@@ -17,21 +17,17 @@ export default function TrustVerification({ verification, className = "" }: Prop
 
   return (
     <div
-      className={`rounded-lg border px-3 py-2 text-[10px] ${
+      className={`rounded-xl border px-3 py-2.5 text-xs ${
         verifiedTone
-          ? "border-[#5F7562]/25 bg-[#5F7562]/10"
-          : "border-[#B55858]/25 bg-[#B55858]/[0.06]"
+          ? "border-success/25 bg-success-soft/70 text-success-fg"
+          : "border-danger/25 bg-danger-soft/70 text-danger-fg"
       } ${className}`}
     >
-      <div
-        className={`flex items-center gap-1.5 font-semibold uppercase tracking-[0.12em] ${
-          verifiedTone ? "text-[#4E6351]" : "text-[#9E3B3B]"
-        }`}
-      >
+      <div className="flex items-center gap-1.5 font-semibold uppercase tracking-[0.08em]">
         {verifiedTone ? (
-          <ShieldCheck className="h-3.5 w-3.5" />
+          <ShieldCheck className="h-4 w-4 shrink-0" />
         ) : (
-          <AlertTriangle className="h-3.5 w-3.5" />
+          <AlertTriangle className="h-4 w-4 shrink-0" />
         )}
         {hasEntities
           ? verifiedTone
@@ -41,7 +37,7 @@ export default function TrustVerification({ verification, className = "" }: Prop
       </div>
 
       {hasEntities && (
-        <p className="mt-1 text-[#5F6862]">
+        <p className="mt-1 leading-5 opacity-85">
           Coverage {Math.round(verification.coverage * 100)}% ·{" "}
           {verification.verified_claims.length} verified · {unsupported} unsupported claim
           {unsupported === 1 ? "" : "s"}
@@ -51,9 +47,9 @@ export default function TrustVerification({ verification, className = "" }: Prop
       {unsupported > 0 && (
         <ul className="mt-1.5 space-y-1">
           {verification.unsupported_claims.map((claim) => (
-            <li key={claim.claim} className="text-[#8C2F2F]">
+            <li key={claim.claim} className="leading-5">
               <span className="font-medium">{claim.reason}</span>
-              <span className="text-[#78817B]"> — {claim.claim}</span>
+              <span className="opacity-75"> — {claim.claim}</span>
             </li>
           ))}
         </ul>
@@ -61,25 +57,23 @@ export default function TrustVerification({ verification, className = "" }: Prop
 
       {verification.citations_used.length > 0 && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="text-[#78817B]">Verified sources:</span>
+          <span className="opacity-75">Verified sources:</span>
           {verification.citations_used.map((citation) => (
             <a
               key={citation.doc_id}
               href={citation.source_url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[#4E6351] hover:underline"
+              className="inline-flex items-center gap-1 font-medium underline-offset-2 hover:underline"
             >
-              <ExternalLink className="h-2.5 w-2.5" />
+              <ExternalLink className="h-3 w-3" />
               {citation.publisher || citation.title}
             </a>
           ))}
         </div>
       )}
 
-      {hasEntities && (
-        <p className="mt-1 text-[#78817B]">{verification.disclaimer}</p>
-      )}
+      {hasEntities && <p className="mt-1.5 leading-5 opacity-75">{verification.disclaimer}</p>}
     </div>
   );
 }

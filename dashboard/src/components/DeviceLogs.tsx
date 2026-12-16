@@ -14,6 +14,7 @@ import {
   DeviceLogTailResponse,
   apiFetch,
 } from "@/lib/api";
+import { ConfirmDialog } from "@/components/admin/ui";
 
 const POLL_MS = 2500;
 const MAX_LOGS = 1500;
@@ -27,24 +28,24 @@ type Props = {
 function levelBadgeClass(level: string) {
   switch (level) {
     case "error":
-      return "bg-[#B94444]/12 text-[#9E3B3B]";
+      return "border-danger/25 bg-danger-soft text-danger-fg";
     case "warn":
-      return "bg-[#B58234]/15 text-[#8C6226]";
+      return "border-warning/25 bg-warning-soft text-warning-fg";
     case "debug":
-      return "bg-[#1F2421]/[0.06] text-[#5F6862]";
+      return "border-line bg-subtle text-muted";
     default:
-      return "bg-[#5F7562]/15 text-[#4E6351]";
+      return "border-success/25 bg-success-soft text-success-fg";
   }
 }
 
 function levelRowClass(level: string) {
   switch (level) {
     case "error":
-      return "border-red-500/30 bg-red-500/[0.04]";
+      return "border-danger/30 bg-danger-soft/40";
     case "warn":
-      return "border-amber-500/25 bg-amber-500/[0.03]";
+      return "border-warning/25 bg-warning-soft/30";
     default:
-      return "border-[#1F2421]/[0.08] bg-white/75";
+      return "border-line bg-surface";
   }
 }
 
@@ -73,6 +74,8 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
   const [lastUpdated, setLastUpdated] = useState<string>("");
   const [serverTime, setServerTime] = useState<string>("");
   const [reloadNonce, setReloadNonce] = useState<number>(0);
+  const [clearOpen, setClearOpen] = useState<boolean>(false);
+  const [clearing, setClearing] = useState<boolean>(false);
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -193,10 +196,8 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
   }, [logs]);
 
   async function clearLogs() {
-    if (!isAdmin) return;
-    if (!window.confirm("Delete stored tester logs matching the current tester/device filters?")) {
-      return;
-    }
+    if (!isAdmin || clearing) return;
+    setClearing(true);
     setError("");
     setNotice("");
     try {
@@ -211,9 +212,12 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
       );
       setLogs([]);
       setNotice(`Deleted ${res.deleted} stored log entries.`);
+      setClearOpen(false);
       setReloadNonce((current) => current + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to clear tester logs");
+    } finally {
+      setClearing(false);
     }
   }
 
@@ -244,52 +248,50 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
     <div className="space-y-5">
       <div className="panel flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="flex items-start gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#7A8569]/10 text-[#6A7058]">
+          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-strong">
             <ScrollText className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-sm font-semibold">Tester Device Logs</h2>
-            <p className="text-xs text-[#5F6862]">
+            <h2 className="text-sm font-semibold text-ink">Tester Device Logs</h2>
+            <p className="text-xs text-muted">
               Live stream from tester APKs • refreshes every {POLL_MS / 1000}s while visible
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="flex items-center gap-1.5 rounded-full border border-[#1F2421]/[0.08] bg-white/45 px-2.5 py-1 text-[#5F6862]">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="flex items-center gap-1.5 rounded-full border border-line bg-subtle px-2.5 py-1 text-muted">
             <span className="relative flex h-1.5 w-1.5">
               {!paused && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#5F7562] opacity-60" />
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
               )}
               <span
                 className={`relative inline-flex h-1.5 w-1.5 rounded-full ${
-                  paused ? "bg-amber-400" : "bg-[#5F7562]"
+                  paused ? "bg-warning" : "bg-success"
                 }`}
               />
             </span>
             {paused ? "Paused" : "Live"}
           </span>
-          <span className="rounded-full bg-white/60 px-2.5 py-1 font-mono text-[#2C322E]">
+          <span className="rounded-full border border-line bg-subtle px-2.5 py-1 font-mono text-ink">
             {logs.length} shown
           </span>
-          <span className="rounded-full bg-[#B94444]/10 px-2.5 py-1 text-[#9E3B3B]">
+          <span className="rounded-full border border-danger/25 bg-danger-soft px-2.5 py-1 font-semibold text-danger-fg">
             {counts.error} errors
           </span>
-          <span className="rounded-full bg-[#B58234]/10 px-2.5 py-1 text-[#8C6226]">
+          <span className="rounded-full border border-warning/25 bg-warning-soft px-2.5 py-1 font-semibold text-warning-fg">
             {counts.warn} warnings
           </span>
-          {lastUpdated && (
-            <span className="text-[10px] text-[#78817B]">updated {lastUpdated}</span>
-          )}
+          {lastUpdated && <span className="text-xs text-muted">updated {lastUpdated}</span>}
         </div>
       </div>
 
       <div className="panel grid gap-3 p-4 lg:grid-cols-12">
-        <label className="block text-[11px] text-[#5F6862] lg:col-span-2">
+        <label className="block text-xs font-medium text-muted lg:col-span-2">
           Level
           <select
             value={level}
             onChange={(event) => setLevel(event.target.value)}
-            className="mt-1 w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/75 px-3 py-2 text-xs text-[#1F2421]"
+            className="field mt-1.5 h-9 min-h-0 py-1.5"
           >
             {LEVELS.map((option) => (
               <option key={option} value={option}>
@@ -298,14 +300,14 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
             ))}
           </select>
         </label>
-        <label className="block text-[11px] text-[#5F6862] lg:col-span-3">
+        <label className="block text-xs font-medium text-muted lg:col-span-3">
           Tester
           <input
             value={testerInput}
             onChange={(event) => setTesterInput(event.target.value)}
             placeholder="e.g. rafi"
             list="device-log-testers"
-            className="mt-1 w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/75 px-3 py-2 text-xs text-[#1F2421]"
+            className="field mt-1.5 h-9 min-h-0 py-1.5"
           />
           <datalist id="device-log-testers">
             {knownTesters.map((name) => (
@@ -313,14 +315,14 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
             ))}
           </datalist>
         </label>
-        <label className="block text-[11px] text-[#5F6862] lg:col-span-3">
+        <label className="block text-xs font-medium text-muted lg:col-span-3">
           Device
           <input
             value={deviceInput}
             onChange={(event) => setDeviceInput(event.target.value)}
             placeholder="device id"
             list="device-log-devices"
-            className="mt-1 w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/75 px-3 py-2 font-mono text-xs text-[#1F2421]"
+            className="field mt-1.5 h-9 min-h-0 py-1.5 font-mono"
           />
           <datalist id="device-log-devices">
             {knownDevices.map(([id, label]) => (
@@ -330,31 +332,29 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
             ))}
           </datalist>
         </label>
-        <label className="block text-[11px] text-[#5F6862] lg:col-span-2">
+        <label className="block text-xs font-medium text-muted lg:col-span-2">
           Tag
           <input
             value={tagInput}
             onChange={(event) => setTagInput(event.target.value)}
             placeholder="e.g. guard.trigger"
-            className="mt-1 w-full rounded-xl border border-[#1F2421]/[0.08] bg-white/75 px-3 py-2 font-mono text-xs text-[#1F2421]"
+            className="field mt-1.5 h-9 min-h-0 py-1.5 font-mono"
           />
         </label>
         <div className="flex flex-wrap items-end gap-2 lg:col-span-2">
           <button
+            type="button"
             onClick={() => setPaused((current) => !current)}
-            className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium ${
-              paused
-                ? "border-[#5F7562]/40 bg-[#5F7562]/12 text-[#4E6351] hover:bg-[#5F7562]/20"
-                : "border-[#1F2421]/[0.09] bg-white/60 text-[#2C322E] hover:bg-[#1F2421]/[0.08]"
-            }`}
+            className={paused ? "btn-soft h-9" : "btn-ghost h-9 border border-line bg-surface"}
           >
             {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
             {paused ? "Resume" : "Pause"}
           </button>
           <button
+            type="button"
             onClick={() => void loadRef.current(true)}
             disabled={loading}
-            className="flex items-center gap-1.5 rounded-xl border border-[#1F2421]/[0.09] bg-white/60 px-3 py-2 text-xs font-medium text-[#2C322E] hover:bg-[#1F2421]/[0.08] disabled:opacity-50"
+            className="btn-ghost h-9 border border-line bg-surface"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh
@@ -364,51 +364,45 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => void copyVisibleLogs()}
-            className="flex items-center gap-1.5 rounded-xl border border-[#1F2421]/[0.09] bg-white/60 px-3 py-1.5 text-[11px] font-medium text-[#2C322E] hover:bg-[#1F2421]/[0.08]"
-          >
+          <button type="button" onClick={() => void copyVisibleLogs()} className="btn-soft h-9">
             <ClipboardCopy className="h-3.5 w-3.5" /> Copy visible
           </button>
           {isAdmin && (
-            <button
-              onClick={() => void clearLogs()}
-              className="flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-[#B94444]/10 px-3 py-1.5 text-[11px] font-medium text-[#8C2F2F] hover:bg-[#B94444]/15"
-            >
+            <button type="button" onClick={() => setClearOpen(true)} className="btn-danger-soft h-9">
               <Trash2 className="h-3.5 w-3.5" /> Clear stored logs
             </button>
           )}
         </div>
         {serverTime && (
-          <span className="font-mono text-[10px] text-[#78817B]">
+          <span className="font-mono text-xs text-muted">
             server {new Date(serverTime).toLocaleString()}
           </span>
         )}
       </div>
 
       {error && (
-        <div className="rounded-xl border border-red-500/30 bg-[#B94444]/10 p-3 text-xs text-[#8C2F2F]">
+        <div className="rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-sm text-danger-fg">
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-xl border border-[#5F7562]/30 bg-[#5F7562]/12 p-3 text-xs text-[#4E6351]">
+        <div className="rounded-xl border border-success/25 bg-success-soft px-3 py-2 text-sm text-success-fg">
           {notice}
         </div>
       )}
 
       {loading && logs.length === 0 ? (
-        <div className="panel flex items-center gap-2 p-6 text-xs text-[#5F6862]">
-          <RefreshCw className="h-4 w-4 animate-spin text-[#4E6351]" /> Loading tester logs...
+        <div className="panel flex items-center gap-2 p-6 text-sm text-muted">
+          <RefreshCw className="h-4 w-4 animate-spin text-brand" /> Loading tester logs...
         </div>
       ) : logs.length === 0 ? (
-        <div className="panel space-y-2 p-6 text-xs text-[#5F6862]">
-          <p className="text-sm font-semibold text-[#1F2421]">No tester logs yet.</p>
+        <div className="panel space-y-2 p-6 text-sm text-muted">
+          <p className="font-semibold text-ink">No tester logs yet.</p>
           <p>
             Ask the tester to open Guard, save their tester name in the diagnostics card, and tap
             “Send logs now”. Logs also upload automatically every 10 seconds after app activity.
           </p>
-          <p className="text-[#78817B]">
+          <p className="text-xs">
             Uploads use the anonymous <span className="font-mono">X-Guard-Log-Key</span>; no user
             account is required.
           </p>
@@ -421,43 +415,39 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
               className={`rounded-xl border px-4 py-3 ${levelRowClass(entry.level)}`}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${levelBadgeClass(
+                    className={`rounded-full border px-2 py-0.5 font-mono font-semibold uppercase ${levelBadgeClass(
                       entry.level
                     )}`}
                   >
                     {entry.level}
                   </span>
-                  <span className="font-mono text-[#4E6351]">{entry.tag}</span>
-                  <span className="text-[#78817B]">
-                    {new Date(entry.occurred_at).toLocaleString()}
-                  </span>
+                  <span className="font-mono font-medium text-brand-strong">{entry.tag}</span>
+                  <span className="text-muted">{new Date(entry.occurred_at).toLocaleString()}</span>
                   {entry.tester_name && (
-                    <span className="rounded-full bg-[#7A8569]/10 px-2 py-0.5 text-[#6A7058]">
+                    <span className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium text-ink">
                       {entry.tester_name}
                     </span>
                   )}
-                  <span className="font-mono text-[10px] text-[#5F6862]">
+                  <span className="font-mono text-muted">
                     {entry.device_label || entry.device_id.slice(0, 14)}
                   </span>
-                  {entry.app_version && (
-                    <span className="text-[10px] text-[#78817B]">v{entry.app_version}</span>
-                  )}
+                  {entry.app_version && <span className="text-muted">v{entry.app_version}</span>}
                 </div>
-                <span className="font-mono text-[10px] text-[#78817B]">
+                <span className="font-mono text-xs text-muted">
                   recv {new Date(entry.received_at).toLocaleTimeString()}
                 </span>
               </div>
-              <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-[#2C322E]">
+              <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ink">
                 {entry.message}
               </p>
               {Object.keys(entry.metadata || {}).length > 0 && (
                 <details className="mt-1.5">
-                  <summary className="cursor-pointer text-[10px] text-[#78817B] hover:text-[#5F6862]">
+                  <summary className="cursor-pointer text-xs font-medium text-muted hover:text-ink">
                     metadata ({Object.keys(entry.metadata).length})
                   </summary>
-                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg bg-[#1F2421]/[0.05] p-2 font-mono text-[10px] text-[#5F6862]">
+                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-subtle p-2 font-mono text-xs text-muted">
                     {JSON.stringify(entry.metadata, null, 2)}
                   </pre>
                 </details>
@@ -466,6 +456,20 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
           ))}
         </div>
       )}
+
+      <ConfirmDialog
+        open={clearOpen}
+        onClose={() => {
+          if (!clearing) setClearOpen(false);
+        }}
+        title="Clear stored tester logs?"
+        description="Permanently deletes stored tester logs matching the current tester and device filters. The live stream keeps running."
+        confirmLabel="Delete stored logs"
+        tone="danger"
+        busy={clearing}
+        error={error}
+        onConfirm={() => void clearLogs()}
+      />
     </div>
   );
 }
