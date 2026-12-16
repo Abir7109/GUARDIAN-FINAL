@@ -51,6 +51,7 @@ export default function LiveGuardMap({
   const mapRef = useRef<Leaflet.Map | null>(null);
   const markersRef = useRef<Leaflet.FeatureGroup | null>(null);
   const fittedRef = useRef<boolean>(false);
+  const signatureRef = useRef<string>("");
   const dataRef = useRef({ devices, emergencies, onOpenCaseFile });
   dataRef.current = { devices, emergencies, onOpenCaseFile };
 
@@ -192,6 +193,7 @@ export default function LiveGuardMap({
         center: [23.8103, 90.4125],
         zoom: 7,
         zoomControl: false,
+        scrollWheelZoom: false,
       });
       leaflet.control.zoom({ position: "bottomright" }).addTo(map);
       leaflet
@@ -215,10 +217,14 @@ export default function LiveGuardMap({
       markersRef.current = null;
       leafletRef.current = null;
       fittedRef.current = false;
+      signatureRef.current = "";
     };
   }, [renderMarkers]);
 
   useEffect(() => {
+    const signature = JSON.stringify([devices, emergencies]);
+    if (signature === signatureRef.current) return;
+    signatureRef.current = signature;
     renderMarkers();
   }, [devices, emergencies, renderMarkers]);
 

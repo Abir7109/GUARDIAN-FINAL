@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -51,6 +51,8 @@ export default function GdIntakeWorkspace({
   const [actionBusy, setActionBusy] = useState("");
   const [actionError, setActionError] = useState("");
   const [revokeTarget, setRevokeTarget] = useState<{ linkId: string; submissionId: string } | null>(null);
+  const loadSeqRef = useRef(0);
+  const selectedIdRef = useRef<string | null>(null);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -69,35 +71,47 @@ export default function GdIntakeWorkspace({
   }, [data.submissions, filter, query]);
 
   const load = async (submissionId: string) => {
+    const seq = ++loadSeqRef.current;
+    selectedIdRef.current = submissionId;
     setDetailLoading(true);
     setActionError("");
     try {
-      setSelected(
-        await apiFetch<GdIntakeSubmissionRow>(
-          `/admin/gd-intake/submissions/${encodeURIComponent(submissionId)}`,
-          {},
-          token
-        )
+      const detail = await apiFetch<GdIntakeSubmissionRow>(
+        `/admin/gd-intake/submissions/${encodeURIComponent(submissionId)}`,
+        {},
+        token
       );
+      if (seq === loadSeqRef.current) setSelected(detail);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Failed to load submission");
+      if (seq === loadSeqRef.current) {
+        setActionError(err instanceof Error ? err.message : "Failed to load submission");
+      }
     } finally {
-      setDetailLoading(false);
+      if (seq === loadSeqRef.current) setDetailLoading(false);
     }
+  };
+
+  const closeDetail = () => {
+    loadSeqRef.current += 1;
+    selectedIdRef.current = null;
+    setSelected(null);
+    setDetailLoading(false);
+    setActionError("");
   };
 
   const runAction = async (label: string, path: string, success: string) => {
     if (!selected || actionBusy) return;
+    const submissionId = selected.id;
     setActionBusy(label);
     setActionError("");
     try {
       const updated = await apiFetch<GdIntakeSubmissionRow>(path, { method: "POST" }, token);
-      setSelected(updated);
+      if (selectedIdRef.current === submissionId) setSelected(updated);
       await onRefresh();
       onToast("success", success);
     } catch (err) {
       const message = err instanceof Error ? err.message : `Failed to ${label.toLowerCase()}`;
-      setActionError(message);
+      if (selectedIdRef.current === submissionId) setActionError(message);
       onToast("danger", "Action failed", message);
     } finally {
       setActionBusy("");
@@ -111,7 +125,7 @@ export default function GdIntakeWorkspace({
     try {
       await apiFetch(`/admin/gd-intake/links/${encodeURIComponent(linkId)}/${action}`, { method: "POST" }, token);
       await onRefresh();
-      await load(submissionId);
+      if (selectedIdRef.current === submissionId) await load(submissionId);
       onToast("success", action === "revoke" ? "Link revoked" : "Link resent");
     } catch (err) {
       const message = err instanceof Error ? err.message : `Failed to ${action} link`;
@@ -250,7 +264,7 @@ export default function GdIntakeWorkspace({
                 <div className="border-b border-line p-4">
                   <button
                     type="button"
-                    onClick={() => setSelected(null)}
+                    onClick={closeDetail}
                     className="mb-2 inline-flex items-center gap-1 text-xs text-muted hover:text-ink xl:hidden"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />

@@ -88,6 +88,19 @@ export default function CommandDialog({
   }, [open, initialDeviceId, initialCommand, isAdmin, devices, sortedDevices]);
 
   useEffect(() => {
+    if (!open || !deviceId) return;
+    if (devices.some((device) => device.id === deviceId)) return;
+    if (sortedDevices.length === 0) {
+      setDeviceId("");
+      setStage("compose");
+      return;
+    }
+    setDeviceId(sortedDevices[0].id);
+    setStage("compose");
+    setError("The selected device is no longer available. Choose another device.");
+  }, [open, deviceId, devices, sortedDevices]);
+
+  useEffect(() => {
     if (allowed.includes(command)) return;
     const next = allowed[0] || "request_checkin";
     setCommand(next);

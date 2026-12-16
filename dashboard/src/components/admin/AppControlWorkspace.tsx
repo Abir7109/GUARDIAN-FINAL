@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowUpRight,
@@ -71,7 +71,10 @@ export default function AppControlWorkspace({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  const [configDirty, setConfigDirty] = useState(false);
   const [unsendTarget, setUnsendTarget] = useState<NotificationGroup | null>(null);
+  const busyRef = useRef(false);
+  const usageTouchedRef = useRef(false);
 
   const [releaseForm, setReleaseForm] = useState({
     version_code: "",
@@ -99,12 +102,17 @@ export default function AppControlWorkspace({
   const [sendResult, setSendResult] = useState<NotificationSendResult | null>(null);
 
   useEffect(() => {
-    setUsageData(usage);
-    if (usage?.window_days) setUsageDays(String(usage.window_days));
-  }, [usage]);
+    if (!usage) return;
+    if (!usageTouchedRef.current) {
+      if (usage.window_days) setUsageDays(String(usage.window_days));
+      setUsageData(usage);
+      return;
+    }
+    if (String(usage.window_days) === usageDays) setUsageData(usage);
+  }, [usage, usageDays]);
 
   useEffect(() => {
-    if (!config) return;
+    if (!config || configDirty) return;
     setConfigForm({
       command_poll_minutes: String(config.command_poll_minutes),
       force_update_message: config.force_update_message || "",
@@ -112,7 +120,7 @@ export default function AppControlWorkspace({
       admin_messages_enabled: config.admin_messages_enabled,
       photo_capture_default: config.photo_capture_default,
     });
-  }, [config]);
+  }, [config, configDirty]);
 
   const activeRelease = releases.find((release) => release.is_active) ?? null;
   const groups = useMemo<NotificationGroup[]>(() => {
@@ -146,6 +154,8 @@ export default function AppControlWorkspace({
   const dailyMax = Math.max(1, ...daily.map((entry) => Math.max(entry.active_users, entry.sessions)));
 
   const run = async (key: string, action: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(key);
     setError("");
     setNotice("");
@@ -156,16 +166,23 @@ export default function AppControlWorkspace({
       setError(message);
       onToast("danger", "Action failed", message);
     } finally {
+      busyRef.current = false;
       setBusy("");
     }
   };
 
   const loadUsage = async (days: string) => {
+    usageTouchedRef.current = true;
     setUsageDays(days);
     await run("usage", async () => {
       const response = await apiFetch<UsageOverview>(`/admin/usage/overview?days=${encodeURIComponent(days)}`, {}, token);
       setUsageData(response);
     });
+  };
+
+  const editConfig = (update: (current: typeof configForm) => typeof configForm) => {
+    setConfigDirty(true);
+    setConfigForm(update);
   };
 
   const publishRelease = async (event: React.FormEvent) => {
@@ -261,6 +278,7 @@ export default function AppControlWorkspace({
         token
       );
       setNotice("Remote app config updated. Devices pick it up on their next sync.");
+      setConfigDirty(false);
       onToast("success", "App config saved");
       await onRefresh();
     });
@@ -560,7 +578,7 @@ export default function AppControlWorkspace({
               Message
               <textarea className="field mt-1.5" rows={5} value={notifyForm.body} onChange={(event) => setNotifyForm((current) => ({ ...current, body: event.target.value }))} maxLength={2000} />
             </label>
-            <button type="submit" className="btn-primary" disabled={busy === "notify"}>
+            <button type="submit" className="btn-primary" disabled={Boolean(busy)}>
               {busy === "notify" ? <Spinner /> : <Send className="h-4 w-4" />}
               {busy === "notify" ? "Queuing…" : "Send notification"}
             </button>
@@ -649,7 +667,7 @@ export default function AppControlWorkspace({
                 </label>
               </div>
             )}
-            <button type="submit" className="btn-primary" disabled={busy === "release:publish"}>
+            <button type="submit" className="btn-primary" disabled={Boolean(busy)}>
               {busy === "release:publish" ? <Spinner /> : <Download className="h-4 w-4" />}
               {busy === "release:publish" ? "Publishing…" : "Publish release"}
             </button>
@@ -708,24 +726,27 @@ export default function AppControlWorkspace({
       {section === "settings" && (
         <form onSubmit={saveConfig} className="grid gap-4 xl:grid-cols-2">
           <section className="panel space-y-4 p-4">
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Remote app configuration</h2>
-              <p className="mt-0.5 text-xs text-muted">Devices pick these up on their next sync.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">Remote app configuration</h2>
+                <p className="mt-0.5 text-xs text-muted">Devices pick these up on their next sync.</p>
+              </div>
+              {configDirty && <Badge className={severityTone("warning")}>Unsaved changes</Badge>}
             </div>
             <label className="block text-sm font-medium text-ink">
               Command poll interval (minutes)
-              <input className="field mt-1 font-mono" type="number" min={5} max={60} value={configForm.command_poll_minutes} onChange={(event) => setConfigForm((current) => ({ ...current, command_poll_minutes: event.target.value }))} />
+              <input className="field mt-1 font-mono" type="number" min={5} max={60} value={configForm.command_poll_minutes} onChange={(event) => editConfig((current) => ({ ...current, command_poll_minutes: event.target.value }))} />
               <span className="mt-1 block text-xs font-normal text-muted">5–60 minutes. Also shown in command delivery notices.</span>
             </label>
             <label className="block text-sm font-medium text-ink">
               Maintenance banner
-              <textarea className="field mt-1" rows={2} value={configForm.maintenance_banner} onChange={(event) => setConfigForm((current) => ({ ...current, maintenance_banner: event.target.value }))} placeholder="Leave empty to hide the banner." />
+              <textarea className="field mt-1" rows={2} value={configForm.maintenance_banner} onChange={(event) => editConfig((current) => ({ ...current, maintenance_banner: event.target.value }))} placeholder="Leave empty to hide the banner." />
             </label>
             <label className="block text-sm font-medium text-ink">
               Force update message
-              <textarea className="field mt-1" rows={2} value={configForm.force_update_message} onChange={(event) => setConfigForm((current) => ({ ...current, force_update_message: event.target.value }))} />
+              <textarea className="field mt-1" rows={2} value={configForm.force_update_message} onChange={(event) => editConfig((current) => ({ ...current, force_update_message: event.target.value }))} />
             </label>
-            <button type="submit" className="btn-primary" disabled={busy === "config"}>
+            <button type="submit" className="btn-primary" disabled={Boolean(busy)}>
               {busy === "config" ? <Spinner /> : <Settings2 className="h-4 w-4" />}
               {busy === "config" ? "Saving…" : "Save configuration"}
             </button>
@@ -750,7 +771,7 @@ export default function AppControlWorkspace({
                   className="mt-1 h-4 w-4"
                   checked={Boolean(configForm[key as "admin_messages_enabled" | "photo_capture_default"])}
                   onChange={(event) =>
-                    setConfigForm((current) => ({ ...current, [key]: event.target.checked }))
+                    editConfig((current) => ({ ...current, [key]: event.target.checked }))
                   }
                 />
               </label>

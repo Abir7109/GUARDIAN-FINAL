@@ -508,3 +508,28 @@ Work:
   configuration, migration 011 release seed, and the manual device end-to-end
   checklist must be verified against the deployed environment; the redesign
   itself is implemented, deployed, and validated.
+
+### 2026-12-16 — Reliability hardening pass
+
+- **Data layer.** Full refreshes now use a monotonic sequence guard so slower
+  responses cannot overwrite newer data; per-endpoint failures keep the last
+  known values instead of wiping cards to empty arrays. Partial failures show a
+  Retry banner; total operational failure shows a blocking error.
+- **Polling.** Core polling is single-flight, pauses while the command palette
+  or command dialog is open, skips hidden tabs, and reconciles the selected
+  device when it disappears. Two consecutive poll failures show a delayed-data
+  banner that clears on recovery; returning to the tab triggers a full refresh.
+- **Session handling.** Refresh-token failures now dispatch a session-expired
+  event; the console clears state, storage, and open overlays and returns to
+  sign-in with an explanation. Login is guarded against double submission.
+- **Form/state safety.** App-control config edits are no longer overwritten by
+  polling and show an Unsaved changes marker; the usage window no longer resets.
+  Incident review notes survive status refreshes. Case files, GD intake,
+  emergency briefs/contact reveals, and command dialogs guard against stale
+  responses and removed devices. Dialogs trap focus, prefer input focus, and
+  block closing while an action is busy.
+- **Map.** Live map markers rebuild only when device/emergency data changes, so
+  open popups survive polling; scroll-wheel zoom is disabled to avoid trapping
+  page scroll.
+- **Validation.** `npm run build` (Next.js 15.5.29) passes; `/` is 189 kB with
+  292 kB first-load JS. Backend suite: 43 passed.

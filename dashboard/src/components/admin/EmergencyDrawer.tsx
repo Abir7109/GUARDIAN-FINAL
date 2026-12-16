@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BatteryMedium,
   CheckCircle2,
@@ -72,6 +72,8 @@ export default function EmergencyDrawer({
   const [contact, setContact] = useState<EmergencyContactCallIntentResponse | null>(null);
   const [contactBusy, setContactBusy] = useState(false);
   const [contactError, setContactError] = useState("");
+  const briefSeqRef = useRef(0);
+  const contactSeqRef = useRef(0);
 
   const selected = useMemo(
     () => items.find((item) => item.key === selectedKey) ?? items[0] ?? null,
@@ -86,27 +88,47 @@ export default function EmergencyDrawer({
   }, [open, items, selectedKey]);
 
   useEffect(() => {
+    briefSeqRef.current += 1;
+    contactSeqRef.current += 1;
     setBrief(null);
+    setBriefBusy(false);
     setBriefError("");
     setContact(null);
+    setContactBusy(false);
     setContactError("");
   }, [selected?.key]);
 
+  useEffect(() => {
+    if (open) return;
+    briefSeqRef.current += 1;
+    contactSeqRef.current += 1;
+    setBrief(null);
+    setBriefBusy(false);
+    setBriefError("");
+    setContact(null);
+    setContactBusy(false);
+    setContactError("");
+  }, [open]);
+
   const loadBrief = async () => {
     if (!selected?.incidentId || briefBusy) return;
+    const incidentId = selected.incidentId;
+    const seq = ++briefSeqRef.current;
     setBriefBusy(true);
     setBriefError("");
     try {
       const response = await apiFetch<EmergencyBriefResponse>(
-        `/admin/ai/emergency-brief?incident_id=${encodeURIComponent(selected.incidentId)}`,
+        `/admin/ai/emergency-brief?incident_id=${encodeURIComponent(incidentId)}`,
         {},
         token
       );
-      setBrief(response);
+      if (seq === briefSeqRef.current) setBrief(response);
     } catch (err) {
-      setBriefError(err instanceof Error ? err.message : "Could not load the AI brief.");
+      if (seq === briefSeqRef.current) {
+        setBriefError(err instanceof Error ? err.message : "Could not load the AI brief.");
+      }
     } finally {
-      setBriefBusy(false);
+      if (seq === briefSeqRef.current) setBriefBusy(false);
     }
   };
 
@@ -115,15 +137,18 @@ export default function EmergencyDrawer({
     const path = selected.incidentId
       ? `/admin/incidents/${encodeURIComponent(selected.incidentId)}/emergency-contact/call-intent`
       : `/admin/guard/devices/${encodeURIComponent(selected.deviceId)}/emergency-contact/call-intent`;
+    const seq = ++contactSeqRef.current;
     setContactBusy(true);
     setContactError("");
     try {
       const response = await apiFetch<EmergencyContactCallIntentResponse>(path, { method: "POST" }, token);
-      setContact(response);
+      if (seq === contactSeqRef.current) setContact(response);
     } catch (err) {
-      setContactError(err instanceof Error ? err.message : "Could not reveal the emergency contact.");
+      if (seq === contactSeqRef.current) {
+        setContactError(err instanceof Error ? err.message : "Could not reveal the emergency contact.");
+      }
     } finally {
-      setContactBusy(false);
+      if (seq === contactSeqRef.current) setContactBusy(false);
     }
   };
 

@@ -87,7 +87,13 @@ export default function IncidentsWorkspace({
     setReviewError("");
     setAssessment(null);
     setAssessmentError("");
-  }, [selected?.id, selected?.status]);
+  }, [selected?.id]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const transitions = REVIEW_TRANSITIONS[selected.status] ?? [];
+    setReviewDecision((current) => (transitions.includes(current) ? current : defaultDecision(selected.status)));
+  }, [selected?.status]);
 
   const counts = useMemo(
     () => ({

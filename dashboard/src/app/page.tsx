@@ -64,10 +64,13 @@ export default function AdminDashboardPage() {
   const [email, setEmail] = useState("admin@guardianai.app");
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [tab, setTab] = useState<TabId>("operations");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [refreshWarning, setRefreshWarning] = useState("");
+  const [connectionError, setConnectionError] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [emergencyOpen, setEmergencyOpen] = useState(false);
@@ -101,6 +104,12 @@ export default function AdminDashboardPage() {
   const [caseFileRequestId, setCaseFileRequestId] = useState<string | null>(null);
 
   const visitLogged = useRef(false);
+  const authBusyRef = useRef(false);
+  const fullSeqRef = useRef(0);
+  const pollInFlightRef = useRef(false);
+  const pollFailuresRef = useRef(0);
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = paletteOpen || commandOpen;
   const devAutoLogin =
     process.env.NODE_ENV === "development" &&
     process.env.NEXT_PUBLIC_DEV_AUTO_LOGIN === "true";
@@ -164,8 +173,66 @@ export default function AdminDashboardPage() {
     setDisplayName(response.full_name || window.sessionStorage.getItem("guardian_admin_name") || "");
     setAccountEmail(response.email || window.sessionStorage.getItem("guardian_admin_email") || "");
     setToken(response.access_token);
+    setAuthError("");
     return true;
   }, []);
+
+  const endSession = useCallback((reason = "") => {
+    fullSeqRef.current += 1;
+    pollInFlightRef.current = false;
+    pollFailuresRef.current = 0;
+    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.sessionStorage.removeItem(REFRESH_STORAGE_KEY);
+    window.sessionStorage.removeItem("guardian_admin_role");
+    window.sessionStorage.removeItem("guardian_admin_name");
+    window.sessionStorage.removeItem("guardian_admin_email");
+    window.sessionStorage.removeItem(CRITICAL_SESSION_KEY);
+    setToken("");
+    setRole("");
+    setDisplayName("");
+    setAccountEmail("");
+    setPassword("");
+    setAuthBusy(false);
+    setAuthError(reason);
+    setLoading(false);
+    setError("");
+    setRefreshWarning("");
+    setConnectionError("");
+    setTab("operations");
+    setDashboard(null);
+    setIncidents([]);
+    setUsers([]);
+    setKnowledge([]);
+    setMonitoring(null);
+    setAuditLogs([]);
+    setGuardDevices([]);
+    setGuardEvents([]);
+    setLiveMap(null);
+    setCommands([]);
+    setCaseFiles([]);
+    setAppReleases([]);
+    setAppConfig(null);
+    setAppUsage(null);
+    setSentNotifications([]);
+    setGdIntake(EMPTY_INTAKE);
+    setGdLoading(false);
+    setGdError("");
+    setAutopilotStatus(null);
+    setSelectedIncidentId(null);
+    setSelectedDeviceId(null);
+    setCaseFileRequestId(null);
+    setEmergencyOpen(false);
+    setCommandOpen(false);
+    setPaletteOpen(false);
+    setToasts([]);
+    visitLogged.current = false;
+  }, []);
+
+  useEffect(() => {
+    const onSessionExpired = () => endSession("Session expired. Sign in again.");
+    window.addEventListener("guardian:session-expired", onSessionExpired);
+    return () => window.removeEventListener("guardian:session-expired", onSessionExpired);
+  }, [endSession]);
 
   useEffect(() => {
     const savedRole = window.sessionStorage.getItem("guardian_admin_role") || "";
@@ -216,92 +283,110 @@ export default function AdminDashboardPage() {
     return () => window.removeEventListener("guardian:token-refreshed", onTokenRefreshed);
   }, []);
 
-  const refreshAutopilot = useCallback(
-    async (authToken: string) => {
-      if (role !== "admin") return;
-      try {
-        setAutopilotStatus(await apiFetch<AutopilotStatus>("/admin/autopilot/status", {}, authToken));
-      } catch {
-        // Admin-only endpoint; polling failures are transient.
-      }
-    },
-    [role]
-  );
-
-  const refreshAppControl = useCallback(
-    async (authToken: string) => {
-      if (role !== "admin") return;
-      try {
-        const [releases, config, usage, notifications] = await Promise.all([
-          apiFetch<AppRelease[]>("/admin/app/releases", {}, authToken),
-          apiFetch<{ values: AppConfigValues }>("/admin/app/config", {}, authToken),
-          apiFetch<UsageOverview>("/admin/usage/overview?days=7", {}, authToken),
-          apiFetch<AdminNotificationRow[]>("/admin/notifications?limit=50", {}, authToken),
-        ]);
-        setAppReleases(releases);
-        setAppConfig(config.values);
-        setAppUsage(usage);
-        setSentNotifications(notifications);
-      } catch {
-        // Admin-only view; keep the last known values.
-      }
-    },
-    [role]
-  );
-
   const loadAllData = useCallback(
     async (authToken: string) => {
+      const seq = ++fullSeqRef.current;
       setLoading(true);
       setError("");
-      const safe = async <T,>(path: string, fallback: T): Promise<T> => {
+      setRefreshWarning("");
+
+      type Result<T> = { ok: true; label: string; value: T } | { ok: false; label: string; message: string };
+      const fetchResult = async <T,>(label: string, path: string): Promise<Result<T>> => {
         try {
-          return await apiFetch<T>(path, {}, authToken);
-        } catch {
-          return fallback;
+          return { ok: true, label, value: await apiFetch<T>(path, {}, authToken) };
+        } catch (err) {
+          return { ok: false, label, message: err instanceof Error ? err.message : "Request failed" };
         }
       };
+
       try {
-        const [dash, inc, kb, mon, logs, guard, events, live, cmds, files] = await Promise.all([
-          safe<DashboardResponse | null>("/admin/dashboard", null),
-          safe<AdminIncident[]>("/admin/incidents", []),
-          safe<KnowledgeDoc[]>("/admin/knowledge", []),
-          safe<AIMonitoring | null>("/admin/ai-monitoring", null),
-          safe<AuditLogEntry[]>("/admin/audit-logs", []),
-          safe<AdminGuardDevice[]>("/admin/guard/devices", []),
-          safe<AdminGuardEvent[]>("/admin/guard/events?limit=100", []),
-          safe<LiveMapResponse | null>("/admin/guard/live-map", null),
-          safe<GuardCommand[]>("/admin/guard/commands?limit=50", []),
-          safe<CaseFileListItem[]>("/admin/case-files?limit=200", []),
+        const [dashR, incR, kbR, monR, logsR, guardR, eventsR, liveR, cmdsR, filesR] = await Promise.all([
+          fetchResult<DashboardResponse>("dashboard", "/admin/dashboard"),
+          fetchResult<AdminIncident[]>("incidents", "/admin/incidents"),
+          fetchResult<KnowledgeDoc[]>("knowledge base", "/admin/knowledge"),
+          fetchResult<AIMonitoring>("AI monitoring", "/admin/ai-monitoring"),
+          fetchResult<AuditLogEntry[]>("audit log", "/admin/audit-logs"),
+          fetchResult<AdminGuardDevice[]>("Guard devices", "/admin/guard/devices"),
+          fetchResult<AdminGuardEvent[]>("Guard events", "/admin/guard/events?limit=100"),
+          fetchResult<LiveMapResponse>("live map", "/admin/guard/live-map"),
+          fetchResult<GuardCommand[]>("command queue", "/admin/guard/commands?limit=50"),
+          fetchResult<CaseFileListItem[]>("case files", "/admin/case-files?limit=200"),
         ]);
-        setDashboard(dash);
-        setIncidents(inc);
-        setKnowledge(kb);
-        setMonitoring(mon);
-        setAuditLogs(logs);
-        setGuardDevices(guard);
-        setGuardEvents(events);
-        setLiveMap(live);
-        setCommands(cmds);
-        setCaseFiles(files);
-        setSelectedDeviceId((current) => current || guard[0]?.id || null);
-        setLastUpdated(new Date());
-        if (!dash && inc.length === 0 && guard.length === 0) {
-          setError("The backend did not return dashboard, incident, or Guard data. Check connectivity and sign-in.");
+        if (seq !== fullSeqRef.current) return;
+
+        const failures: Array<{ label: string; message: string }> = [];
+        const track = <T,>(result: Result<T>) => {
+          if (!result.ok) failures.push({ label: result.label, message: result.message });
+        };
+
+        if (dashR.ok) setDashboard(dashR.value); else track(dashR);
+        if (incR.ok) setIncidents(incR.value); else track(incR);
+        if (kbR.ok) setKnowledge(kbR.value); else track(kbR);
+        if (monR.ok) setMonitoring(monR.value); else track(monR);
+        if (logsR.ok) setAuditLogs(logsR.value); else track(logsR);
+        if (guardR.ok) {
+          const guard = guardR.value;
+          setGuardDevices(guard);
+          setSelectedDeviceId((current) =>
+            current && guard.some((device) => device.id === current) ? current : guard[0]?.id ?? null
+          );
+        } else {
+          track(guardR);
         }
+        if (eventsR.ok) setGuardEvents(eventsR.value); else track(eventsR);
+        if (liveR.ok) setLiveMap(liveR.value); else track(liveR);
+        if (cmdsR.ok) setCommands(cmdsR.value); else track(cmdsR);
+        if (filesR.ok) setCaseFiles(filesR.value); else track(filesR);
+        setLastUpdated(new Date());
+
+        const adminFailures: Array<{ label: string; message: string }> = [];
         if (role === "admin") {
-          const nextUsers = await safe<AdminUser[]>("/admin/users", []);
-          setUsers(nextUsers);
-          await Promise.all([refreshAutopilot(authToken), refreshAppControl(authToken)]);
+          const [usersR, releasesR, configR, usageR, notifyR, autopilotR] = await Promise.all([
+            fetchResult<AdminUser[]>("users", "/admin/users"),
+            fetchResult<AppRelease[]>("app releases", "/admin/app/releases"),
+            fetchResult<{ values: AppConfigValues }>("app config", "/admin/app/config"),
+            fetchResult<UsageOverview>("usage", "/admin/usage/overview?days=7"),
+            fetchResult<AdminNotificationRow[]>("notification history", "/admin/notifications?limit=50"),
+            fetchResult<AutopilotStatus>("autopilot status", "/admin/autopilot/status"),
+          ]);
+          if (seq !== fullSeqRef.current) return;
+          const trackAdmin = <T,>(result: Result<T>) => {
+            if (!result.ok) adminFailures.push({ label: result.label, message: result.message });
+          };
+          if (usersR.ok) setUsers(usersR.value); else trackAdmin(usersR);
+          if (releasesR.ok) setAppReleases(releasesR.value); else trackAdmin(releasesR);
+          if (configR.ok) setAppConfig(configR.value.values); else trackAdmin(configR);
+          if (usageR.ok) setAppUsage(usageR.value); else trackAdmin(usageR);
+          if (notifyR.ok) setSentNotifications(notifyR.value); else trackAdmin(notifyR);
+          if (autopilotR.ok) setAutopilotStatus(autopilotR.value); else trackAdmin(autopilotR);
         } else {
           setUsers([]);
         }
+
+        const allFailures = [...failures, ...adminFailures];
+        const coreFailed = [dashR, incR, guardR, liveR].every((result) => !result.ok);
+        if (coreFailed) {
+          setError("Could not load operational data. Check connectivity and sign in.");
+        } else if (allFailures.length > 0) {
+          setRefreshWarning(
+            `Some live data could not be refreshed: ${allFailures
+              .slice(0, 4)
+              .map((failure) => failure.label)
+              .join(", ")}. Existing data was kept.`
+          );
+        } else {
+          pollFailuresRef.current = 0;
+          setConnectionError("");
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load backend data");
+        if (seq === fullSeqRef.current) {
+          setError(err instanceof Error ? err.message : "Failed to load backend data");
+        }
       } finally {
-        setLoading(false);
+        if (seq === fullSeqRef.current) setLoading(false);
       }
     },
-    [refreshAppControl, refreshAutopilot, role]
+    [role]
   );
 
   useEffect(() => {
@@ -321,43 +406,71 @@ export default function AdminDashboardPage() {
     });
   }, [token]);
 
-  useEffect(() => {
-    if (!token) return;
-    const poll = async () => {
-      if (document.hidden) return;
+  const pollCore = useCallback(
+    async (authToken: string) => {
+      if (!authToken || document.hidden || overlayOpenRef.current || pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      const seqAtStart = fullSeqRef.current;
       try {
         const [live, guard, inc, files, cmds] = await Promise.all([
-          apiFetch<LiveMapResponse>("/admin/guard/live-map", {}, token),
-          apiFetch<AdminGuardDevice[]>("/admin/guard/devices", {}, token),
-          apiFetch<AdminIncident[]>("/admin/incidents", {}, token),
-          apiFetch<CaseFileListItem[]>("/admin/case-files?limit=200", {}, token),
-          apiFetch<GuardCommand[]>("/admin/guard/commands?limit=50", {}, token),
+          apiFetch<LiveMapResponse>("/admin/guard/live-map", {}, authToken),
+          apiFetch<AdminGuardDevice[]>("/admin/guard/devices", {}, authToken),
+          apiFetch<AdminIncident[]>("/admin/incidents", {}, authToken),
+          apiFetch<CaseFileListItem[]>("/admin/case-files?limit=200", {}, authToken),
+          apiFetch<GuardCommand[]>("/admin/guard/commands?limit=50", {}, authToken),
         ]);
+        if (seqAtStart !== fullSeqRef.current) return;
         setLiveMap(live);
         setGuardDevices(guard);
         setIncidents(inc);
         setCaseFiles(files);
         setCommands(cmds);
+        setSelectedDeviceId((current) =>
+          current && guard.some((device) => device.id === current) ? current : guard[0]?.id ?? null
+        );
         setLastUpdated(new Date());
-        await refreshAutopilot(token);
+        pollFailuresRef.current = 0;
+        setConnectionError("");
+
+        if (role === "admin") {
+          try {
+            const autopilot = await apiFetch<AutopilotStatus>("/admin/autopilot/status", {}, authToken);
+            if (seqAtStart === fullSeqRef.current) setAutopilotStatus(autopilot);
+          } catch {
+            // Autopilot status is optional; core polling still succeeded.
+          }
+        }
       } catch {
-        // Transient polling failures do not clear the dashboard.
+        if (seqAtStart !== fullSeqRef.current) return;
+        pollFailuresRef.current += 1;
+        if (pollFailuresRef.current >= 2) {
+          setConnectionError("Live updates are delayed. Showing the last confirmed data.");
+        }
+      } finally {
+        pollInFlightRef.current = false;
       }
-    };
-    const interval = window.setInterval(poll, 12000);
+    },
+    [role]
+  );
+
+  useEffect(() => {
+    if (!token) return;
+    const interval = window.setInterval(() => void pollCore(token), 12000);
     return () => window.clearInterval(interval);
-  }, [token, refreshAutopilot]);
+  }, [token, pollCore]);
 
   const refreshGdIntake = useCallback(async (authToken: string) => {
     if (!authToken) return;
+    const isCurrent = () => window.sessionStorage.getItem(TOKEN_STORAGE_KEY) === authToken;
     setGdLoading(true);
     setGdError("");
     try {
-      setGdIntake(await apiFetch<GdIntakeResponse>("/admin/gd-intake?limit=100", {}, authToken));
+      const data = await apiFetch<GdIntakeResponse>("/admin/gd-intake?limit=100", {}, authToken);
+      if (isCurrent()) setGdIntake(data);
     } catch (err) {
-      setGdError(err instanceof Error ? err.message : "Failed to load GD intake");
+      if (isCurrent()) setGdError(err instanceof Error ? err.message : "Failed to load GD intake");
     } finally {
-      setGdLoading(false);
+      if (isCurrent()) setGdLoading(false);
     }
   }, []);
 
@@ -382,59 +495,36 @@ export default function AdminDashboardPage() {
     await loadAllData(token);
   }, [token, loadAllData]);
 
+  useEffect(() => {
+    if (!token) return;
+    const onVisible = () => {
+      if (!document.hidden) void refreshAll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [token, refreshAll]);
+
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (authBusyRef.current) return;
+    authBusyRef.current = true;
+    setAuthBusy(true);
     setAuthError("");
     try {
       const response = await apiFetch<AuthTokenResponse>("/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),
       });
-      applyAuth(response);
-      setPassword("");
+      if (applyAuth(response)) setPassword("");
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Authentication failed");
+    } finally {
+      authBusyRef.current = false;
+      setAuthBusy(false);
     }
   };
 
-  const handleLogout = () => {
-    window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    window.sessionStorage.removeItem(REFRESH_STORAGE_KEY);
-    window.sessionStorage.removeItem("guardian_admin_role");
-    window.sessionStorage.removeItem("guardian_admin_name");
-    window.sessionStorage.removeItem("guardian_admin_email");
-    window.sessionStorage.removeItem(CRITICAL_SESSION_KEY);
-    setToken("");
-    setRole("");
-    setDisplayName("");
-    setAccountEmail("");
-    setTab("operations");
-    setDashboard(null);
-    setIncidents([]);
-    setUsers([]);
-    setKnowledge([]);
-    setMonitoring(null);
-    setAuditLogs([]);
-    setGuardDevices([]);
-    setGuardEvents([]);
-    setLiveMap(null);
-    setCommands([]);
-    setCaseFiles([]);
-    setAppReleases([]);
-    setAppConfig(null);
-    setAppUsage(null);
-    setSentNotifications([]);
-    setGdIntake(EMPTY_INTAKE);
-    setAutopilotStatus(null);
-    setSelectedIncidentId(null);
-    setSelectedDeviceId(null);
-    setCaseFileRequestId(null);
-    setEmergencyOpen(false);
-    setCommandOpen(false);
-    setPaletteOpen(false);
-    setToasts([]);
-    visitLogged.current = false;
-  };
+  const handleLogout = () => endSession();
 
   const navigate = useCallback(
     (nextTab: TabId) => {
@@ -489,9 +579,13 @@ export default function AdminDashboardPage() {
         token
       );
       pushToast("success", "Command queued", response.note || "The device receives it on the next telemetry sync.");
-      await refreshAll();
+      try {
+        setCommands(await apiFetch<GuardCommand[]>("/admin/guard/commands?limit=50", {}, token));
+      } catch {
+        // The poll will reconcile the queue; the command itself was already accepted.
+      }
     },
-    [token, pushToast, refreshAll]
+    [token, pushToast]
   );
 
   const cancelCommand = useCallback(
@@ -583,8 +677,9 @@ export default function AdminDashboardPage() {
                   {authError}
                 </p>
               )}
-              <button type="submit" className="btn-primary w-full py-2.5">
-                Sign in to operations
+              <button type="submit" className="btn-primary w-full py-2.5" disabled={authBusy}>
+                {authBusy ? <Spinner /> : null}
+                {authBusy ? "Signing in…" : "Sign in to operations"}
               </button>
             </form>
           </div>
@@ -744,12 +839,30 @@ export default function AdminDashboardPage() {
         onToggleTheme={toggleTheme}
         onRefresh={() => void refreshAll()}
         loading={loading}
-        connected={Boolean(liveMap) && !error}
+        connected={Boolean(liveMap) && !connectionError}
         lastUpdated={lastUpdated ? lastUpdated.toLocaleTimeString() : undefined}
         onOpenPalette={() => setPaletteOpen(true)}
         onLogout={handleLogout}
         autopilotArmed={autopilotStatus?.armed}
       >
+        {connectionError && !error && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/25 bg-warning-soft px-4 py-3">
+            <p className="text-sm text-warning-fg">{connectionError}</p>
+            <button type="button" className="btn-ghost border border-warning/25 bg-surface/70" onClick={() => void refreshAll()}>
+              <RefreshCw className="h-4 w-4" />
+              Retry now
+            </button>
+          </div>
+        )}
+        {refreshWarning && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning/25 bg-warning-soft px-4 py-3">
+            <p className="text-sm text-warning-fg">{refreshWarning}</p>
+            <button type="button" className="btn-ghost border border-warning/25 bg-surface/70" onClick={() => void refreshAll()}>
+              <RefreshCw className="h-4 w-4" />
+              Retry refresh
+            </button>
+          </div>
+        )}
         {error && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger-soft px-4 py-3">
             <p className="text-sm text-danger-fg">{error}</p>

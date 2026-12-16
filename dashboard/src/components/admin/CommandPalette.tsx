@@ -106,6 +106,17 @@ export default function CommandPalette({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [open]);
+
+
+
   const items = useMemo<Item[]>(() => {
     const navigation: Item[] = navigationForRole(role).flatMap((group) =>
       group.items.map((item) => {
@@ -203,6 +214,11 @@ export default function CommandPalette({
   useEffect(() => {
     setActive(0);
   }, [query]);
+
+  useEffect(() => {
+    if (!open) return;
+    setActive((current) => Math.min(current, Math.max(0, filtered.length - 1)));
+  }, [open, filtered.length]);
 
   const run = (item: Item) => {
     item.run();

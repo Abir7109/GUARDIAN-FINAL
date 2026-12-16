@@ -16,11 +16,18 @@ export interface AuthTokenResponse {
 
 let refreshInFlight: Promise<string> | null = null;
 
+function expireSession() {
+  window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  window.sessionStorage.removeItem(REFRESH_STORAGE_KEY);
+  window.dispatchEvent(new CustomEvent("guardian:session-expired"));
+}
+
 async function refreshAccessToken(): Promise<string> {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       const refreshToken = window.sessionStorage.getItem(REFRESH_STORAGE_KEY);
       if (!refreshToken) {
+        expireSession();
         throw new Error("Session expired. Please sign in again.");
       }
       const resp = await fetch(`${API_BASE}/auth/refresh`, {
@@ -30,8 +37,7 @@ async function refreshAccessToken(): Promise<string> {
         cache: "no-store",
       });
       if (!resp.ok) {
-        window.sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-        window.sessionStorage.removeItem(REFRESH_STORAGE_KEY);
+        expireSession();
         throw new Error("Session expired. Please sign in again.");
       }
       const data = (await resp.json()) as AuthTokenResponse;

@@ -162,18 +162,47 @@ export function Progress({ value, tone = "brand" }: { value: number; tone?: "bra
   );
 }
 
+const FOCUSABLE_SELECTOR =
+  "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
 function useDialogFocus(open: boolean, ref: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
-    const timer = window.setTimeout(() => {
-      const focusable = ref.current?.querySelector<HTMLElement>(
-        "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"
+    const node = ref.current;
+    const listFocusable = () =>
+      Array.from(node?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? []).filter(
+        (element) => element.offsetParent !== null || element === document.activeElement
       );
-      focusable?.focus();
+    const timer = window.setTimeout(() => {
+      const preferred = node?.querySelector<HTMLElement>(
+        "input:not([disabled]), textarea:not([disabled]), select:not([disabled])"
+      );
+      (preferred ?? listFocusable()[0])?.focus();
     }, 20);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !node) return;
+      const focusable = listFocusable();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      const inside = active ? node.contains(active) : false;
+      if (event.shiftKey && (!inside || active === first)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (!inside || active === last)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
     return () => {
       window.clearTimeout(timer);
+      document.removeEventListener("keydown", onKeyDown);
       previous?.focus?.();
     };
   }, [open, ref]);
@@ -389,7 +418,9 @@ export function ConfirmDialog({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       title={title}
       description={typeof description === "string" ? description : undefined}
       footer={

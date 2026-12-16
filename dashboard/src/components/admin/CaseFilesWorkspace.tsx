@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ClipboardCopy,
@@ -61,21 +61,40 @@ export default function CaseFilesWorkspace({
   const [regenerating, setRegenerating] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const openSeqRef = useRef(0);
+  const regenSeqRef = useRef(0);
+  const selectedIncidentRef = useRef<string | null>(null);
 
   const open = async (incidentId: string) => {
+    const seq = ++openSeqRef.current;
+    regenSeqRef.current += 1;
+    selectedIncidentRef.current = incidentId;
     setLoading(true);
+    setRegenerating(false);
     setError("");
     setNotice("");
     setSelectedListId(incidentId);
     try {
       const detail = await apiFetch<CaseFileDetail>(`/admin/incidents/${incidentId}/case-file`, {}, token);
-      setSelected(detail);
+      if (seq === openSeqRef.current) setSelected(detail);
     } catch (err) {
-      setSelected(null);
-      setError(err instanceof Error ? err.message : "Failed to load case file");
+      if (seq === openSeqRef.current) {
+        setSelected(null);
+        setError(err instanceof Error ? err.message : "Failed to load case file");
+      }
     } finally {
-      setLoading(false);
+      if (seq === openSeqRef.current) setLoading(false);
     }
+  };
+
+  const closeDetail = () => {
+    openSeqRef.current += 1;
+    regenSeqRef.current += 1;
+    selectedIncidentRef.current = null;
+    setSelected(null);
+    setSelectedListId(null);
+    setLoading(false);
+    setRegenerating(false);
   };
 
   useEffect(() => {
@@ -114,15 +133,20 @@ export default function CaseFilesWorkspace({
 
   const regenerate = async () => {
     if (!selected || regenerating) return;
+    const incidentId = selected.incident_id;
+    const beforeVersion = selected.draft_version ?? 0;
+    const seq = ++regenSeqRef.current;
+    const isCurrent = () => seq === regenSeqRef.current && selectedIncidentRef.current === incidentId;
     setRegenerating(true);
     setError("");
     setNotice("AI enhancement queued. Polling for the new draft…");
     try {
-      const beforeVersion = selected.draft_version ?? 0;
-      await apiFetch(`/admin/case-files/${selected.incident_id}/regenerate`, { method: "POST" }, token);
+      await apiFetch(`/admin/case-files/${incidentId}/regenerate`, { method: "POST" }, token);
       for (let attempt = 0; attempt < 6; attempt += 1) {
         await new Promise((resolve) => window.setTimeout(resolve, 2000));
-        const detail = await apiFetch<CaseFileDetail>(`/admin/incidents/${selected.incident_id}/case-file`, {}, token);
+        if (!isCurrent()) return;
+        const detail = await apiFetch<CaseFileDetail>(`/admin/incidents/${incidentId}/case-file`, {}, token);
+        if (!isCurrent()) return;
         if ((detail.draft_version ?? 0) > beforeVersion) {
           setSelected(detail);
           setNotice(
@@ -131,16 +155,16 @@ export default function CaseFilesWorkspace({
               : "Case file refreshed with the deterministic fallback."
           );
           await onRefresh();
-          setRegenerating(false);
           return;
         }
       }
+      if (!isCurrent()) return;
       setNotice("AI enhancement is still processing. Refresh the case file to check again.");
       await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to queue regeneration");
+      if (isCurrent()) setError(err instanceof Error ? err.message : "Failed to queue regeneration");
     } finally {
-      setRegenerating(false);
+      if (seq === regenSeqRef.current) setRegenerating(false);
     }
   };
 
@@ -218,10 +242,7 @@ export default function CaseFilesWorkspace({
                 <div className="border-b border-line p-4">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelected(null);
-                      setSelectedListId(null);
-                    }}
+                    onClick={closeDetail}
                     className="mb-2 inline-flex items-center gap-1 text-xs text-muted hover:text-ink xl:hidden"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
