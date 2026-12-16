@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, CheckCircle2, Info, Loader2, X } from "lucide-react";
 import { classNames } from "@/lib/admin-ui";
 
@@ -247,8 +248,8 @@ export function Modal({
       document.body.style.overflow = previous;
     };
   }, [open]);
-  if (!open) return null;
-  return (
+  if (!open || typeof document === "undefined") return null;
+  return createPortal(
     <div className="fixed inset-0 z-[1200] flex items-center justify-center p-4">
       <button
         type="button"
@@ -285,7 +286,8 @@ export function Modal({
         <div className="max-h-[70vh] overflow-y-auto px-5 py-4 thin-scrollbar">{children}</div>
         {footer && <div className="border-t border-line bg-subtle/60 px-5 py-3">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -317,8 +319,8 @@ export function Drawer({
       document.body.style.overflow = previous;
     };
   }, [open]);
-  if (!open) return null;
-  return (
+  if (!open || typeof document === "undefined") return null;
+  return createPortal(
     <div className="fixed inset-0 z-[1100] flex justify-end">
       <button
         type="button"
@@ -355,7 +357,8 @@ export function Drawer({
         <div className="flex-1 overflow-y-auto px-5 py-4 thin-scrollbar">{children}</div>
         {footer && <div className="border-t border-line bg-subtle/60 px-5 py-3">{footer}</div>}
       </aside>
-    </div>
+    </div>,
+    document.body
   );
 }
 

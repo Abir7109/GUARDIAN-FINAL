@@ -25,28 +25,31 @@ type Props = {
   isAdmin: boolean;
 };
 
-function levelBadgeClass(level: string) {
-  switch (level) {
-    case "error":
-      return "border-danger/25 bg-danger-soft text-danger-fg";
-    case "warn":
-      return "border-warning/25 bg-warning-soft text-warning-fg";
-    case "debug":
-      return "border-line bg-subtle text-muted";
-    default:
-      return "border-success/25 bg-success-soft text-success-fg";
-  }
-}
+const LEVEL_STYLES: Record<string, { badge: string; accent: string; dot: string }> = {
+  error: {
+    badge: "border-danger/25 bg-danger-soft text-danger-fg",
+    accent: "border-l-danger/70",
+    dot: "bg-danger",
+  },
+  warn: {
+    badge: "border-warning/25 bg-warning-soft text-warning-fg",
+    accent: "border-l-warning/70",
+    dot: "bg-warning",
+  },
+  debug: {
+    badge: "border-line bg-subtle text-muted",
+    accent: "border-l-line",
+    dot: "bg-muted",
+  },
+  info: {
+    badge: "border-success/25 bg-success-soft text-success-fg",
+    accent: "border-l-success/60",
+    dot: "bg-success",
+  },
+};
 
-function levelRowClass(level: string) {
-  switch (level) {
-    case "error":
-      return "border-danger/30 bg-danger-soft/40";
-    case "warn":
-      return "border-warning/25 bg-warning-soft/30";
-    default:
-      return "border-line bg-surface";
-  }
+function styleFor(level: string) {
+  return LEVEL_STYLES[level] ?? LEVEL_STYLES.info;
 }
 
 function latestReceivedAt(logs: DeviceLogEntry[], fallback: string) {
@@ -195,6 +198,8 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
     return Array.from(set);
   }, [logs]);
 
+  const hasFilters = Boolean(tester || deviceId || tag || level !== "all");
+
   async function clearLogs() {
     if (!isAdmin || clearing) return;
     setClearing(true);
@@ -244,218 +249,248 @@ export default function DeviceLogs({ token, isAdmin }: Props) {
     }
   }
 
+  function resetFilters() {
+    setLevel("all");
+    setTesterInput("");
+    setTester("");
+    setDeviceInput("");
+    setDeviceId("");
+    setTagInput("");
+    setTag("");
+  }
+
   return (
-    <div className="space-y-5">
-      <div className="panel flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex items-start gap-3">
-          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-strong">
-            <ScrollText className="h-4 w-4" />
-          </div>
-          <div>
-            <h2 className="text-sm font-semibold text-ink">Tester Device Logs</h2>
-            <p className="text-xs text-muted">
-              Live stream from tester APKs • refreshes every {POLL_MS / 1000}s while visible
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="flex items-center gap-1.5 rounded-full border border-line bg-subtle px-2.5 py-1 text-muted">
-            <span className="relative flex h-1.5 w-1.5">
-              {!paused && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
-              )}
-              <span
-                className={`relative inline-flex h-1.5 w-1.5 rounded-full ${
-                  paused ? "bg-warning" : "bg-success"
-                }`}
-              />
+    <div className="space-y-4">
+      <section className="panel overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-subtle px-2.5 py-1 font-medium text-ink">
+              <span className="relative flex h-2 w-2">
+                {!paused && (
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
+                )}
+                <span
+                  className={`relative inline-flex h-2 w-2 rounded-full ${
+                    paused ? "bg-warning" : "bg-success"
+                  }`}
+                />
+              </span>
+              {paused ? "Paused" : "Live"}
             </span>
-            {paused ? "Paused" : "Live"}
-          </span>
-          <span className="rounded-full border border-line bg-subtle px-2.5 py-1 font-mono text-ink">
-            {logs.length} shown
-          </span>
-          <span className="rounded-full border border-danger/25 bg-danger-soft px-2.5 py-1 font-semibold text-danger-fg">
-            {counts.error} errors
-          </span>
-          <span className="rounded-full border border-warning/25 bg-warning-soft px-2.5 py-1 font-semibold text-warning-fg">
-            {counts.warn} warnings
-          </span>
-          {lastUpdated && <span className="text-xs text-muted">updated {lastUpdated}</span>}
-        </div>
-      </div>
-
-      <div className="panel grid gap-3 p-4 lg:grid-cols-12">
-        <label className="block text-xs font-medium text-muted lg:col-span-2">
-          Level
-          <select
-            value={level}
-            onChange={(event) => setLevel(event.target.value)}
-            className="field mt-1.5 h-9 min-h-0 py-1.5"
-          >
-            {LEVELS.map((option) => (
-              <option key={option} value={option}>
-                {option === "all" ? "All levels" : option}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block text-xs font-medium text-muted lg:col-span-3">
-          Tester
-          <input
-            value={testerInput}
-            onChange={(event) => setTesterInput(event.target.value)}
-            placeholder="e.g. rafi"
-            list="device-log-testers"
-            className="field mt-1.5 h-9 min-h-0 py-1.5"
-          />
-          <datalist id="device-log-testers">
-            {knownTesters.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-        </label>
-        <label className="block text-xs font-medium text-muted lg:col-span-3">
-          Device
-          <input
-            value={deviceInput}
-            onChange={(event) => setDeviceInput(event.target.value)}
-            placeholder="device id"
-            list="device-log-devices"
-            className="field mt-1.5 h-9 min-h-0 py-1.5 font-mono"
-          />
-          <datalist id="device-log-devices">
-            {knownDevices.map(([id, label]) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
-          </datalist>
-        </label>
-        <label className="block text-xs font-medium text-muted lg:col-span-2">
-          Tag
-          <input
-            value={tagInput}
-            onChange={(event) => setTagInput(event.target.value)}
-            placeholder="e.g. guard.trigger"
-            className="field mt-1.5 h-9 min-h-0 py-1.5 font-mono"
-          />
-        </label>
-        <div className="flex flex-wrap items-end gap-2 lg:col-span-2">
-          <button
-            type="button"
-            onClick={() => setPaused((current) => !current)}
-            className={paused ? "btn-soft h-9" : "btn-ghost h-9 border border-line bg-surface"}
-          >
-            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-            {paused ? "Resume" : "Pause"}
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadRef.current(true)}
-            disabled={loading}
-            className="btn-ghost h-9 border border-line bg-surface"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => void copyVisibleLogs()} className="btn-soft h-9">
-            <ClipboardCopy className="h-3.5 w-3.5" /> Copy visible
-          </button>
-          {isAdmin && (
-            <button type="button" onClick={() => setClearOpen(true)} className="btn-danger-soft h-9">
-              <Trash2 className="h-3.5 w-3.5" /> Clear stored logs
+            <span className="rounded-full border border-line bg-subtle px-2.5 py-1 tabular text-muted">
+              {logs.length} in buffer
+            </span>
+            {lastUpdated && <span className="text-muted">updated {lastUpdated}</span>}
+            {hasFilters && (
+              <button type="button" className="btn-ghost h-7 px-2 text-xs text-brand-strong" onClick={resetFilters}>
+                Clear filters
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" onClick={() => void copyVisibleLogs()} className="btn-ghost h-8 border border-line px-2 text-xs">
+              <ClipboardCopy className="h-3.5 w-3.5" /> Copy
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setPaused((current) => !current)}
+              className="btn-ghost h-8 border border-line px-2 text-xs"
+              aria-pressed={paused}
+            >
+              {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+              {paused ? "Resume" : "Pause"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadRef.current(true)}
+              disabled={loading}
+              className="btn-ghost h-8 border border-line px-2 text-xs"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+            {isAdmin && (
+              <button type="button" onClick={() => setClearOpen(true)} className="btn-danger-soft h-8 px-2 text-xs">
+                <Trash2 className="h-3.5 w-3.5" /> Clear stored
+              </button>
+            )}
+          </div>
         </div>
-        {serverTime && (
-          <span className="font-mono text-xs text-muted">
-            server {new Date(serverTime).toLocaleString()}
-          </span>
-        )}
-      </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-subtle/40 px-3 py-2">
+          {LEVELS.map((option) => {
+            const active = level === option;
+            const count =
+              option === "all"
+                ? logs.length
+                : counts[option as keyof typeof counts] ?? 0;
+            return (
+              <button
+                key={option}
+                type="button"
+                onClick={() => setLevel(option)}
+                aria-pressed={active}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                  active
+                    ? option === "all"
+                      ? "border-brand/25 bg-brand-soft text-brand-strong"
+                      : styleFor(option).badge
+                    : "border-line bg-surface text-muted hover:text-ink"
+                }`}
+              >
+                {option !== "all" && <span className={`h-1.5 w-1.5 rounded-full ${styleFor(option).dot}`} />}
+                {option === "all" ? "All levels" : option.toUpperCase()}
+                <span className="tabular opacity-70">{count}</span>
+              </button>
+            );
+          })}
+          <span className="ml-auto hidden text-xs text-muted sm:inline">Level filters apply to the live query.</span>
+        </div>
+
+        <div className="grid gap-2 p-3 md:grid-cols-3">
+          <label className="block text-xs font-medium text-muted">
+            Tester
+            <input
+              value={testerInput}
+              onChange={(event) => setTesterInput(event.target.value)}
+              placeholder="e.g. rafi"
+              list="device-log-testers"
+              className="field mt-1 h-9 min-h-0 py-1.5"
+            />
+            <datalist id="device-log-testers">
+              {knownTesters.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </label>
+          <label className="block text-xs font-medium text-muted">
+            Device
+            <input
+              value={deviceInput}
+              onChange={(event) => setDeviceInput(event.target.value)}
+              placeholder="device id"
+              list="device-log-devices"
+              className="field mt-1 h-9 min-h-0 py-1.5 font-mono"
+            />
+            <datalist id="device-log-devices">
+              {knownDevices.map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </datalist>
+          </label>
+          <label className="block text-xs font-medium text-muted">
+            Tag
+            <input
+              value={tagInput}
+              onChange={(event) => setTagInput(event.target.value)}
+              placeholder="e.g. guard.trigger"
+              className="field mt-1 h-9 min-h-0 py-1.5 font-mono"
+            />
+          </label>
+        </div>
+      </section>
 
       {error && (
-        <div className="rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-sm text-danger-fg">
+        <div className="flex items-start gap-2 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2 text-sm text-danger-fg">
+          <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-danger" />
           {error}
         </div>
       )}
       {notice && (
-        <div className="rounded-xl border border-success/25 bg-success-soft px-3 py-2 text-sm text-success-fg">
+        <div className="flex items-start gap-2 rounded-xl border border-success/25 bg-success-soft px-3 py-2 text-sm text-success-fg">
+          <span className="mt-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-success" />
           {notice}
         </div>
       )}
 
-      {loading && logs.length === 0 ? (
-        <div className="panel flex items-center gap-2 p-6 text-sm text-muted">
-          <RefreshCw className="h-4 w-4 animate-spin text-brand" /> Loading tester logs...
+      <section className="panel overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+            <ScrollText className="h-4 w-4 text-brand" />
+            Stream
+            <span className="rounded-full border border-line bg-subtle px-2 py-0.5 text-xs font-medium tabular text-muted">
+              newest first
+            </span>
+          </h2>
+          {serverTime && (
+            <span className="font-mono text-xs text-muted">
+              server {new Date(serverTime).toLocaleString()}
+            </span>
+          )}
         </div>
-      ) : logs.length === 0 ? (
-        <div className="panel space-y-2 p-6 text-sm text-muted">
-          <p className="font-semibold text-ink">No tester logs yet.</p>
-          <p>
-            Ask the tester to open Guard, save their tester name in the diagnostics card, and tap
-            “Send logs now”. Logs also upload automatically every 10 seconds after app activity.
-          </p>
-          <p className="text-xs">
-            Uploads use the anonymous <span className="font-mono">X-Guard-Log-Key</span>; no user
-            account is required.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {logs.map((entry) => (
-            <div
-              key={entry.id}
-              className={`rounded-xl border px-4 py-3 ${levelRowClass(entry.level)}`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span
-                    className={`rounded-full border px-2 py-0.5 font-mono font-semibold uppercase ${levelBadgeClass(
-                      entry.level
-                    )}`}
-                  >
-                    {entry.level}
-                  </span>
-                  <span className="font-mono font-medium text-brand-strong">{entry.tag}</span>
-                  <span className="text-muted">{new Date(entry.occurred_at).toLocaleString()}</span>
-                  {entry.tester_name && (
-                    <span className="rounded-full border border-line bg-surface px-2 py-0.5 font-medium text-ink">
-                      {entry.tester_name}
-                    </span>
-                  )}
-                  <span className="font-mono text-muted">
-                    {entry.device_label || entry.device_id.slice(0, 14)}
-                  </span>
-                  {entry.app_version && <span className="text-muted">v{entry.app_version}</span>}
-                </div>
-                <span className="font-mono text-xs text-muted">
-                  recv {new Date(entry.received_at).toLocaleTimeString()}
-                </span>
-              </div>
-              <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ink">
-                {entry.message}
-              </p>
-              {Object.keys(entry.metadata || {}).length > 0 && (
-                <details className="mt-1.5">
-                  <summary className="cursor-pointer text-xs font-medium text-muted hover:text-ink">
-                    metadata ({Object.keys(entry.metadata).length})
-                  </summary>
-                  <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-subtle p-2 font-mono text-xs text-muted">
-                    {JSON.stringify(entry.metadata, null, 2)}
-                  </pre>
-                </details>
-              )}
+
+        {loading && logs.length === 0 ? (
+          <div className="flex items-center gap-2 px-4 py-10 text-sm text-muted">
+            <RefreshCw className="h-4 w-4 animate-spin text-brand" /> Loading tester logs…
+          </div>
+        ) : logs.length === 0 ? (
+          <div className="px-5 py-10 text-center">
+            <div className="mx-auto grid h-10 w-10 place-items-center rounded-xl bg-subtle text-muted">
+              <ScrollText className="h-5 w-5" />
             </div>
-          ))}
-        </div>
-      )}
+            <p className="mt-3 text-sm font-semibold text-ink">No tester logs in this view</p>
+            <p className="mx-auto mt-1 max-w-lg text-xs leading-5 text-muted">
+              Ask the tester to open Guard, save a tester name in diagnostics, and tap “Send logs now”.
+              Logs also upload automatically every 10 seconds after app activity.
+            </p>
+            {hasFilters && (
+              <button type="button" className="btn-soft mt-3 h-8 text-xs" onClick={resetFilters}>
+                Clear filters
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="max-h-[calc(100vh-25rem)] min-h-[20rem] overflow-y-auto thin-scrollbar">
+            {logs.map((entry) => {
+              const style = styleFor(entry.level);
+              const metadataCount = Object.keys(entry.metadata || {}).length;
+              return (
+                <article
+                  key={entry.id}
+                  className={`border-b border-l-2 border-line px-3 py-2 transition last:border-b-0 hover:bg-subtle/35 ${style.accent}`}
+                >
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-mono text-xs tabular text-muted">
+                      {new Date(entry.occurred_at).toLocaleTimeString()}
+                    </span>
+                    <span className={`rounded-full border px-1.5 py-0.5 font-mono text-xs font-semibold uppercase ${style.badge}`}>
+                      {entry.level}
+                    </span>
+                    <span className="font-mono text-xs font-semibold text-brand-strong">{entry.tag}</span>
+                    {entry.tester_name && (
+                      <span className="rounded-full border border-line bg-surface px-1.5 py-0.5 text-xs font-medium text-ink">
+                        {entry.tester_name}
+                      </span>
+                    )}
+                    <span className="font-mono text-xs text-muted">
+                      {entry.device_label || entry.device_id.slice(0, 14)}
+                    </span>
+                    {entry.app_version && <span className="text-xs text-muted">v{entry.app_version}</span>}
+                    <span className="ml-auto font-mono text-xs text-muted">
+                      recv {new Date(entry.received_at).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ink">
+                    {entry.message}
+                  </p>
+                  {metadataCount > 0 && (
+                    <details className="mt-1">
+                      <summary className="cursor-pointer select-none text-xs font-medium text-muted hover:text-ink">
+                        Details ({metadataCount})
+                      </summary>
+                      <pre className="mt-1 overflow-x-auto whitespace-pre-wrap rounded-lg border border-line bg-subtle p-2 font-mono text-xs text-muted">
+                        {JSON.stringify(entry.metadata, null, 2)}
+                      </pre>
+                    </details>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <ConfirmDialog
         open={clearOpen}

@@ -490,6 +490,10 @@ export default function AdminDashboardPage() {
     if (!canAccessTab(tab, role)) setTab("operations");
   }, [token, role, tab]);
 
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [tab]);
+
   const refreshAll = useCallback(async () => {
     if (!token) return;
     await loadAllData(token);

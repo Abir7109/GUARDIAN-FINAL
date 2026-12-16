@@ -505,7 +505,7 @@ Work:
   page chunk contains the emergency auto-open key and Immediate actions),
   API `/health` returns 200, and OpenAPI exposes 106 paths.
 - **Outstanding external checks.** Production admin credentials, TextBee/FCM
-  configuration, migration 011 release seed, and the manual device end-to-end
+  configuration, database migration state, and the manual device end-to-end
   checklist must be verified against the deployed environment; the redesign
   itself is implemented, deployed, and validated.
 
@@ -539,3 +539,34 @@ Work:
   Production serves page chunk `page-4ffca44bab9204c6.js` with the delayed-data
   and partial-refresh markers, API `/health` returns 200, and OpenAPI exposes
   106 paths.
+
+### 2026-12-16 — Admin users and device-log modernization
+
+- **Users.** Added account statistics, a responsive user table, explicit
+  activity/block/delete actions, and a per-user activity drawer backed by
+  `GET /admin/users/{id}/usage` (7/30/90-day windows, sessions, screen views,
+  events, devices, top screens, and recent events). The drawer guards against
+  stale responses, retries failed loads, and keeps role/block/delete
+  confirmations intact. Self-role and self-delete controls remain disabled.
+- **Device logs.** Replaced the raw log table with a live tester console:
+  pause/resume, copy, refresh, stored-log clearing with confirmation, level
+  pills with live counts, tester/device/tag filters, connection status, buffer
+  count, expandable metadata, and explicit empty/error guidance. Existing
+  polling, cursor, 1,500-entry buffer, and `/diagnostics/logs` behavior are
+  unchanged.
+- **Interaction and layout fixes.** Modals and drawers now render through a
+  portal so fixed overlays cover the full viewport even inside animated
+  workspaces. Restored icon-only button padding, search-field icon insets, and
+  auto-width filter fields that Tailwind utility precedence had overridden.
+  Tab changes now reset scroll position. Added a dashboard favicon to remove
+  the remaining 404 request.
+- **Local verification.** The local SQLite schema was stale and admin reads
+  returned 500s; upgraded it with `python -m alembic -c backend\alembic.ini
+  upgrade head` (migrations 008–010; 010 is the latest). All 17 read-only admin
+  endpoints then returned 200, including user usage. Playwright checks on a
+  fresh production build at 1440px and 390px covered Users, the activity drawer
+  on desktop and mobile, and Device logs in light and dark themes: no page
+  errors, no horizontal overflow, and no 404s. Demo users currently report zero
+  sessions/events while device metadata remains visible.
+- **Validation.** `npx tsc --noEmit` passes; `npm run build` passes with `/` at
+  191 kB and 294 kB first-load JS; backend suite remains 43 passed.

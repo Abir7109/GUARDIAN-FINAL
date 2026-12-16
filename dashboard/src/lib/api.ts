@@ -152,6 +152,33 @@ export interface AdminUser {
   blocked_reason?: string | null;
 }
 
+export interface AdminUserUsage {
+  user_id: string;
+  email: string;
+  is_active: boolean;
+  blocked_reason?: string | null;
+  window_days: number;
+  event_counts: Record<string, number>;
+  sessions: number;
+  top_screens: Array<{ screen: string; count: number }>;
+  recent_events: Array<{
+    id: string;
+    event_type: string;
+    screen?: string | null;
+    duration_seconds?: number | null;
+    metadata: Record<string, unknown>;
+    occurred_at?: string | null;
+  }>;
+  devices: Array<{
+    id: string;
+    label?: string | null;
+    app_version?: string | null;
+    armed: boolean;
+    push_ready: boolean;
+    last_seen_at?: string | null;
+  }>;
+}
+
 export interface AppRelease {
   id: string;
   platform: string;

@@ -154,6 +154,14 @@ textarea:disabled {
     background 160ms ease;
 }
 
+.field.w-auto {
+  width: auto;
+}
+
+.field.pl-9 {
+  padding-left: 2.25rem;
+}
+
 .field::placeholder {
   color: rgb(var(--muted) / 0.78);
 }
@@ -263,6 +271,16 @@ select.field {
   background: transparent;
   color: rgb(var(--muted));
   border-color: transparent;
+}
+
+.btn-primary.px-0,
+.btn-secondary.px-0,
+.btn-soft.px-0,
+.btn-danger.px-0,
+.btn-danger-soft.px-0,
+.btn-ghost.px-0 {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 .btn-ghost:hover {
