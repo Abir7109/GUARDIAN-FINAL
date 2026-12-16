@@ -533,3 +533,9 @@ Work:
   page scroll.
 - **Validation.** `npm run build` (Next.js 15.5.29) passes; `/` is 189 kB with
   292 kB first-load JS. Backend suite: 43 passed.
+- **Deployment.** Committed `94749e4` and pushed to the `render` and `final`
+  remotes; triggered both Render hooks (dashboard deploy
+  `dep-dch5ov1ksfps738joq7g`, API deploy `dep-dch5ous0916s73a24tr0`).
+  Production serves page chunk `page-4ffca44bab9204c6.js` with the delayed-data
+  and partial-refresh markers, API `/health` returns 200, and OpenAPI exposes
+  106 paths.
