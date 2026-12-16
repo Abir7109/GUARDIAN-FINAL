@@ -1,6 +1,6 @@
 # Guardian AI Admin Console — UI Redesign Plan
 
-Status: IN PROGRESS  
+Status: IMPLEMENTED - deployed and locally validated  
 Created: 2026-12-16  
 Owner: Guardian AI engineering
 
@@ -498,7 +498,13 @@ Work:
 - **Validation.** `npm run build` (Next.js 15.5.29) compiles successfully;
   `/` is 188 kB with 290 kB first-load JS. Backend suite:
   `python -m pytest backend/app/tests/test_guardian_backend.py -q` → 43 passed.
+- **Deployment.** Pushed commit `ae0bc28` to the `render` and `final` remotes,
+  triggered both Render deploy hooks (dashboard deploy `dep-dch56rgm7kps73bl23f0`,
+  API deploy `dep-dch56rutlv9c7381qdpg`), and verified production:
+  dashboard serves the new build (`/_next/static/css/e7a9b2ef2501b202.css`,
+  page chunk contains the emergency auto-open key and Immediate actions),
+  API `/health` returns 200, and OpenAPI exposes 106 paths.
 - **Outstanding external checks.** Production admin credentials, TextBee/FCM
   configuration, migration 011 release seed, and the manual device end-to-end
   checklist must be verified against the deployed environment; the redesign
-  itself is implemented and locally validated.
+  itself is implemented, deployed, and validated.
