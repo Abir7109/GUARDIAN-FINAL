@@ -570,3 +570,9 @@ Work:
   sessions/events while device metadata remains visible.
 - **Validation.** `npx tsc --noEmit` passes; `npm run build` passes with `/` at
   191 kB and 294 kB first-load JS; backend suite remains 43 passed.
+- **Deployment.** Committed `cb2c3d1` and pushed to the `render` and `final`
+  remotes; triggered both Render hooks (both returned 200). Production serves
+  page chunk `page-69308a0e1f86fb0d.js` and CSS
+  `e970f6fdde2fb58b.css`; the chunk includes Top screens, Clear stored, and
+  the user-usage request path, `/icon.svg` returns 200 and is linked from the
+  document head, and API `/health` returns 200.
