@@ -1,10 +1,26 @@
 # Plan: Notification delete/unsend + GD draft intake link + AI resend
 
-Status: PLANNED — implementation not started
+Status: IMPLEMENTED — v1.4.0 released; GD SMS/PDF follow-up and mandatory Render hook workflow active
 Created: 2026-12-15
 Owner: opencode
 Target release: Android 1.4.0 (versionCode 7), backend migration `010` + release seed `011`, dashboard GD Intake tab
 Related plans: `PLAN_INTRUDER_PHOTOS.md`, `AI_AUTOPILOT_PLAN.md`
+
+---
+
+## MANDATORY Render deploy workflow (do after every change/push)
+
+- Render deploy hooks are saved locally in **`render-deploy-hooks.local`** (gitignored via `*.local`; contains secret keys, so never commit or paste them into repo files).
+  - API service hook target: `https://api.render.com/deploy/srv-dc5279k9v7es738t26u0`
+  - Dashboard service hook target: `https://api.render.com/deploy/srv-dc526uk9v7es738t0kh0`
+- After every `git push render main`, **always trigger both deploy hooks**:
+  ```powershell
+  $hooks = Get-Content render-deploy-hooks.local | ConvertFrom-Json
+  Invoke-WebRequest -Method Post -Uri $hooks.api -UseBasicParsing | Out-Null
+  Invoke-WebRequest -Method Post -Uri $hooks.dashboard -UseBasicParsing | Out-Null
+  ```
+- Then verify: API `https://guardian-api-edy8.onrender.com/health` returns 200, expected OpenAPI path is live, and dashboard `https://guardian-dashboard-e7b6.onrender.com` returns 200.
+- **This is mandatory work**: do not treat a push as deployed until the hook POSTs and live checks succeed.
 
 ---
 
@@ -20,7 +36,7 @@ Ship two user-facing Guardian AI features:
 2. **GD draft intake link + automatic AI finalize/resend**
    - When a remote device triggers lockdown, the GD draft shown in the Guardian app is sent as a unique, expiring web link to the number/chat that triggered the lockdown.
    - The recipient opens a public mobile form, fills missing information (full IMEI, existing GD copy photos, reporter details, etc.), uploads documents, and submits.
-   - The admin panel records the submission; the backend automatically finalizes the draft with AI when consent allows (deterministic fallback otherwise), renders a PDF, and SMS-resends the final draft link to the reporter/trigger number.
+   - The admin panel records the submission; the backend automatically finalizes the draft with AI when consent allows (deterministic fallback otherwise), renders a PDF, and SMS-resends the final draft link to the triggering device/trusted recipient only (never the form reporter phone).
    - Admins can view the full intake workflow and manually retry/resend/revoke.
 
 Out of scope for this release:
@@ -751,9 +767,9 @@ Rollback considerations:
 
 ### Phase 6 — Release and verification
 - [x] Version bump 1.4.0/code 7.
-- [x] Release APK built/signed/hashed: 51,725,473 bytes, SHA-256 `0149aa688bb41cee20b6b5a09abc691916f2090c1ebee46564165fd1a0763d90`.
+- [x] Release APK built/signed/hashed: 51,725,473 bytes, SHA-256 `d1a12dccee893122d40e1bfadccb7bea5d1fc29af744da1ad8657660e6638d65`.
 - [ ] Migration 011 release seed.
-- [x] Backend/dashboard deploy: Render health 200 and 105 OpenAPI paths including GD intake/unsend routes; production dashboard chunk contains GD Intake/Unsend.
+- [x] Backend/dashboard deploy: Render health 200 and 106 OpenAPI paths including GD intake/unsend routes and final attachment downloads; production dashboard chunk contains GD Intake/Unsend.
 - [ ] Production admin auth/env config verification (admin credentials, TextBee, FCM still unconfirmed).
 - [x] Website APK upload `guardian-ai-v1.4.0.apk`, site.ts/metadata updated, old v1.2/v1.3 links 301 to v1.4.0, Netlify production deploy live with verified 51,725,473-byte APK and matching SHA-256.
 - [ ] Manual E2E checklist completed.
@@ -763,19 +779,23 @@ Rollback considerations:
 - [x] Proof images embedded in final draft PDF; attachment list includes secure token-scoped links.
 - [x] Public attachment endpoint enforces final token validity/revocation and submission ownership.
 - [x] `pillow>=11.0.0` added; backend tests expanded to 43 passing.
-- [x] No Android change required; v1.4.0/code 7 APK remains current.
+- [x] No Android code change required, but APK rebuilt from current code (`c6e5d1f`) as requested and republished: 51,725,473 bytes, SHA-256 `d1a12dccee893122d40e1bfadccb7bea5d1fc29af744da1ad8657660e6638d65`; v1.4.0/code 7 unchanged.
+- [x] Mandatory Render hooks: saved in gitignored `render-deploy-hooks.local`; POSTed API and dashboard hooks (both HTTP 200) after push.
+- [x] Post-hook live verification: API `/health` 200, OpenAPI 106 paths including `/gd-final/{token}/attachments/{attachment_id}`, dashboard 200.
+- [x] Netlify redeployed with rebuilt APK and new SHA in `site.ts`; live download verified 51,725,473 bytes, SHA-256 `d1a12dccee893122d40e1bfadccb7bea5d1fc29af744da1ad8657660e6638d65`, new JS bundle contains updated hash.
 
 ### Verification results (2026-12-16)
 - `python -m pytest backend/app/tests/test_guardian_backend.py -q` -> 43 passed after security hardening and GD follow-up fixes.
-- GD PDF proof follow-up: valid image proofs (JPEG/PNG/WebP) are embedded as resized thumbnails; all attachments list filename/type/size and expose token-scoped `/gd-final/{token}/attachments/{id}` links; route enforces token expiry/revocation and attachment-submission ownership; `pillow>=11.0.0` added for image normalization/EXIF stripping. No Android change is needed, so the live v1.4.0/code 7 APK remains current.
+- GD PDF proof follow-up: valid image proofs (JPEG/PNG/WebP) are embedded as resized thumbnails; all attachments list filename/type/size and expose token-scoped `/gd-final/{token}/attachments/{id}` links; route enforces token expiry/revocation and attachment-submission ownership; `pillow>=11.0.0` added for image normalization/EXIF stripping. No Android code change was needed; the v1.4.0/code 7 APK was rebuilt from current code and republished to the website.
+- Mandatory Render deploy workflow: hooks stored only in gitignored `render-deploy-hooks.local` (keys never committed); both API and dashboard hooks POSTed `200` after push; live API/dashboard verified.
 - Hardening coverage includes revoked/deleted/blocked-owner final PDF rejection, duplicate submission race handling, formatted sensitive-number redaction before AI, GD public per-IP rate limiting behind Render proxy headers, access-log token redaction, sender-phone masking in Android logs/incident descriptions, and durable local delete/revocation tombstones that also block late duplicate pushes.
 - Fresh SQLite `alembic upgrade head` -> 001 through 010 applied successfully.
 - `npx tsc --noEmit` (dashboard) -> passed.
 - `npm run build` (dashboard) -> compiled successfully, static/dynamic routes generated.
-- `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug` -> BUILD SUCCESSFUL.
-- `.\gradlew.bat :app:assembleRelease --no-daemon` -> BUILD SUCCESSFUL; signer `CN=Guardian AI`; `versionCode 7`, `versionName 1.4.0`; release APK 51,725,473 bytes, SHA-256 `0149aa688bb41cee20b6b5a09abc691916f2090c1ebee46564165fd1a0763d90`.
-- Render production live: `/health` 200, 105 OpenAPI paths including all GD intake public/app/admin routes; production dashboard 200 with GD Intake/Unsend UI chunk.
-- Netlify production live at `https://guardianlock.netlify.app`: page shows v1.4.0 and new APK link; APK URL 200, `application/vnd.android.package-archive`, 51,725,473 bytes, downloaded SHA-256 matches; old v1.2/v1.3 APK URLs return 301 to v1.4.0.
+- `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug` -> BUILD SUCCESSFUL (53 Android tests, 0 failures).
+- `.\gradlew.bat clean :app:assembleRelease --console=plain --no-daemon` -> BUILD SUCCESSFUL; `versionCode 7`, `versionName 1.4.0`; rebuilt release APK 51,725,473 bytes, SHA-256 `d1a12dccee893122d40e1bfadccb7bea5d1fc29af744da1ad8657660e6638d65`.
+- Render production live: `/health` 200, 106 OpenAPI paths including all GD intake public/app/admin routes and attachment download route; production dashboard 200 with GD Intake/Unsend UI chunk.
+- Netlify production live at `https://guardianlock.netlify.app`: page shows v1.4.0 and new APK link; rebuilt APK URL 200, `application/vnd.android.package-archive`, 51,725,473 bytes, downloaded SHA-256 `d1a12dccee893122d40e1bfadccb7bea5d1fc29af744da1ad8657660e6638d65`; site JS bundle references the new hash; old v1.2/v1.3 APK URLs return 301 to v1.4.0.
 
 ---
 
@@ -791,4 +811,4 @@ Rollback considerations:
 - **DB storage for uploads:** Bytea matches existing capture precedent but increases Postgres/storage usage; limits (5 files, 5/20 MB) bound each submission. Consider future object storage/retention cleanup.
 - **Production verification gaps:** Production backend/dashboard deployment and website APK download are verified, but production admin credentials, TextBee key/env, and FCM configuration remain unconfirmed. Verify without exposing secrets.
 - **Timezone:** Intake form date/time interpreted as Asia/Dhaka (UTC+06:00); document on form label and store UTC; ensure tests cover conversion.
-- **App version/release:** `versionCode 6 / 1.3.0` current at planning time; bump to 7 / 1.4.0 at implementation. Website repo lives outside `E:\GUARDIAN` (`D:\Guardian ANTI THIEF\Production-website\guardian-anti-theft`); keep APK/site metadata/redirect changes in sync when releasing.
+- **App version/release:** Current release is `versionCode 7 / 1.4.0`; rebuilt APK SHA-256 `d1a12dccee893122d40e1bfadccb7bea5d1fc29af744da1ad8657660e6638d65`. Website repo lives outside `E:\GUARDIAN` (`D:\Guardian ANTI THIEF\Production-website\guardian-anti-theft`); keep APK/site metadata/redirect changes in sync when releasing and trigger Render deploy hooks after pushes.
