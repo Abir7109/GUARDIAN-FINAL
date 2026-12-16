@@ -258,7 +258,9 @@ def public_gd_final_pdf(
     db: Session = Depends(get_db),
 ):
     try:
-        pdf, submission = service.render_final_pdf_for_token(db, token)
+        pdf, submission = service.render_final_pdf_for_token(
+            db, token, base_url=_request_base(request)
+        )
     except service.GdIntakeError as exc:
         status = 410 if exc.code in {"expired", "revoked"} else 404
         return _error_page(exc.detail, status)
@@ -266,6 +268,30 @@ def public_gd_final_pdf(
     response.headers["Content-Disposition"] = (
         f'attachment; filename="guardian-gd-draft-{submission.incident_id[:8]}.pdf"'
     )
+    _no_store(response)
+    return response
+
+
+@public_router.get(
+    "/gd-final/{token}/attachments/{attachment_id}", response_class=Response
+)
+def public_gd_final_attachment(
+    token: str,
+    attachment_id: str,
+    _: None = Depends(rate_limit_by_ip(gd_intake_rate_limiter, scope="gd_public")),
+    db: Session = Depends(get_db),
+):
+    try:
+        attachment = service.attachment_for_final_token(db, token, attachment_id)
+    except service.GdIntakeError as exc:
+        status = 410 if exc.code in {"expired", "revoked"} else 404
+        return _error_page(exc.detail, status)
+    safe_name = (
+        attachment.file_name.replace('"', "_").replace("\r", "_").replace("\n", "_")
+    )
+    disposition = "inline" if attachment.mime_type.startswith("image/") else "attachment"
+    response = Response(content=attachment.data, media_type=attachment.mime_type)
+    response.headers["Content-Disposition"] = f'{disposition}; filename="{safe_name}"'
     _no_store(response)
     return response
 

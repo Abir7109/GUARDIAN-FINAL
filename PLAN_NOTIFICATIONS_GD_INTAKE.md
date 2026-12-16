@@ -661,7 +661,8 @@ Rules:
   - Initial SMS recipient rules matrix (SMS phone, fallback emergency contact, chat link request, chat delivery failure fallback, no recipient).
   - Public page GET: HTML escaping/XSS attempt in draft; no sensitive full fields exposed; expired/revoked 410; opened_at update.
   - Submit validation: required fields, Luhn valid/invalid IMEI, date conversion, phone normalization, `already_filed_gd` conditional requirements, file count/size/magic bytes, duplicate submit idempotency, attachment storage/hash.
-  - Finalize: AI consent on with mocked LLM success; AI consent off; AI exception/fallback; deterministic fields include full IMEI; LLM prompt/payload excludes full IMEI/NID/phone; draft disclaimer present; final `ReportDraft` version/source/is_official_gd false; PDF bytes starts `%PDF-`; PDF link expiry; SMS sent to reporter phone with final URL; provider failure marks `final_send_failed` and admin resend works; retry-finalize works.
+  - Finalize: AI consent on with mocked LLM success; AI consent off; AI exception/fallback; deterministic fields include full IMEI; LLM prompt/payload excludes full IMEI/NID/phone; draft disclaimer present; final `ReportDraft` version/source/is_official_gd false; PDF bytes starts `%PDF-`; PDF link expiry; final SMS targets the trusted link recipient (trigger sender), never the form reporter phone; provider failure marks `final_sms_failed` and admin resend works; retry-finalize works.
+  - PDF attachments: valid uploaded proof images are embedded in the final draft PDF; every attachment is listed with a token-scoped secure URL; corrupt image uploads fall back without breaking PDF generation; public attachment download enforces token expiry/revocation and submission ownership.
   - Admin GD intake list/detail/attachments auth; reviewer read-only; admin resend-link/resend-final/revoke-link/retry-finalize audit and state.
   - Regression: existing emergency-contact PDF/alert tests, case-file sync/enhancement tests, notification tests.
 - Run from backend environment: `python -m pytest app/tests/test_guardian_backend.py -q` (plus any new test module); ensure fresh `alembic upgrade head` reaches 010 (and 011 later).
@@ -728,7 +729,7 @@ Rollback considerations:
 - [x] Submission processing + AI/deterministic finalization + PDF generic renderer + final token/SMS.
 - [x] Admin GD intake routes + attachment download + actions.
 - [x] App-driven scheduling after incident sync + idempotent link/finalization retries.
-- [x] Backend tests for GD intake + regression tests pass (41 passed after hardening).
+- [x] Backend tests for GD intake + regression tests pass (43 passed after follow-up fixes).
 
 ### Phase 3 — Android Feature 1
 - [x] API delete notification.
@@ -757,8 +758,16 @@ Rollback considerations:
 - [x] Website APK upload `guardian-ai-v1.4.0.apk`, site.ts/metadata updated, old v1.2/v1.3 links 301 to v1.4.0, Netlify production deploy live with verified 51,725,473-byte APK and matching SHA-256.
 - [ ] Manual E2E checklist completed.
 
+### Phase 7 - GD SMS recipient and PDF proof follow-up
+- [x] Final GD SMS now always uses the trusted link recipient (trigger sender/fallback trusted contact); form-supplied reporter phone is never an SMS target.
+- [x] Proof images embedded in final draft PDF; attachment list includes secure token-scoped links.
+- [x] Public attachment endpoint enforces final token validity/revocation and submission ownership.
+- [x] `pillow>=11.0.0` added; backend tests expanded to 43 passing.
+- [x] No Android change required; v1.4.0/code 7 APK remains current.
+
 ### Verification results (2026-12-16)
-- `python -m pytest backend/app/tests/test_guardian_backend.py -q` -> 41 passed after security hardening.
+- `python -m pytest backend/app/tests/test_guardian_backend.py -q` -> 43 passed after security hardening and GD follow-up fixes.
+- GD PDF proof follow-up: valid image proofs (JPEG/PNG/WebP) are embedded as resized thumbnails; all attachments list filename/type/size and expose token-scoped `/gd-final/{token}/attachments/{id}` links; route enforces token expiry/revocation and attachment-submission ownership; `pillow>=11.0.0` added for image normalization/EXIF stripping. No Android change is needed, so the live v1.4.0/code 7 APK remains current.
 - Hardening coverage includes revoked/deleted/blocked-owner final PDF rejection, duplicate submission race handling, formatted sensitive-number redaction before AI, GD public per-IP rate limiting behind Render proxy headers, access-log token redaction, sender-phone masking in Android logs/incident descriptions, and durable local delete/revocation tombstones that also block late duplicate pushes.
 - Fresh SQLite `alembic upgrade head` -> 001 through 010 applied successfully.
 - `npx tsc --noEmit` (dashboard) -> passed.

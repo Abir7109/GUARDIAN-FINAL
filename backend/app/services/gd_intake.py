@@ -440,12 +440,10 @@ async def deliver_link_sms(
     *,
     base_url: Optional[str] = None,
     submission: Optional[GdIntakeSubmission] = None,
-    phone: Optional[str] = None,
 ) -> dict[str, Any]:
     incident = _assert_link_usable(db, link)
-    target = phone
-    if not target:
-        target = decrypt_sensitive(link.recipient_phone_encrypted)
+    kind = "final" if submission is not None else "intake"
+    target = decrypt_sensitive(link.recipient_phone_encrypted)
     if not target and link.recipient_kind == "trigger_sender":
         contact = primary_emergency_contact(db, incident.user_id)
         if contact is not None:
@@ -457,7 +455,7 @@ async def deliver_link_sms(
         _message_row(
             db,
             link,
-            kind="intake",
+            kind=kind,
             status="failed",
             masked=link.recipient_masked,
             provider=_provider_name(),
@@ -472,7 +470,7 @@ async def deliver_link_sms(
         _message_row(
             db,
             link,
-            kind="intake",
+            kind=kind,
             status="failed",
             masked=link.recipient_masked,
             provider=_provider_name(),
@@ -491,11 +489,9 @@ async def deliver_link_sms(
             raise GdIntakeError("missing_final_token", "Final GD token is unavailable.")
         url = f"{_public_base(base_url)}/gd-final/{final_token}"
         body = _final_sms_body(incident, url)
-        kind = "final"
     else:
         url = f"{_public_base(base_url)}/gd/{raw_token}"
         body = _intake_sms_body(incident, url)
-        kind = "intake"
 
     result = await send_plain_sms(normalized, body)
     _message_row(
@@ -1059,7 +1055,6 @@ async def _finalize_submission(
             link,
             base_url=base_url,
             submission=submission,
-            phone=reporter_phone,
         )
         if not sms_result.get("ok"):
             submission.processing_error = "final_sms_failed"
@@ -1185,7 +1180,9 @@ def final_submission_for_token(db: Session, token: str) -> GdIntakeSubmission:
     return submission
 
 
-def render_final_pdf_for_token(db: Session, token: str) -> tuple[bytes, GdIntakeSubmission]:
+def render_final_pdf_for_token(
+    db: Session, token: str, *, base_url: Optional[str] = None
+) -> tuple[bytes, GdIntakeSubmission]:
     submission = final_submission_for_token(db, token)
     incident = db.get(Incident, submission.incident_id)
     draft = (
@@ -1195,8 +1192,26 @@ def render_final_pdf_for_token(db: Session, token: str) -> tuple[bytes, GdIntake
     )
     if incident is None or draft is None:
         raise GdIntakeError("missing_context", "The final draft is incomplete.")
+    attachments = (
+        db.query(GdIntakeAttachment)
+        .filter(GdIntakeAttachment.submission_id == submission.id)
+        .order_by(GdIntakeAttachment.created_at.asc(), GdIntakeAttachment.id.asc())
+        .all()
+    )
+    try:
+        attachment_base_url = f"{_public_base(base_url)}/gd-final/{token}/attachments"
+    except GdIntakeError:
+        attachment_base_url = None
     location = decrypt_incident_coordinates(incident)
-    pdf = render_gd_intake_pdf(draft, incident, submission, draft.structured_payload or {}, location)
+    pdf = render_gd_intake_pdf(
+        draft,
+        incident,
+        submission,
+        draft.structured_payload or {},
+        location,
+        attachments=attachments,
+        attachment_base_url=attachment_base_url,
+    )
     record_audit(
         db,
         actor_user_id=None,
@@ -1208,6 +1223,16 @@ def render_final_pdf_for_token(db: Session, token: str) -> tuple[bytes, GdIntake
     )
     db.commit()
     return pdf, submission
+
+
+def attachment_for_final_token(
+    db: Session, token: str, attachment_id: str
+) -> GdIntakeAttachment:
+    submission = final_submission_for_token(db, token)
+    attachment = db.get(GdIntakeAttachment, attachment_id)
+    if attachment is None or attachment.submission_id != submission.id:
+        raise GdIntakeError("not_found", "Attachment not found.")
+    return attachment
 
 
 def refresh_final_token(db: Session, submission: GdIntakeSubmission) -> str:

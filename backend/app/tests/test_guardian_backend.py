@@ -3380,7 +3380,12 @@ def test_notification_delete_and_admin_unsend(client: TestClient):
 
 def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
     from app.core.security import decrypt_sensitive
-    from app.models.entities import GdIntakeLink, GdIntakeSubmission
+    from app.models.entities import (
+        GdIntakeAttachment,
+        GdIntakeLink,
+        GdIntakeMessage,
+        GdIntakeSubmission,
+    )
 
     admin_login = client.post(
         "/api/v1/auth/login",
@@ -3457,7 +3462,7 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
         f"/gd/{token}",
         data={
             "reporter_name": "GD Reporter",
-            "reporter_phone": "01712345678",
+            "reporter_phone": "01999998888",
             "imei": "490154203237518",
             "device_brand": "Samsung",
             "device_model": "Galaxy A15",
@@ -3487,6 +3492,24 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
         final_token = decrypt_sensitive(submission.final_token_encrypted)
         assert final_token
         assert submission.final_report_draft_id
+        attachment_row = (
+            db.query(GdIntakeAttachment)
+            .filter(GdIntakeAttachment.submission_id == submission.id)
+            .first()
+        )
+        assert attachment_row is not None
+        attachment_id = attachment_row.id
+        final_messages = (
+            db.query(GdIntakeMessage)
+            .filter(
+                GdIntakeMessage.submission_id == submission.id,
+                GdIntakeMessage.kind == "final",
+            )
+            .all()
+        )
+        assert final_messages
+        assert all(str(row.recipient_masked).endswith("5678") for row in final_messages)
+        assert all("8888" not in str(row.recipient_masked) for row in final_messages)
     finally:
         db.close()
 
@@ -3494,6 +3517,10 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
     assert final_pdf.status_code == 200, final_pdf.text
     assert final_pdf.content.startswith(b"%PDF-")
     assert final_pdf.headers["content-type"].startswith("application/pdf")
+    assert (
+        f"/gd-final/{final_token}/attachments/{attachment_id}".encode()
+        in final_pdf.content
+    )
 
     resent = client.post(
         f"/api/v1/admin/gd-intake/submissions/{submission.id}/resend-final",
@@ -3526,6 +3553,18 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
     assert attachment.status_code == 200
     assert attachment.content == png
 
+    public_attachment = client.get(
+        f"/gd-final/{final_token}/attachments/{attachment_id}"
+    )
+    assert public_attachment.status_code == 200
+    assert public_attachment.content == png
+    assert public_attachment.headers["content-type"].startswith("image/png")
+    assert public_attachment.headers["cache-control"] == "no-store"
+    missing_attachment = client.get(
+        f"/gd-final/{final_token}/attachments/00000000-0000-0000-0000-000000000000"
+    )
+    assert missing_attachment.status_code == 404
+
     retry = client.post(
         f"/api/v1/admin/gd-intake/submissions/{submission.id}/finalize",
         headers=admin_headers,
@@ -3542,8 +3581,178 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
 
     revoked_pdf = client.get(f"/gd-final/{final_token}")
     assert revoked_pdf.status_code == 410, revoked_pdf.text
+    revoked_attachment = client.get(
+        f"/gd-final/{final_token}/attachments/{attachment_id}"
+    )
+    assert revoked_attachment.status_code == 410, revoked_attachment.text
     revoked_form = client.get(f"/gd/{token}")
     assert revoked_form.status_code == 410, revoked_form.text
+
+
+def test_gd_sms_only_targets_trigger_sender_never_reporter_phone(client: TestClient):
+    from app.services.emergency_contact import ProviderResult
+
+    calls: list[tuple[str, str]] = []
+
+    async def fake_send(phone: str, body: str) -> ProviderResult:
+        calls.append((phone, body))
+        return ProviderResult(sid=f"TESTGD{len(calls)}")
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gd-sms-target@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "GD SMS Target",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    user_headers = _auth_header(reg.json()["access_token"])
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=user_headers,
+        json={
+            "client_incident_id": "gd-sms-target-001",
+            "category": "lost_phone",
+            "status": "active",
+            "title": "Phone lost for SMS recipient check",
+            "description": "The phone was lost while travelling in Dhaka.",
+            "device_brand": "Samsung",
+            "device_model": "Galaxy A15",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+    with patch("app.services.gd_intake.send_plain_sms", new=fake_send):
+        link_resp = client.post(
+            "/api/v1/guard/gd-intake/links",
+            headers=user_headers,
+            json={
+                "incident_id": incident.json()["id"],
+                "trigger_channel": "sms",
+                "trigger_sender_masked": "+8801712345678",
+                "trigger_sender_phone": "01712345678",
+                "chat_available": False,
+            },
+        )
+        assert link_resp.status_code == 200, link_resp.text
+        assert len(calls) == 1
+        token = link_resp.json()["token"]
+        submitted = client.post(
+            f"/gd/{token}",
+            data={
+                "reporter_name": "GD SMS Target",
+                "reporter_phone": "01877776666",
+                "imei": "490154203237518",
+                "device_brand": "Samsung",
+                "device_model": "Galaxy A15",
+                "occurred_at": "2026-12-01T10:30",
+                "location_label": "Mirpur 10, Dhaka",
+                "thana": "Mirpur",
+                "district": "Dhaka",
+                "narrative": "My mobile phone was lost near Mirpur 10 while travelling by bus.",
+            },
+        )
+        assert submitted.status_code == 200, submitted.text
+
+    assert len(calls) == 2
+    assert [phone for phone, _ in calls] == ["+8801712345678", "+8801712345678"]
+    assert all("01877776666" not in body for _, body in calls)
+    assert all("01877776666" not in phone for phone, _ in calls)
+    assert "/gd/" in calls[0][1]
+    assert "/gd-final/" in calls[1][1]
+
+
+def test_gd_final_pdf_embeds_uploaded_proof_image(client: TestClient):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from app.core.security import decrypt_sensitive
+    from app.models.entities import GdIntakeSubmission
+
+    image_buffer = BytesIO()
+    Image.new("RGB", (320, 200), (30, 120, 80)).save(image_buffer, format="PNG")
+    proof_png = image_buffer.getvalue()
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gd-proof-image@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "GD Proof Image",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    user_headers = _auth_header(reg.json()["access_token"])
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=user_headers,
+        json={
+            "client_incident_id": "gd-proof-image-001",
+            "category": "lost_phone",
+            "status": "active",
+            "title": "Phone lost with proof image",
+            "description": "The phone was lost while travelling in Dhaka.",
+            "device_brand": "Samsung",
+            "device_model": "Galaxy A15",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+    link_resp = client.post(
+        "/api/v1/guard/gd-intake/links",
+        headers=user_headers,
+        json={
+            "incident_id": incident.json()["id"],
+            "trigger_channel": "whatsapp",
+            "trigger_sender_phone": "01712345678",
+            "trigger_package": "com.whatsapp",
+            "chat_available": True,
+        },
+    )
+    assert link_resp.status_code == 200, link_resp.text
+    link_id = link_resp.json()["link"]["id"]
+    token = link_resp.json()["token"]
+    delivery = client.post(
+        f"/api/v1/guard/gd-intake/links/{link_id}/delivery",
+        headers=user_headers,
+        json={"success": True, "message_id": "wamid.proof"},
+    )
+    assert delivery.status_code == 200, delivery.text
+    submitted = client.post(
+        f"/gd/{token}",
+        data={
+            "reporter_name": "GD Proof Image",
+            "reporter_phone": "01712345678",
+            "imei": "490154203237518",
+            "device_brand": "Samsung",
+            "device_model": "Galaxy A15",
+            "occurred_at": "2026-12-01T10:30",
+            "location_label": "Mirpur 10, Dhaka",
+            "thana": "Mirpur",
+            "district": "Dhaka",
+            "narrative": "My mobile phone was lost near Mirpur 10 while travelling by bus.",
+        },
+        files=[("files", ("proof.png", proof_png, "image/png"))],
+    )
+    assert submitted.status_code == 200, submitted.text
+
+    db = SessionLocal()
+    try:
+        submission = (
+            db.query(GdIntakeSubmission)
+            .filter(GdIntakeSubmission.link_id == link_id)
+            .first()
+        )
+        assert submission is not None
+        assert submission.status == "finalized"
+        final_token = decrypt_sensitive(submission.final_token_encrypted)
+    finally:
+        db.close()
+    final_pdf = client.get(f"/gd-final/{final_token}")
+    assert final_pdf.status_code == 200, final_pdf.text
+    assert final_pdf.content.startswith(b"%PDF-")
+    assert b"/Subtype /Image" in final_pdf.content
+    assert f"/gd-final/{final_token}/attachments/".encode() in final_pdf.content
 
 
 def test_gd_ai_payload_redacts_formatted_identifiers():
