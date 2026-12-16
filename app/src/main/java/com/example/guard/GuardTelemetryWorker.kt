@@ -93,12 +93,14 @@ class GuardTelemetryWorker(
                 return if (heartbeat.code() in 400..499) Result.success() else Result.retry()
             }
 
-            if (GuardRemoteConfig.current(applicationContext).adminMessagesEnabled) {
-                runCatching {
-                    val inbox = api.getNotifications(bearer, unreadOnly = false, limit = 200)
-                    if (inbox.isSuccessful) {
-                        val notifications = inbox.body()?.notifications.orEmpty()
-                            .filter { it.kind.equals("admin", ignoreCase = true) }
+            runCatching {
+                val inbox = api.getNotifications(bearer, unreadOnly = false, limit = 200)
+                if (inbox.isSuccessful) {
+                    val hiddenIds = AdminNotificationDeleteStore(applicationContext).hiddenIds()
+                    val notifications = inbox.body()?.notifications.orEmpty()
+                        .filter { it.kind.equals("admin", ignoreCase = true) }
+                        .filterNot { it.id in hiddenIds }
+                    if (GuardRemoteConfig.current(applicationContext).adminMessagesEnabled) {
                         val unread = notifications.filter { !it.isRead }
                         unread.forEach { notification ->
                             GuardNotificationHelper.showAdminNotification(
@@ -110,11 +112,11 @@ class GuardTelemetryWorker(
                             )
                             runCatching { api.markNotificationRead(bearer, notification.id) }
                         }
-                        GuardNotificationHelper.reconcileAdminNotifications(
-                            applicationContext,
-                            notifications.map { it.id }.toSet(),
-                        )
                     }
+                    GuardNotificationHelper.reconcileAdminNotifications(
+                        applicationContext,
+                        notifications.map { it.id }.toSet(),
+                    )
                 }
             }
 

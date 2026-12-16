@@ -163,7 +163,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                 val deleteResult = runCatching { api.deleteNotification(bearer, pendingId) }
                 val response = deleteResult.getOrNull()
                 if (response != null && (response.isSuccessful || response.code() == 404)) {
-                    adminDeleteStore.remove(pendingId)
+                    adminDeleteStore.markDeleted(pendingId)
                 }
             }
             val result = runCatching {
@@ -179,10 +179,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
                     _adminInboxError.value = "Couldn't load admin messages."
                     return@onSuccess
                 }
-                val pendingDeletes = adminDeleteStore.pendingIds()
+                val hiddenDeletes = adminDeleteStore.hiddenIds()
                 val notifications = response.body()?.notifications.orEmpty()
                     .filter { it.kind.equals("admin", ignoreCase = true) }
-                    .filterNot { it.id in pendingDeletes }
+                    .filterNot { it.id in hiddenDeletes }
                 _adminNotifications.value = notifications
             }.onFailure {
                 _adminInboxError.value = "Couldn't load admin messages."
@@ -210,7 +210,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             }
             val response = result.getOrNull()
             if (response != null && (response.isSuccessful || response.code() == 404)) {
-                adminDeleteStore.remove(clean)
+                adminDeleteStore.markDeleted(clean)
             } else {
                 _adminInboxError.value = "Delete queued and will retry on refresh."
             }

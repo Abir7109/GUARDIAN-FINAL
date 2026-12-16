@@ -34,7 +34,8 @@ object GuardEmergencyOrchestrator {
         val replyContext = notificationContext ?: GuardNotificationReplyStore.get()
         val triggerSenderMasked = replyContext?.sender
             ?.takeIf { it.isNotBlank() }
-            ?: sender?.takeIf { it.isNotBlank() }?.let { GuardSmsSender.maskPhone(it) }
+            ?.let { GuardSmsSender.maskSender(it) }
+            ?: sender?.takeIf { it.isNotBlank() }?.let { GuardSmsSender.maskSender(it) }
             ?: ""
 
         val incidentId = store.recentIncidentId() ?: run {
@@ -48,7 +49,7 @@ object GuardEmergencyOrchestrator {
                     description = buildString {
                         appendLine("Guardian detected a possible unauthorized use.")
                         appendLine("Source: ${source.label}")
-                        if (sender != null) appendLine("Sender: $sender")
+                        if (triggerSenderMasked.isNotBlank()) appendLine("Sender: $triggerSenderMasked")
                         appendLine("Device: ${device.model}")
                         if (map.isNotBlank()) appendLine(map)
                     }.trim(),
@@ -137,7 +138,7 @@ object GuardEmergencyOrchestrator {
                 GuardEventLogger.log(
                     context,
                     GuardEventLogger.Types.AUTO_REPLY,
-                    "Automatic notification reply sent to ${replyContext.sender}",
+                    "Automatic notification reply sent to ${GuardSmsSender.maskSender(replyContext.sender)}",
                     actorRole = source.label,
                     location = location,
                 )
@@ -184,9 +185,9 @@ object GuardEmergencyOrchestrator {
                     context,
                     GuardEventLogger.Types.LOCATION_SENT,
                     if (smsSent) {
-                        "Emergency reply sent to $validSender"
+                        "Emergency reply sent to ${GuardSmsSender.maskSender(validSender)}"
                     } else {
-                        "Emergency reply queued for retry to $validSender"
+                        "Emergency reply queued for retry to ${GuardSmsSender.maskSender(validSender)}"
                     },
                     actorRole = source.label,
                     location = location,
@@ -210,7 +211,7 @@ object GuardEmergencyOrchestrator {
                 GuardEventLogger.log(
                     context,
                     GuardEventLogger.Types.PERMISSION_MISSING,
-                    "Emergency reply could not be sent to $validSender",
+                    "Emergency reply could not be sent to ${GuardSmsSender.maskSender(validSender)}",
                     location = location,
                 )
             }

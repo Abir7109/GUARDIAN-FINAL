@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -30,6 +32,20 @@ from app.services.autopilot import autopilot_engine
 from app.services.seed import seed_initial_data
 
 
+class SensitiveAccessLogFilter(logging.Filter):
+    _PATH_RE = re.compile(r"(/(?:gd|gd-final|capture)/)([^/?#\s]+)")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != "uvicorn.access" or not isinstance(record.args, tuple):
+            return True
+        if len(record.args) < 3 or not isinstance(record.args[2], str):
+            return True
+        args = list(record.args)
+        args[2] = self._PATH_RE.sub(r"\1[redacted]", args[2])
+        record.args = tuple(args)
+        return True
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
@@ -47,6 +63,9 @@ async def lifespan(_: FastAPI):
 
 
 def create_app() -> FastAPI:
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, SensitiveAccessLogFilter) for item in access_logger.filters):
+        access_logger.addFilter(SensitiveAccessLogFilter())
     settings = get_settings()
     settings.validate_for_environment()
     app = FastAPI(

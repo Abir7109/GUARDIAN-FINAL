@@ -19,18 +19,26 @@ class GuardPushService : FirebaseMessagingService() {
         val data = message.data
         when (data["type"]) {
             "admin_notification" -> {
-                GuardNotificationHelper.showAdminNotification(
-                    context = applicationContext,
-                    title = data["title"]
-                        ?: message.notification?.title
-                        ?: "Guardian AI",
-                    body = data["body"]
-                        ?: message.notification?.body
-                        ?: "You have a new message from the Guardian AI team.",
-                    notificationId = data["notification_id"],
-                    batchId = data["batch_id"],
-                )
-                acknowledgeNotification(data["notification_id"])
+                val notificationId = data["notification_id"]
+                val hidden = !notificationId.isNullOrBlank() &&
+                    notificationId in AdminNotificationDeleteStore(applicationContext).hiddenIds()
+                if (
+                    !hidden &&
+                    GuardRemoteConfig.current(applicationContext).adminMessagesEnabled
+                ) {
+                    GuardNotificationHelper.showAdminNotification(
+                        context = applicationContext,
+                        title = data["title"]
+                            ?: message.notification?.title
+                            ?: "Guardian AI",
+                        body = data["body"]
+                            ?: message.notification?.body
+                            ?: "You have a new message from the Guardian AI team.",
+                        notificationId = notificationId,
+                        batchId = data["batch_id"],
+                    )
+                    acknowledgeNotification(notificationId)
+                }
             }
             "admin_notification_revoked" -> {
                 val notificationId = data["notification_id"].orEmpty()
@@ -44,15 +52,22 @@ class GuardPushService : FirebaseMessagingService() {
             else -> {
                 val title = message.notification?.title ?: data["title"]
                 val body = message.notification?.body ?: data["body"]
-                if (!title.isNullOrBlank() || !body.isNullOrBlank()) {
+                val notificationId = data["notification_id"]
+                val hidden = !notificationId.isNullOrBlank() &&
+                    notificationId in AdminNotificationDeleteStore(applicationContext).hiddenIds()
+                if (
+                    !hidden &&
+                    GuardRemoteConfig.current(applicationContext).adminMessagesEnabled &&
+                    (!title.isNullOrBlank() || !body.isNullOrBlank())
+                ) {
                     GuardNotificationHelper.showAdminNotification(
                         context = applicationContext,
                         title = title ?: "Guardian AI",
                         body = body ?: "New message from Guardian AI.",
-                        notificationId = data["notification_id"],
+                        notificationId = notificationId,
                         batchId = data["batch_id"],
                     )
-                    acknowledgeNotification(data["notification_id"])
+                    acknowledgeNotification(notificationId)
                 }
             }
         }

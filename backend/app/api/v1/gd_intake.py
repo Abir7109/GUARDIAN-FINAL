@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.core.database import get_db
+from app.core.rate_limit import gd_intake_rate_limiter, rate_limit_by_ip, rate_limit_by_user
 from app.core.security import decrypt_sensitive, get_current_user, require_roles
 from app.models.entities import GdIntakeAttachment, GdIntakeLink, GdIntakeSubmission, Incident, User
 from app.services import gd_intake as service
@@ -174,7 +175,11 @@ This form creates a draft only. It is not an official General Diary.</div>
 
 
 @public_router.get("/gd/{token}", response_class=HTMLResponse)
-def public_gd_intake_form(token: str, db: Session = Depends(get_db)):
+def public_gd_intake_form(
+    token: str,
+    _: None = Depends(rate_limit_by_ip(gd_intake_rate_limiter, scope="gd_public")),
+    db: Session = Depends(get_db),
+):
     try:
         link = service.link_for_token(db, token)
     except service.GdIntakeError as exc:
@@ -195,7 +200,12 @@ def public_gd_intake_form(token: str, db: Session = Depends(get_db)):
 
 
 @public_router.post("/gd/{token}", response_class=HTMLResponse)
-async def public_gd_intake_submit(token: str, request: Request, db: Session = Depends(get_db)):
+async def public_gd_intake_submit(
+    token: str,
+    request: Request,
+    _: None = Depends(rate_limit_by_ip(gd_intake_rate_limiter, scope="gd_public")),
+    db: Session = Depends(get_db),
+):
     try:
         link = service.link_for_token(db, token)
     except service.GdIntakeError as exc:
@@ -235,16 +245,22 @@ async def public_gd_intake_submit(token: str, request: Request, db: Session = De
             base_url=_request_base(request),
         )
     except service.GdIntakeError as exc:
-        return _error_page(exc.detail, 400)
+        status = 410 if exc.code in {"expired", "revoked"} else 400
+        return _error_page(exc.detail, status)
     return _form_page(link, submission, token)
 
 
 @public_router.get("/gd-final/{token}", response_class=Response)
-def public_gd_final_pdf(token: str, db: Session = Depends(get_db)):
+def public_gd_final_pdf(
+    token: str,
+    request: Request,
+    _: None = Depends(rate_limit_by_ip(gd_intake_rate_limiter, scope="gd_public")),
+    db: Session = Depends(get_db),
+):
     try:
         pdf, submission = service.render_final_pdf_for_token(db, token)
     except service.GdIntakeError as exc:
-        status = 410 if exc.code == "expired" else 404
+        status = 410 if exc.code in {"expired", "revoked"} else 404
         return _error_page(exc.detail, status)
     response = Response(content=pdf, media_type="application/pdf")
     response.headers["Content-Disposition"] = (
@@ -281,6 +297,7 @@ def _find_incident(
 async def create_intake_link(
     body: GdIntakeLinkRequest,
     request: Request,
+    _: None = Depends(rate_limit_by_user(gd_intake_rate_limiter)),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -298,7 +315,8 @@ async def create_intake_link(
             chat_available=body.chat_available,
         )
     except service.GdIntakeError as exc:
-        raise HTTPException(status_code=400, detail=exc.detail) from exc
+        status = 410 if exc.code == "revoked" else 400
+        raise HTTPException(status_code=status, detail=exc.detail) from exc
 
     sms_result = None
     if (
@@ -307,9 +325,13 @@ async def create_intake_link(
         and link.status == "created"
         and service.submission_for_link(db, link.id) is None
     ):
-        sms_result = await service.deliver_link_sms(
-            db, link, base_url=_request_base(request)
-        )
+        try:
+            sms_result = await service.deliver_link_sms(
+                db, link, base_url=_request_base(request)
+            )
+        except service.GdIntakeError as exc:
+            status = 410 if exc.code == "revoked" else 400
+            raise HTTPException(status_code=status, detail=exc.detail) from exc
 
     return {
         "link": service.serialize_link(link),
@@ -325,6 +347,7 @@ async def report_link_delivery(
     link_id: str,
     body: GdIntakeDeliveryRequest,
     request: Request,
+    _: None = Depends(rate_limit_by_user(gd_intake_rate_limiter)),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -333,14 +356,18 @@ async def report_link_delivery(
         raise HTTPException(status_code=404, detail="GD intake link not found")
     if link.status in {"submitted", "processing", "finalized", "revoked"}:
         return {"link": service.serialize_link(link), "sms_fallback": None}
-    result = await service.report_chat_delivery(
-        db,
-        link,
-        success=body.success,
-        message_id=body.message_id,
-        error=body.error,
-        base_url=_request_base(request),
-    )
+    try:
+        result = await service.report_chat_delivery(
+            db,
+            link,
+            success=body.success,
+            message_id=body.message_id,
+            error=body.error,
+            base_url=_request_base(request),
+        )
+    except service.GdIntakeError as exc:
+        status = 410 if exc.code == "revoked" else 400
+        raise HTTPException(status_code=status, detail=exc.detail) from exc
     db.refresh(link)
     return {"link": service.serialize_link(link), **result}
 
@@ -404,6 +431,7 @@ def download_gd_attachment(
 async def resend_gd_link(
     link_id: str,
     request: Request,
+    _: None = Depends(rate_limit_by_user(gd_intake_rate_limiter)),
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
@@ -414,7 +442,11 @@ async def resend_gd_link(
         raise HTTPException(status_code=409, detail="This intake link can no longer be resent")
     if service.link_is_expired(link):
         service.refresh_link_token(db, link)
-    result = await service.deliver_link_sms(db, link, base_url=_request_base(request))
+    try:
+        result = await service.deliver_link_sms(db, link, base_url=_request_base(request))
+    except service.GdIntakeError as exc:
+        status = 410 if exc.code == "revoked" else 400
+        raise HTTPException(status_code=status, detail=exc.detail) from exc
     db.refresh(link)
     return {"link": service.serialize_link(link), "sms": result}
 
@@ -436,6 +468,7 @@ def revoke_gd_link(
 async def retry_gd_finalize(
     submission_id: str,
     request: Request,
+    _: None = Depends(rate_limit_by_user(gd_intake_rate_limiter)),
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
@@ -447,7 +480,8 @@ async def retry_gd_finalize(
             db, submission, base_url=_request_base(request), force=True
         )
     except service.GdIntakeError as exc:
-        raise HTTPException(status_code=400, detail=exc.detail) from exc
+        status = 410 if exc.code == "revoked" else 400
+        raise HTTPException(status_code=status, detail=exc.detail) from exc
     return service.serialize_submission(db, submission)
 
 
@@ -455,6 +489,7 @@ async def retry_gd_finalize(
 async def resend_gd_final(
     submission_id: str,
     request: Request,
+    _: None = Depends(rate_limit_by_user(gd_intake_rate_limiter)),
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
@@ -467,7 +502,11 @@ async def resend_gd_final(
     link = db.get(GdIntakeLink, submission.link_id)
     if link is None:
         raise HTTPException(status_code=404, detail="GD intake link not found")
-    result = await service.deliver_link_sms(
-        db, link, base_url=_request_base(request), submission=submission
-    )
+    try:
+        result = await service.deliver_link_sms(
+            db, link, base_url=_request_base(request), submission=submission
+        )
+    except service.GdIntakeError as exc:
+        status = 410 if exc.code == "revoked" else 400
+        raise HTTPException(status_code=status, detail=exc.detail) from exc
     return {"submission": service.serialize_submission(db, submission), "sms": result}

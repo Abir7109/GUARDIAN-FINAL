@@ -728,7 +728,7 @@ Rollback considerations:
 - [x] Submission processing + AI/deterministic finalization + PDF generic renderer + final token/SMS.
 - [x] Admin GD intake routes + attachment download + actions.
 - [x] App-driven scheduling after incident sync + idempotent link/finalization retries.
-- [x] Backend tests for GD intake + regression tests pass (38 passed).
+- [x] Backend tests for GD intake + regression tests pass (41 passed after hardening).
 
 ### Phase 3 — Android Feature 1
 - [x] API delete notification.
@@ -757,7 +757,8 @@ Rollback considerations:
 - [ ] Manual E2E checklist completed; plan file updated with results.
 
 ### Verification results (2026-12-16)
-- `python -m pytest backend/app/tests/test_guardian_backend.py -q` -> 38 passed.
+- `python -m pytest backend/app/tests/test_guardian_backend.py -q` -> 41 passed after security hardening.
+- Hardening coverage includes revoked/deleted/blocked-owner final PDF rejection, duplicate submission race handling, formatted sensitive-number redaction before AI, GD public per-IP rate limiting, access-log token redaction, sender-phone masking in Android logs/incident descriptions, and durable local notification-delete tombstones.
 - Fresh SQLite `alembic upgrade head` -> 001 through 010 applied successfully.
 - `npx tsc --noEmit` (dashboard) -> passed.
 - `npm run build` (dashboard) -> compiled successfully, static/dynamic routes generated.

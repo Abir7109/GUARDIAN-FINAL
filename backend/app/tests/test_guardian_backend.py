@@ -23,7 +23,11 @@ os.environ["EMERGENCY_PROVIDER"] = "mock"
 from app.ai.provider import LLMResult, redact_sensitive_fields  # noqa: E402
 from app.api.v1.ai import _agent_output_is_safe  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
-from app.core.rate_limit import ai_rate_limiter, auth_rate_limiter  # noqa: E402
+from app.core.rate_limit import (  # noqa: E402
+    ai_rate_limiter,
+    auth_rate_limiter,
+    gd_intake_rate_limiter,
+)
 from app.core.ttl_cache import sentinel_brief_cache  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models.entities import GuardDevice  # noqa: E402
@@ -59,6 +63,7 @@ def setup_test_db():
 def reset_rate_limits():
     auth_rate_limiter.reset()
     ai_rate_limiter.reset()
+    gd_intake_rate_limiter.reset()
     sentinel_brief_cache.clear()
 
 
@@ -3527,3 +3532,82 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
     )
     assert retry.status_code == 200, retry.text
     assert retry.json()["status"] == "finalized"
+
+    revoked = client.post(
+        f"/api/v1/admin/gd-intake/links/{link_id}/revoke",
+        headers=admin_headers,
+    )
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["link"]["status"] == "revoked"
+
+    revoked_pdf = client.get(f"/gd-final/{final_token}")
+    assert revoked_pdf.status_code == 410, revoked_pdf.text
+    revoked_form = client.get(f"/gd/{token}")
+    assert revoked_form.status_code == 410, revoked_form.text
+
+
+def test_gd_ai_payload_redacts_formatted_identifiers():
+    from app.services.gd_intake import _payload_for_ai
+
+    payload = {
+        "title": "Call +880 1712-345678 for details",
+        "narrative": (
+            "IMEI 490154 203237518; NID 1234 5678 9012; "
+            "call 01712345678 or 01999999999 after finding it."
+        ),
+        "timeline": [{"note": "Reach me at +880-1712-345678"}],
+        "location_label": "Mirpur 10, Dhaka",
+    }
+    redacted = _payload_for_ai(
+        payload,
+        reporter_phone="+8801712345678",
+        imei="490154203237518",
+        nid="123456789012",
+    )
+    serialized = json.dumps(redacted)
+    assert "1712345678" not in serialized
+    assert "1712-345678" not in serialized
+    assert "490154203237518" not in serialized
+    assert "123456789012" not in serialized
+    assert "01999999999" not in serialized
+    assert "[REDACTED]" in serialized
+    assert redacted["location_label"] == "Mirpur 10, Dhaka"
+
+
+def test_gd_mask_sender_hides_slash_formatted_phone():
+    from app.services.gd_intake import mask_sender
+
+    masked = mask_sender("Ayesha +880 1712/345678")
+    assert "1712/345678" not in masked
+    assert masked.endswith("5678")
+
+
+def test_sensitive_access_log_filter_redacts_gd_tokens():
+    import logging
+
+    from app.main import SensitiveAccessLogFilter
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        '%s - "%s %s HTTP/%s" %s',
+        ("1.2.3.4:1234", "GET", "/gd/secret-token?x=1", "1.1", 200),
+        None,
+    )
+    assert SensitiveAccessLogFilter().filter(record) is True
+    assert "secret-token" not in record.args[2]
+    assert "[redacted]" in record.args[2]
+
+    final_record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        "",
+        0,
+        '%s - "%s %s HTTP/%s" %s',
+        ("1.2.3.4:1234", "GET", "/gd-final/another-secret", "1.1", 200),
+        None,
+    )
+    assert SensitiveAccessLogFilter().filter(final_record) is True
+    assert "another-secret" not in final_record.args[2]

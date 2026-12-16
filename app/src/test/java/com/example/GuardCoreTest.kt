@@ -20,6 +20,7 @@ import com.example.data.local.GuardianDatabase
 import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
 import com.example.guard.AdminInboxSeenStore
+import com.example.guard.AdminNotificationDeleteStore
 import com.example.guard.GuardCaseFileBuilder
 import com.example.guard.GuardConstants
 import com.example.guard.GuardContactAlerter
@@ -347,6 +348,29 @@ class GuardCoreTest {
     }
 
     @Test
+    fun adminNotificationDeleteStoreHidesPendingAndDeletedIds() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = AdminNotificationDeleteStore(context)
+        store.clear()
+        try {
+            store.add("message-a")
+            assertEquals(setOf("message-a"), store.pendingIds())
+            assertTrue(store.hiddenIds().contains("message-a"))
+
+            store.markDeleted("message-a")
+            assertTrue(store.pendingIds().isEmpty())
+            assertTrue(store.deletedIds().contains("message-a"))
+            assertTrue(store.hiddenIds().contains("message-a"))
+
+            store.add("message-b")
+            store.remove("message-b")
+            assertFalse(store.hiddenIds().contains("message-b"))
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
     fun adminInboxSeenStoreTracksSeenMessagesAndClears() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = AdminInboxSeenStore(context)
@@ -670,6 +694,13 @@ class GuardCoreTest {
         assertTrue(GuardSmsSender.sameNumber("01712-345678", "+880 1712 345678"))
         assertFalse(GuardSmsSender.sameNumber("+8801712345678", "01712345679"))
         assertFalse(GuardSmsSender.sameNumber("", "01712345678"))
+    }
+
+    @Test
+    fun senderMaskingKeepsNamesAndHidesFormattedPhones() {
+        assertEquals("Ayesha", GuardSmsSender.maskSender("Ayesha"))
+        assertEquals("*********5678", GuardSmsSender.maskSender("+880 1712/345678"))
+        assertEquals("Ayesha *********5678", GuardSmsSender.maskSender("Ayesha +880 1712/345678"))
     }
 
     @Test

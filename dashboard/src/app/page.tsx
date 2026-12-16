@@ -1271,6 +1271,14 @@ export default function AdminDashboardPage() {
     submissionId: string
   ) {
     if (!linkId || !isAdmin) return;
+    if (
+      action === "revoke" &&
+      !window.confirm(
+        "Revoke this GD intake link? The public form and final PDF will stop working immediately."
+      )
+    ) {
+      return;
+    }
     setGdIntakeBusy(`${action}:${linkId}`);
     setGdIntakeError("");
     setGdIntakeNotice("");
@@ -3407,7 +3415,9 @@ export default function AdminDashboardPage() {
                 {
                   label: "Awaiting reporter",
                   value: gdIntake.links.filter((link) =>
-                    ["created", "awaiting_chat", "link_sent", "opened"].includes(link.status)
+                    ["created", "awaiting_chat", "chat_sent", "chat_failed", "sms_sent", "opened"].includes(
+                      link.status
+                    )
                   ).length,
                   hint: "Open secure links",
                 },

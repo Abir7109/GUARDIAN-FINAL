@@ -38,12 +38,13 @@ class SlidingWindowRateLimiter:
 
 auth_rate_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60)
 ai_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60)
+gd_intake_rate_limiter = SlidingWindowRateLimiter(max_requests=12, window_seconds=60)
 
 
-def rate_limit_by_ip(limiter: SlidingWindowRateLimiter):
+def rate_limit_by_ip(limiter: SlidingWindowRateLimiter, scope: str | None = None):
     def dependency(request: Request) -> None:
         ip = request.client.host if request.client else "unknown"
-        limiter.check(f"{request.url.path}:{ip}")
+        limiter.check(f"{scope or request.url.path}:{ip}")
 
     return dependency
 

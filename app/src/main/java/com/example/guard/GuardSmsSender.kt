@@ -48,6 +48,14 @@ object GuardSmsSender {
         return "*".repeat(digits.length - 4) + digits.takeLast(4)
     }
 
+    fun maskSender(value: String): String {
+        val trimmed = value.trim().take(120)
+        if (trimmed.isEmpty()) return ""
+        return Regex("\\+?\\d[\\d\\s()./-]{5,}\\d").replace(trimmed) { match ->
+            maskPhone(match.value)
+        }
+    }
+
     fun sameNumber(first: String, second: String): Boolean {
         val left = comparableDigits(first)
         val right = comparableDigits(second)
