@@ -750,11 +750,12 @@ Rollback considerations:
 
 ### Phase 6 — Release and verification
 - [x] Version bump 1.4.0/code 7.
-- [ ] Release APK build/hash.
+- [x] Release APK built/signed/hashed: 51,725,473 bytes, SHA-256 `0149aa688bb41cee20b6b5a09abc691916f2090c1ebee46564165fd1a0763d90`.
 - [ ] Migration 011 release seed.
-- [ ] Backend/dashboard deploy; production verification (admin auth, env config).
-- [ ] Website APK upload/site.ts/netlify redirects/build/deploy/live verification.
-- [ ] Manual E2E checklist completed; plan file updated with results.
+- [x] Backend/dashboard deploy: Render health 200 and 105 OpenAPI paths including GD intake/unsend routes; production dashboard chunk contains GD Intake/Unsend.
+- [ ] Production admin auth/env config verification (admin credentials, TextBee, FCM still unconfirmed).
+- [x] Website APK upload `guardian-ai-v1.4.0.apk`, site.ts/metadata updated, old v1.2/v1.3 links 301 to v1.4.0, Netlify production deploy live with verified 51,725,473-byte APK and matching SHA-256.
+- [ ] Manual E2E checklist completed.
 
 ### Verification results (2026-12-16)
 - `python -m pytest backend/app/tests/test_guardian_backend.py -q` -> 41 passed after security hardening.
@@ -763,7 +764,9 @@ Rollback considerations:
 - `npx tsc --noEmit` (dashboard) -> passed.
 - `npm run build` (dashboard) -> compiled successfully, static/dynamic routes generated.
 - `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug` -> BUILD SUCCESSFUL.
-- App version set to `versionCode 7`, `versionName 1.4.0`.
+- `.\gradlew.bat :app:assembleRelease --no-daemon` -> BUILD SUCCESSFUL; signer `CN=Guardian AI`; `versionCode 7`, `versionName 1.4.0`; release APK 51,725,473 bytes, SHA-256 `0149aa688bb41cee20b6b5a09abc691916f2090c1ebee46564165fd1a0763d90`.
+- Render production live: `/health` 200, 105 OpenAPI paths including all GD intake public/app/admin routes; production dashboard 200 with GD Intake/Unsend UI chunk.
+- Netlify production live at `https://guardianlock.netlify.app`: page shows v1.4.0 and new APK link; APK URL 200, `application/vnd.android.package-archive`, 51,725,473 bytes, downloaded SHA-256 matches; old v1.2/v1.3 APK URLs return 301 to v1.4.0.
 
 ---
 
@@ -777,6 +780,6 @@ Rollback considerations:
 - **Duplicate SMS/replies:** Ensure idempotent link creation and delivery status checks; app worker should not double-reply when backend link already delivered; backend fallback SMS should send once per failed delivery path (log attempts, admin retries explicit).
 - **Sensitive data in logs:** Never log raw tokens, full URLs, full IMEI/NID/phone; review provider error strings and audit details for PII.
 - **DB storage for uploads:** Bytea matches existing capture precedent but increases Postgres/storage usage; limits (5 files, 5/20 MB) bound each submission. Consider future object storage/retention cleanup.
-- **Production verification gaps:** Previous session noted production admin auth not re-verified and TextBee key/env availability unconfirmed; verify before/after deploy without exposing secrets. Full production APK download from certain environments may truncate; verify via headers/size/magic/SHA.
+- **Production verification gaps:** Production backend/dashboard deployment and website APK download are verified, but production admin credentials, TextBee key/env, and FCM configuration remain unconfirmed. Verify without exposing secrets.
 - **Timezone:** Intake form date/time interpreted as Asia/Dhaka (UTC+06:00); document on form label and store UTC; ensure tests cover conversion.
 - **App version/release:** `versionCode 6 / 1.3.0` current at planning time; bump to 7 / 1.4.0 at implementation. Website repo lives outside `E:\GUARDIAN` (`D:\Guardian ANTI THIEF\Production-website\guardian-anti-theft`); keep APK/site metadata/redirect changes in sync when releasing.
