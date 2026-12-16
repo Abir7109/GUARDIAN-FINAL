@@ -758,7 +758,7 @@ Rollback considerations:
 
 ### Verification results (2026-12-16)
 - `python -m pytest backend/app/tests/test_guardian_backend.py -q` -> 41 passed after security hardening.
-- Hardening coverage includes revoked/deleted/blocked-owner final PDF rejection, duplicate submission race handling, formatted sensitive-number redaction before AI, GD public per-IP rate limiting, access-log token redaction, sender-phone masking in Android logs/incident descriptions, and durable local notification-delete tombstones.
+- Hardening coverage includes revoked/deleted/blocked-owner final PDF rejection, duplicate submission race handling, formatted sensitive-number redaction before AI, GD public per-IP rate limiting behind Render proxy headers, access-log token redaction, sender-phone masking in Android logs/incident descriptions, and durable local delete/revocation tombstones that also block late duplicate pushes.
 - Fresh SQLite `alembic upgrade head` -> 001 through 010 applied successfully.
 - `npx tsc --noEmit` (dashboard) -> passed.
 - `npm run build` (dashboard) -> compiled successfully, static/dynamic routes generated.

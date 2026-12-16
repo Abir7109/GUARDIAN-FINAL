@@ -11,6 +11,7 @@ COPY knowledge_base /app/knowledge_base
 COPY ml /app/ml
 
 ENV PYTHONPATH=/app/backend
+ENV FORWARDED_ALLOW_IPS=*
 EXPOSE 8000
 
 CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

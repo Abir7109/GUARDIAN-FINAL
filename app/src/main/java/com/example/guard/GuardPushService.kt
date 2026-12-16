@@ -44,6 +44,7 @@ class GuardPushService : FirebaseMessagingService() {
                 val notificationId = data["notification_id"].orEmpty()
                 if (notificationId.isNotBlank()) {
                     GuardNotificationHelper.cancelAdminNotification(applicationContext, notificationId)
+                    AdminNotificationDeleteStore(applicationContext).markDeleted(notificationId)
                     AdminInboxSeenStore(applicationContext).forget(listOf(notificationId))
                 }
                 GuardTelemetryWorker.enqueue(applicationContext)
