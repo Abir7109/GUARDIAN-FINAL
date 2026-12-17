@@ -46,13 +46,7 @@ class GuardBootReceiver : BroadcastReceiver() {
                     ),
                 )
                 if (settings.armed && settings.autoStart) {
-                    GuardController.setArmed(true)
-                    val started = GuardServiceController.startProtection(context)
-                    GuardEventLogger.log(
-                        context,
-                        GuardEventLogger.Types.BOOT_RESTART,
-                        "Protection restarted after boot",
-                    )
+                    val started = GuardAutoRestore.restoreIfArmed(context, "boot_receiver", settings)
                     GuardRemoteLogger.logInfo(
                         context,
                         "boot",

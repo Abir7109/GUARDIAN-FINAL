@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.data.local.GuardianDatabase
 import com.example.data.local.UserPreferencesRepository
 import com.example.data.repository.GuardianRepository
+import com.example.guard.GuardAutoRestore
 import com.example.guard.GuardController
 import com.example.guard.GuardCoroutines
 import com.example.guard.GuardDeviceLogWorker
@@ -112,6 +113,13 @@ class GuardianApplication : Application() {
             guardPreferencesRepository.settingsFlow.collect { settings ->
                 GuardController.setArmed(settings.armed)
                 GuardRemoteLogger.setTesterName(this@GuardianApplication, settings.testerName)
+            }
+        }
+        appScope.launch {
+            runCatching {
+                GuardAutoRestore.restoreIfArmed(this@GuardianApplication, "app_start")
+            }.onFailure {
+                Log.w(TAG, "Unable to auto-restore protection on app start", it)
             }
         }
     }

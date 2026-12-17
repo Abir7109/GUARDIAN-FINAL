@@ -327,3 +327,30 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `4b69318ad04d9cf5643a6362ca5fb72b5269c015a7a588119d66385c064ba40c`, hosted at
   `https://guardianlock.netlify.app/apk/guardian-ai-v1.5.0.apk`; older
   `v1.2.*`, `v1.3.*`, and `v1.4.*` website APK paths 301-redirect to it.
+
+## Release 1.6.0 auto-restore hardening
+
+- Android `1.6.0` (`versionCode 9`) adds `GuardAutoRestore`, which restarts
+  `GuardProtectionService` whenever the app process starts while persisted
+  `armed` and `autoStart` are both enabled. Hooks run from
+  `GuardianApplication.onCreate`, `GuardAccessibilityService.onServiceConnected`,
+  `GuardNotificationListenerService.onListenerConnected`, `GuardBootReceiver`,
+  and the foreground activity effect.
+- This closes the MIUI gap where `MY_PACKAGE_REPLACED` is rejected with
+  `process is not permitted to auto start`: MIUI still starts the app process
+  for the system-bound accessibility service after an update, so protection now
+  resumes without waiting for the user to reopen the app or grant MIUI
+  AutoStart.
+- `GuardAutoRestore` is idempotent when protection is already running, and the
+  restore is still gated by `armed && autoStart`. Unit coverage is in
+  `GuardAutoRestoreTest` (armed/auto-start starts the service; disarmed or
+  auto-start disabled does not; running protection is not started twice;
+  persisted settings restore from the repository).
+- Migration `012_seed_app_release_160` activates `1.6.0` with
+  `min_supported_version_code = 8`. Devices below code 8 remain forced to
+  update; devices on code 8 (`1.5.0`) see an optional update and are not
+  blocked.
+- The release APK is 51,725,469 bytes with SHA-256
+  `c3e18a60e0320be71327d90c873842085e8ee4bc1c24714656f3a2e387b2ae02`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.0.apk`; older
+  `v1.2.*` through `v1.5.*` website APK paths 301-redirect to it.

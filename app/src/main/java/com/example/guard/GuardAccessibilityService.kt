@@ -61,6 +61,9 @@ class GuardAccessibilityService : AccessibilityService() {
         instance = this
         configureService()
         logPowerShieldConnected()
+        scope.launch {
+            GuardAutoRestore.restoreIfArmed(this@GuardAccessibilityService, "accessibility_connected")
+        }
         if (runtimeStore.isLockdownActive && !GuardFakeShutdown.isShowing) {
             mainHandler.postDelayed(
                 { GuardEmergencyLauncher.bringToFront(this@GuardAccessibilityService) },

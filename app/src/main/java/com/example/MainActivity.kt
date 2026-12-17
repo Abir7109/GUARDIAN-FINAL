@@ -112,10 +112,10 @@ import com.example.ui.screens.IncidentDetailScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.guard.GuardActivityReporter
+import com.example.guard.GuardAutoRestore
 import com.example.guard.GuardConstants
 import com.example.guard.GuardNotificationNavigation
 import com.example.guard.GuardRemoteConfig
-import com.example.guard.GuardServiceController
 import com.example.guard.GuardUpdateManager
 import com.example.ui.screens.ResourcesDirectoryScreen
 import com.example.ui.screens.TrustedContactsScreen
@@ -295,7 +295,7 @@ fun GuardianAppRoot(
     LaunchedEffect(guardPrefs?.armed, guardPrefs?.autoStart) {
         val guard = guardPrefs ?: return@LaunchedEffect
         if (guard.armed && guard.autoStart) {
-            GuardServiceController.startProtection(app)
+            GuardAutoRestore.restoreIfArmed(app, "activity", guard)
         }
     }
 

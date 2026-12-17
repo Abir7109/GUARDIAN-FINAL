@@ -51,6 +51,9 @@ class GuardNotificationListenerService : NotificationListenerService() {
             "Notification listener connected",
             mapOf("android_version" to Build.VERSION.RELEASE.orEmpty()),
         )
+        scope.launch {
+            GuardAutoRestore.restoreIfArmed(this@GuardNotificationListenerService, "notification_connected")
+        }
     }
 
     override fun onListenerDisconnected() {
