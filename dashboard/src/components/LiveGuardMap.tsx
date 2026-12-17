@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
-import { FileText, LocateFixed } from "lucide-react";
+import { FileText, LocateFixed, MapPinOff } from "lucide-react";
 import { LiveMapDevice, LiveMapEmergency } from "@/lib/api";
 import "leaflet/dist/leaflet.css";
 
@@ -33,6 +33,21 @@ function locationAgeLabel(seconds?: number): string {
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
   return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function metersBetween(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = (lat2 - lat1) * 111_320;
+  const dLng =
+    (lng2 - lng1) * 111_320 * Math.cos(((lat1 + lat2) / 2) * (Math.PI / 180));
+  return Math.hypot(dLat, dLng);
+}
+
+function deviceDisplayName(device: LiveMapDevice): string {
+  return (
+    device.label ||
+    `${device.brand || ""} ${device.model || ""}`.trim() ||
+    "Android device"
+  );
 }
 
 function buildPopup(className: string) {
@@ -92,7 +107,10 @@ export default function LiveGuardMap({
     if (!map || !group) return;
     const bounds = group.getBounds();
     if (bounds.isValid()) {
-      map.fitBounds(bounds.pad(0.25), { maxZoom: 14, animate });
+      map.fitBounds(bounds.pad(0.25), {
+        maxZoom: group.getLayers().length > 1 ? 18 : 16,
+        animate,
+      });
     } else {
       map.setView(DEFAULT_CENTER, DEFAULT_ZOOM, { animate });
     }
@@ -149,6 +167,28 @@ export default function LiveGuardMap({
       emergenciesByDevice.set(emergency.device_id, list);
     }
 
+    const nearbyGroups: Array<{ lat: number; lng: number; devices: LiveMapDevice[] }> = [];
+    const stackByDeviceId = new Map<string, { index: number; count: number }>();
+    for (const device of currentDevices) {
+      if (!hasLocation(device)) continue;
+      const lat = device.latitude as number;
+      const lng = device.longitude as number;
+      let nearby = nearbyGroups.find(
+        (candidate) => metersBetween(candidate.lat, candidate.lng, lat, lng) <= 12
+      );
+      if (!nearby) {
+        nearby = { lat, lng, devices: [] };
+        nearbyGroups.push(nearby);
+      }
+      nearby.devices.push(device);
+    }
+    for (const nearby of nearbyGroups) {
+      if (nearby.devices.length < 2) continue;
+      nearby.devices.forEach((device, index) => {
+        stackByDeviceId.set(device.id, { index, count: nearby.devices.length });
+      });
+    }
+
     const drawnDeviceIds = new Set<string>();
     let markerCount = 0;
 
@@ -165,11 +205,14 @@ export default function LiveGuardMap({
             : "rgb(var(--info))"
           : "rgb(var(--muted))";
       const size = isEmergency ? 22 : 16;
+      const stack = stackByDeviceId.get(device.id);
+      const offsetX = stack ? (stack.index - (stack.count - 1) / 2) * 26 : 0;
       const icon = leaflet.divIcon({
         className: "",
         html: `<span style="display:block;width:${size}px;height:${size}px;border-radius:9999px;background:${color};border:2.5px solid rgb(var(--surface));box-shadow:0 0 ${isEmergency ? 14 : 5}px ${color};"></span>`,
         iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2],
+        iconAnchor: [size / 2 - offsetX, size / 2],
+        popupAnchor: [offsetX, 0],
       });
       const marker = leaflet.marker(
         [device.latitude as number, device.longitude as number],
@@ -287,7 +330,10 @@ export default function LiveGuardMap({
       if (markerCount > 0) {
         const bounds = group.getBounds();
         if (bounds.isValid()) {
-          map.fitBounds(bounds.pad(0.25), { maxZoom: 14, animate: hadFit });
+          map.fitBounds(bounds.pad(0.25), {
+            maxZoom: markerCount > 1 ? 18 : 16,
+            animate: hadFit,
+          });
         }
       }
     }
@@ -388,6 +434,15 @@ export default function LiveGuardMap({
     devices.some(hasLocation) ||
     emergencies.some((emergency) => emergency.latitude != null && emergency.longitude != null);
 
+  const emergencyDeviceIdsWithLocation = new Set(
+    emergencies
+      .filter((emergency) => emergency.latitude != null && emergency.longitude != null)
+      .map((emergency) => emergency.device_id)
+  );
+  const unlocatedDevices = devices.filter(
+    (device) => !hasLocation(device) && !emergencyDeviceIdsWithLocation.has(device.id)
+  );
+
   const selectedDeviceId = focusRequest?.deviceId ?? "";
 
   const mapNode = (
@@ -423,6 +478,23 @@ export default function LiveGuardMap({
           {focusNotice}
         </div>
       )}
+      {!compact && hasAnyLocation && !focusNotice && unlocatedDevices.length > 0 && (
+        <div
+          role="status"
+          className="absolute bottom-3 left-3 z-[500] flex max-w-[70%] items-start gap-2 rounded-lg border border-warning/30 bg-surface/95 px-3 py-2 text-xs text-warning-fg shadow-sm"
+        >
+          <MapPinOff className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 leading-5">
+            <span className="font-semibold">
+              {unlocatedDevices.length === 1
+                ? "1 device is not on the map"
+                : `${unlocatedDevices.length} devices are not on the map`}
+              :{" "}
+            </span>
+            {unlocatedDevices.map(deviceDisplayName).join(", ")} — no location shared yet.
+          </span>
+        </div>
+      )}
       {!hasAnyLocation && !focusNotice && (
         <div className="pointer-events-none absolute inset-0 z-[500] flex items-center justify-center bg-canvas/90 p-6 text-center text-sm text-muted">
           No device locations yet. Devices appear after the next armed telemetry or
@@ -450,10 +522,7 @@ export default function LiveGuardMap({
             const deviceEmergencies = emergenciesByDevice.get(device.id) ?? [];
             const isEmergency = deviceEmergencies.length > 0;
             const isSelected = selectedDeviceId === device.id;
-            const displayName =
-              device.label ||
-              `${device.brand || ""} ${device.model || ""}`.trim() ||
-              "Android device";
+            const displayName = deviceDisplayName(device);
             return (
               <div
                 key={device.id}
