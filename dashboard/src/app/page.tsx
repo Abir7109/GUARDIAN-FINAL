@@ -35,11 +35,12 @@ import { canAccessTab, type TabId } from "@/lib/navigation";
 import AdminShell from "@/components/admin/AdminShell";
 import CommandDialog, { type CommandSubmit } from "@/components/admin/CommandDialog";
 import CommandPalette from "@/components/admin/CommandPalette";
-import EmergencyDrawer from "@/components/admin/EmergencyDrawer";
+import LockdownAlertDialog from "@/components/admin/LockdownAlertDialog";
 import OperationsHome from "@/components/admin/OperationsHome";
 import IncidentsWorkspace from "@/components/admin/IncidentsWorkspace";
 import GuardWorkspace from "@/components/admin/GuardWorkspace";
 import MapWorkspace from "@/components/admin/MapWorkspace";
+import type { MapFocusRequest } from "@/components/LiveGuardMap";
 import CaseFilesWorkspace from "@/components/admin/CaseFilesWorkspace";
 import GdIntakeWorkspace from "@/components/admin/GdIntakeWorkspace";
 import LogsWorkspace from "@/components/admin/LogsWorkspace";
@@ -54,7 +55,6 @@ import { Spinner, ToastStack, type ToastMessage } from "@/components/admin/ui";
 export const dynamic = "force-dynamic";
 
 const EMPTY_INTAKE: GdIntakeResponse = { submissions: [], links: [] };
-const CRITICAL_SESSION_KEY = "guardian-critical-autoopened";
 
 export default function AdminDashboardPage() {
   const [token, setToken] = useState("");
@@ -73,10 +73,12 @@ export default function AdminDashboardPage() {
   const [connectionError, setConnectionError] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [emergencyOpen, setEmergencyOpen] = useState(false);
+  const [lockdownAlertOpen, setLockdownAlertOpen] = useState(false);
+  const [lockdownAlertKey, setLockdownAlertKey] = useState("");
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandDeviceId, setCommandDeviceId] = useState("");
   const [commandName, setCommandName] = useState<CommandName>("request_checkin");
+  const [mapFocusRequest, setMapFocusRequest] = useState<MapFocusRequest | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
@@ -110,6 +112,8 @@ export default function AdminDashboardPage() {
   const pollFailuresRef = useRef(0);
   const overlayOpenRef = useRef(false);
   overlayOpenRef.current = paletteOpen || commandOpen;
+  const previousCriticalKeysRef = useRef<Set<string>>(new Set());
+  const pendingAlertKeyRef = useRef<string | null>(null);
   const devAutoLogin =
     process.env.NODE_ENV === "development" &&
     process.env.NEXT_PUBLIC_DEV_AUTO_LOGIN === "true";
@@ -186,7 +190,8 @@ export default function AdminDashboardPage() {
     window.sessionStorage.removeItem("guardian_admin_role");
     window.sessionStorage.removeItem("guardian_admin_name");
     window.sessionStorage.removeItem("guardian_admin_email");
-    window.sessionStorage.removeItem(CRITICAL_SESSION_KEY);
+    previousCriticalKeysRef.current = new Set();
+    pendingAlertKeyRef.current = null;
     setToken("");
     setRole("");
     setDisplayName("");
@@ -221,7 +226,9 @@ export default function AdminDashboardPage() {
     setSelectedIncidentId(null);
     setSelectedDeviceId(null);
     setCaseFileRequestId(null);
-    setEmergencyOpen(false);
+    setLockdownAlertOpen(false);
+    setLockdownAlertKey("");
+    setMapFocusRequest(null);
     setCommandOpen(false);
     setPaletteOpen(false);
     setToasts([]);
@@ -479,11 +486,48 @@ export default function AdminDashboardPage() {
   }, [token, tab, refreshGdIntake]);
 
   useEffect(() => {
-    if (!token || criticalItems.length === 0) return;
-    if (window.sessionStorage.getItem(CRITICAL_SESSION_KEY)) return;
-    window.sessionStorage.setItem(CRITICAL_SESSION_KEY, "1");
-    setEmergencyOpen(true);
-  }, [token, criticalItems.length]);
+    if (!token) {
+      previousCriticalKeysRef.current = new Set();
+      return;
+    }
+    const currentKeys = new Set(criticalItems.map((item) => item.key));
+    const newItems = criticalItems.filter((item) => !previousCriticalKeysRef.current.has(item.key));
+    previousCriticalKeysRef.current = currentKeys;
+    if (newItems.length === 0) return;
+    const target = newItems[0];
+    if (commandOpen || paletteOpen) {
+      pendingAlertKeyRef.current = target.key;
+      return;
+    }
+    if (lockdownAlertOpen) {
+      pushToast(
+        "danger",
+        "Another security alert triggered",
+        `${target.deviceLabel} — ${target.kind === "lockdown" ? "lockdown is active" : target.title}.`
+      );
+      return;
+    }
+    setLockdownAlertKey(target.key);
+    setLockdownAlertOpen(true);
+  }, [token, criticalItems, commandOpen, paletteOpen, lockdownAlertOpen, pushToast]);
+
+  useEffect(() => {
+    const pending = pendingAlertKeyRef.current;
+    if (!pending || commandOpen || paletteOpen) return;
+    pendingAlertKeyRef.current = null;
+    const target = criticalItems.find((item) => item.key === pending);
+    if (!target) return;
+    if (lockdownAlertOpen) {
+      pushToast(
+        "danger",
+        "Another security alert triggered",
+        `${target.deviceLabel} — ${target.kind === "lockdown" ? "lockdown is active" : target.title}.`
+      );
+      return;
+    }
+    setLockdownAlertKey(pending);
+    setLockdownAlertOpen(true);
+  }, [commandOpen, paletteOpen, lockdownAlertOpen, criticalItems, pushToast]);
 
   useEffect(() => {
     if (!token || !role) return;
@@ -560,6 +604,33 @@ export default function AdminDashboardPage() {
     setSelectedDeviceId(deviceId);
     setTab("guard");
   }, []);
+
+  const focusMapDevice = useCallback((deviceId: string) => {
+    setMapFocusRequest((current) => ({
+      deviceId,
+      nonce: (current?.nonce ?? 0) + 1,
+    }));
+  }, []);
+
+  const openMap = useCallback(
+    (deviceId?: string) => {
+      if (deviceId) focusMapDevice(deviceId);
+      setTab("map");
+    },
+    [focusMapDevice]
+  );
+
+  const openAlert = useCallback(
+    (key?: string) => {
+      if (!key && criticalItems.length === 0) {
+        pushToast("success", "No active emergencies", "Guard is quiet right now.");
+        return;
+      }
+      setLockdownAlertKey(key ?? "");
+      setLockdownAlertOpen(true);
+    },
+    [criticalItems.length, pushToast]
+  );
 
   const openCommand = useCallback((deviceId: string, command: CommandName) => {
     setCommandDeviceId(deviceId);
@@ -711,7 +782,7 @@ export default function AdminDashboardPage() {
             auditLogs={auditLogs}
             loading={loading}
             onNavigate={navigate}
-            onOpenEmergency={() => setEmergencyOpen(true)}
+            onOpenEmergency={() => openAlert()}
             onOpenIncident={openIncident}
             onOpenGuard={openGuard}
             onOpenCaseFile={openCaseFile}
@@ -741,7 +812,7 @@ export default function AdminDashboardPage() {
             onCommand={openCommand}
             onCancelCommand={cancelCommand}
             onDeleteDevice={deleteDevice}
-            onOpenMap={() => setTab("map")}
+            onOpenMap={() => openMap(selectedDeviceId ?? undefined)}
             onToast={pushToast}
           />
         );
@@ -751,9 +822,11 @@ export default function AdminDashboardPage() {
             liveMap={liveMap}
             devices={guardDevices}
             loading={loading}
+            focusRequest={mapFocusRequest}
+            onFocusDevice={focusMapDevice}
             onRefresh={refreshAll}
             onOpenCaseFile={openCaseFile}
-            onOpenEmergency={() => setEmergencyOpen(true)}
+            onOpenEmergency={() => openAlert()}
             onOpenGuard={openGuard}
           />
         );
@@ -837,7 +910,7 @@ export default function AdminDashboardPage() {
         email={accountEmail || email}
         tab={tab}
         onNavigate={navigate}
-        onOpenEmergency={() => setEmergencyOpen(true)}
+        onOpenEmergency={() => openAlert()}
         criticalItems={criticalItems}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -879,21 +952,20 @@ export default function AdminDashboardPage() {
         {page}
       </AdminShell>
 
-      <EmergencyDrawer
-        open={emergencyOpen}
-        onClose={() => setEmergencyOpen(false)}
+      <LockdownAlertDialog
+        open={lockdownAlertOpen}
+        initialKey={lockdownAlertKey}
+        onClose={() => setLockdownAlertOpen(false)}
         items={criticalItems}
+        liveMap={liveMap}
         token={token}
         isAdmin={isAdmin}
         pollMinutes={appConfig?.command_poll_minutes}
         onOpenCaseFile={openCaseFile}
         onOpenIncident={openIncidentById}
         onOpenGuard={openGuard}
-        onOpenMap={() => setTab("map")}
-        onSendCommand={(deviceId, command) => {
-          setEmergencyOpen(false);
-          openCommand(deviceId, command);
-        }}
+        onOpenMap={(deviceId) => openMap(deviceId)}
+        onSendCommand={(deviceId, command) => openCommand(deviceId, command)}
       />
 
       <CommandDialog
@@ -917,7 +989,7 @@ export default function AdminDashboardPage() {
         caseFiles={caseFiles}
         criticalCount={criticalItems.length}
         onNavigate={navigate}
-        onOpenEmergency={() => setEmergencyOpen(true)}
+        onOpenEmergency={() => openAlert()}
         onOpenIncident={openIncidentById}
         onOpenCaseFile={openCaseFile}
         onOpenGuard={openGuard}

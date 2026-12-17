@@ -1,16 +1,18 @@
 "use client";
 
-import React from "react";
+import React, { useCallback, useRef } from "react";
 import { FileText, MapPin, RefreshCw, ShieldAlert, Smartphone } from "lucide-react";
 import type { AdminGuardDevice, LiveMapResponse } from "@/lib/api";
 import { elapsedLabel, formatDateTime, humanize, relativeTime, severityTone } from "@/lib/admin-ui";
 import { Badge, EmptyState, PageHeader, Spinner, StatCard } from "@/components/admin/ui";
-import LiveGuardMap from "@/components/LiveGuardMap";
+import LiveGuardMap, { type MapFocusRequest } from "@/components/LiveGuardMap";
 
 export default function MapWorkspace({
   liveMap,
   devices,
   loading,
+  focusRequest,
+  onFocusDevice,
   onRefresh,
   onOpenCaseFile,
   onOpenEmergency,
@@ -19,16 +21,41 @@ export default function MapWorkspace({
   liveMap: LiveMapResponse | null;
   devices: AdminGuardDevice[];
   loading: boolean;
+  focusRequest: MapFocusRequest | null;
+  onFocusDevice: (deviceId: string) => void;
   onRefresh: () => Promise<void>;
   onOpenCaseFile: (incidentId: string) => void;
   onOpenEmergency: () => void;
   onOpenGuard: (deviceId: string) => void;
 }) {
+  const mapSectionRef = useRef<HTMLElement | null>(null);
   const mapDevices = liveMap?.devices ?? [];
   const emergencies = liveMap?.emergencies ?? [];
   const located = mapDevices.filter((device) => device.latitude != null && device.longitude != null).length;
   const sharing = mapDevices.filter((device) => device.location_sharing).length;
   const online = mapDevices.filter((device) => device.online).length;
+  const locatedMapDeviceIds = new Set(
+    mapDevices
+      .filter((device) => device.latitude != null && device.longitude != null)
+      .map((device) => device.id)
+  );
+  const focusOnMap = useCallback(
+    (deviceId: string, scroll = false) => {
+      onFocusDevice(deviceId);
+      if (scroll) {
+        window.requestAnimationFrame(() => {
+          mapSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      }
+    },
+    [onFocusDevice]
+  );
+  const focusFromSideList = useCallback(
+    (deviceId: string) => {
+      focusOnMap(deviceId, typeof window !== "undefined" && window.innerWidth < 1024);
+    },
+    [focusOnMap]
+  );
 
   return (
     <div className="space-y-4 animate-fade-in">
@@ -58,9 +85,15 @@ export default function MapWorkspace({
         />
       </div>
 
-      <section className="panel p-3">
+      <section ref={mapSectionRef} className="panel scroll-mt-24 p-3">
         {liveMap ? (
-          <LiveGuardMap devices={mapDevices} emergencies={emergencies} onOpenCaseFile={onOpenCaseFile} />
+          <LiveGuardMap
+            devices={mapDevices}
+            emergencies={emergencies}
+            onOpenCaseFile={onOpenCaseFile}
+            focusRequest={focusRequest}
+            onFocusDevice={focusFromSideList}
+          />
         ) : (
           <EmptyState
             icon={<MapPin className="h-5 w-5" />}
@@ -110,6 +143,15 @@ export default function MapWorkspace({
                   <button type="button" className="btn-ghost h-8 px-2 text-xs" onClick={() => onOpenGuard(emergency.device_id)}>
                     Fleet
                   </button>
+                  <button
+                    type="button"
+                    className="btn-ghost h-8 px-2 text-xs"
+                    onClick={() => focusOnMap(emergency.device_id, true)}
+                    title="Show this emergency on the map"
+                  >
+                    <MapPin className="h-3.5 w-3.5" />
+                    Map
+                  </button>
                   <button type="button" className="btn-soft h-8 px-2 text-xs" onClick={() => onOpenCaseFile(emergency.incident_id)}>
                     <FileText className="h-3.5 w-3.5" />
                     Case file
@@ -130,18 +172,33 @@ export default function MapWorkspace({
           <Badge>{devices.length} registered</Badge>
         </div>
         <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {devices.map((device) => (
-            <div key={device.id} className="rounded-lg border border-line bg-subtle px-3 py-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="truncate text-xs font-medium text-ink">{device.label || device.model || device.device_fingerprint.slice(0, 8)}</p>
-                <span className="text-xs text-muted">{device.online ? "online" : "offline"}</span>
+          {devices.map((device) => {
+            const label = device.label || device.model || device.device_fingerprint.slice(0, 8);
+            const canLocate = locatedMapDeviceIds.has(device.id);
+            return (
+              <div key={device.id} className="rounded-lg border border-line bg-subtle px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  {canLocate ? (
+                    <button
+                      type="button"
+                      onClick={() => focusOnMap(device.id, true)}
+                      className="truncate text-left text-xs font-medium text-ink underline-offset-2 transition hover:text-brand-strong hover:underline"
+                      title="Show this device on the map"
+                    >
+                      {label}
+                    </button>
+                  ) : (
+                    <p className="truncate text-xs font-medium text-ink">{label}</p>
+                  )}
+                  <span className="text-xs text-muted">{device.online ? "online" : "offline"}</span>
+                </div>
+                <p className="mt-0.5 text-xs text-muted">
+                  {device.location_sharing ? `sharing · ${relativeTime(device.last_location_at)}` : "location not shared"} ·{" "}
+                  {device.lockdown_active ? "lockdown" : device.armed ? "armed" : "disarmed"}
+                </p>
               </div>
-              <p className="mt-0.5 text-xs text-muted">
-                {device.location_sharing ? `sharing · ${relativeTime(device.last_location_at)}` : "location not shared"} ·{" "}
-                {device.lockdown_active ? "lockdown" : device.armed ? "armed" : "disarmed"}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
     </div>
