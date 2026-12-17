@@ -225,7 +225,7 @@ export default function AppControlWorkspace({
       );
       setNotice(
         releaseForm.force_update
-          ? "Release published. Force update is active: older devices are blocked."
+          ? `Release published. Force update is active: devices with version code below ${versionCode} are blocked.`
           : "Release published. Devices receive it through update checks and push."
       );
       setReleaseForm((current) => ({
@@ -622,7 +622,7 @@ export default function AppControlWorkspace({
           <form onSubmit={publishRelease} className="panel space-y-3 p-4">
             <div>
               <h2 className="text-sm font-semibold text-ink">Publish Android release</h2>
-              <p className="mt-0.5 text-xs text-muted">Publishing makes the release active. Verify the APK URL and SHA-256 before saving.</p>
+              <p className="mt-0.5 text-xs text-muted">Publishing makes the release active. Verify the APK URL and SHA-256 before saving. Devices already on this version code or newer are not blocked by force update.</p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="text-sm font-medium text-ink">
@@ -640,7 +640,7 @@ export default function AppControlWorkspace({
             </label>
             <label className="flex items-center gap-2 rounded-xl border border-warning/25 bg-warning-soft/60 px-3 py-2 text-sm text-warning-fg">
               <input type="checkbox" checked={releaseForm.force_update} onChange={(event) => setReleaseForm((current) => ({ ...current, force_update: event.target.checked }))} />
-              Force update: block older devices until they install this build
+              Force update: block older devices (version code below {releaseForm.version_code || "this build"}) until they install this build
             </label>
             {!releaseForm.force_update && (
               <label className="text-sm font-medium text-ink">
@@ -675,6 +675,7 @@ export default function AppControlWorkspace({
 
           <section className="panel p-4">
             <p className="text-sm font-semibold text-ink">Release history</p>
+            <p className="mt-0.5 text-xs text-muted">Only the active release is checked by devices. Force update blocks devices below the release version code.</p>
             <div className="mt-2 space-y-2">
               {releases.map((release) => (
                 <div key={release.id} className="rounded-xl border border-line bg-surface p-3">
@@ -699,16 +700,19 @@ export default function AppControlWorkspace({
                       type="button"
                       className="btn-ghost h-7 px-2 text-xs"
                       onClick={() => {
-                        const force = release.min_supported_version_code < release.version_code;
+                        const forceActive = release.min_supported_version_code > 1;
                         updateRelease(
                           release,
-                          { min_supported_version_code: force ? release.version_code : 1 },
-                          force ? `Force update enabled for v${release.version_name}.` : `Force update stopped for v${release.version_name}.`
+                          { min_supported_version_code: forceActive ? 1 : release.version_code },
+                          forceActive
+                            ? `Force update stopped for v${release.version_name}. Older devices can continue on their installed build.`
+                            : `Force update enabled for v${release.version_name}. Devices with version code below ${release.version_code} are blocked.`
                         );
                       }}
-                      disabled={Boolean(busy)}
+                      disabled={Boolean(busy) || !release.is_active}
+                      title={!release.is_active ? "Activate this release before changing its force-update policy." : undefined}
                     >
-                      {release.min_supported_version_code < release.version_code ? "Enable force" : "Stop force"}
+                      {release.min_supported_version_code > 1 ? "Stop force" : "Enable force"}
                     </button>
                     <a href={release.apk_url} target="_blank" rel="noreferrer" className="btn-ghost h-7 px-2 text-xs">
                       <ArrowUpRight className="h-3.5 w-3.5" />

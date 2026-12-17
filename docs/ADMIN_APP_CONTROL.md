@@ -306,3 +306,24 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `~/.android/debug.keystore` or installs will fail signature checks.
 - FCM tokens are pruned on failure; invalid Firebase config degrades to
   polling, never a crash.
+
+## Release 1.5.0 force-update enforcement
+
+- Android `1.5.0` (`versionCode 8`) checks `/app/version` immediately on launch
+  and every 10 seconds while the activity is resumed, so a force-update block
+  appears without backgrounding or restarting the app. The full-screen
+  non-dismissible blocker stays locked until the installed build is no longer
+  below `min_supported_version_code`.
+- Migration `011_seed_app_release_150` activates `1.5.0` with
+  `min_supported_version_code = 8`; every installed build below code 8 is
+  blocked and directed to the signed `guardian-ai-v1.5.0.apk`. Devices already
+  on code 8 or newer are not blocked by this release.
+- Admin release policy: force update only applies to the active release.
+  "Enable force" sets `min_supported_version_code` to the release
+  `version_code`; "Stop force" resets it to `1`. The dashboard disables the
+  toggle on inactive releases and backend validation rejects
+  `min_supported_version_code > version_code`.
+- The release APK is 51,725,469 bytes with SHA-256
+  `4b69318ad04d9cf5643a6362ca5fb72b5269c015a7a588119d66385c064ba40c`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.5.0.apk`; older
+  `v1.2.*`, `v1.3.*`, and `v1.4.*` website APK paths 301-redirect to it.

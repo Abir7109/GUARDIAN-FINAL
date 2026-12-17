@@ -658,7 +658,7 @@ Rules:
 | `dashboard/src/app/page.tsx` | Group notifications by batch + Unsend; add GD Intake tab and UI; types and API calls |
 | `dashboard` optional new components | Extract GD intake panel/notification batch card if `page.tsx` becomes unwieldy; follow existing conventions |
 | `D:\Guardian ANTI THIEF\Production-website\guardian-anti-theft\...` (outside repo) | On app release: update APK/public file, `src/lib/site.ts`, `netlify.toml` redirect for old versions to latest APK, rebuild/deploy |
-| `backend/migrations/versions/011_seed_app_release_140.py` (planned after release build) | Seed app release 1.4.0 / versionCode 7 following `009_seed_app_release_130.py` pattern |
+| `backend/migrations/versions/011_seed_app_release_150.py` (implemented; 1.4.0/code 7 was website-only) | Seed app release 1.5.0 / versionCode 8 with force update active; 1.4.0/code 7 was published to the website before this release |
 
 ---
 
@@ -811,4 +811,5 @@ Rollback considerations:
 - **DB storage for uploads:** Bytea matches existing capture precedent but increases Postgres/storage usage; limits (5 files, 5/20 MB) bound each submission. Consider future object storage/retention cleanup.
 - **Production verification gaps:** Production backend/dashboard deployment and website APK download are verified, but production admin credentials, TextBee key/env, and FCM configuration remain unconfirmed. Verify without exposing secrets.
 - **Timezone:** Intake form date/time interpreted as Asia/Dhaka (UTC+06:00); document on form label and store UTC; ensure tests cover conversion.
-- **App version/release:** Current release is `versionCode 7 / 1.4.0`; rebuilt APK SHA-256 `d1a12dccee893122d40e1bfadccb7bea5d1fc29af744da1ad8657660e6638d65`. Website repo lives outside `E:\GUARDIAN` (`D:\Guardian ANTI THIEF\Production-website\guardian-anti-theft`); keep APK/site metadata/redirect changes in sync when releasing and trigger Render deploy hooks after pushes.
+- **App version/release (updated 2026-12-16):** Current release is `versionCode 8 / 1.5.0`; APK 51,725,469 bytes, SHA-256 `4b69318ad04d9cf5643a6362ca5fb72b5269c015a7a588119d66385c064ba40c`, hosted at `https://guardianlock.netlify.app/apk/guardian-ai-v1.5.0.apk`; older website APK paths 301-redirect to it. Website repo lives outside `E:\GUARDIAN` (`D:\Guardian ANTI THIEF\Production-website\guardian-anti-theft`); keep APK/site metadata/redirect changes in sync when releasing and trigger Render deploy hooks after pushes.
+- **Force-update enforcement follow-up (2026-12-16):** `1.4.0/code 7` was never seeded in `app_releases` (production API still served `1.3.0/code 6`, min 1), and the app only rechecked `/app/version` on launch/resume. Release `1.5.0/code 8` adds a 10-second foreground check while resumed so the full-screen non-dismissible blocker appears without restarting. Migration `011_seed_app_release_150` activates `1.5.0` with `min_supported_version_code = 8` to block every build below code 8. Dashboard force toggle clarifies lower-version blocking, disables policy edits on inactive releases, and backend validation rejects `min_supported_version_code > version_code`.

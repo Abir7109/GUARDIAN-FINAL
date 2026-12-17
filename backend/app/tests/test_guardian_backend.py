@@ -2831,6 +2831,27 @@ def test_app_release_version_and_remote_config(client: TestClient):
     assert publish.status_code == 201, publish.text
     release_id = publish.json()["id"]
 
+    invalid_publish = client.post(
+        "/api/v1/admin/app/releases",
+        headers=admin_headers,
+        json={
+            "version_code": 7,
+            "version_name": "1.6.1",
+            "min_supported_version_code": 8,
+            "apk_url": "https://example.com/guardian-1.6.1.apk",
+            "is_active": True,
+        },
+    )
+    assert invalid_publish.status_code == 400
+
+    invalid_update = client.patch(
+        f"/api/v1/admin/app/releases/{release_id}",
+        headers=admin_headers,
+        json={"min_supported_version_code": 8},
+    )
+    assert invalid_update.status_code == 400
+    assert client.get("/api/v1/app/version?platform=android&version_code=6").json()["min_supported_version_code"] == 7
+
     old_version = client.get("/api/v1/app/version?platform=android&version_code=6")
     assert old_version.status_code == 200
     payload = old_version.json()

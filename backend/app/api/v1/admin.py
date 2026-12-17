@@ -2422,6 +2422,14 @@ def _app_config_values(db: Session) -> dict[str, Any]:
     return values
 
 
+def _validate_min_supported(version_code: int, min_supported: int) -> None:
+    if min_supported > version_code:
+        raise HTTPException(
+            status_code=400,
+            detail="min_supported_version_code cannot exceed version_code",
+        )
+
+
 def _release_payload(release: AppRelease) -> dict[str, Any]:
     return {
         "id": release.id,
@@ -2461,6 +2469,7 @@ def publish_app_release(
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
+    _validate_min_supported(body.version_code, body.min_supported_version_code)
     release = (
         db.query(AppRelease)
         .filter(
@@ -2520,6 +2529,7 @@ def update_app_release(
     if body.version_name is not None:
         release.version_name = body.version_name
     if body.min_supported_version_code is not None:
+        _validate_min_supported(release.version_code, body.min_supported_version_code)
         release.min_supported_version_code = body.min_supported_version_code
     if body.apk_url is not None:
         release.apk_url = body.apk_url.strip()

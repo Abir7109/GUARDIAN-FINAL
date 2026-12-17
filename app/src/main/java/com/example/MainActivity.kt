@@ -89,8 +89,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -134,6 +136,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+private const val UPDATE_RECHECK_INTERVAL_MS = 10_000L
 
 object GuardianRoutes {
     const val HOME = "home"
@@ -226,6 +230,7 @@ fun GuardianAppRoot(
     val adminInboxRefreshing by viewModel.adminInboxRefreshing.collectAsStateWithLifecycle()
     val adminInboxError by viewModel.adminInboxError.collectAsStateWithLifecycle()
     val app = LocalContext.current.applicationContext as GuardianApplication
+    val lifecycleOwner = LocalLifecycleOwner.current
     val guardPrefs by app.guardPreferencesRepository.settingsFlow
         .collectAsStateWithLifecycle(initialValue = null)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -251,9 +256,18 @@ fun GuardianAppRoot(
         }
     }
 
-    LaunchedEffect(Unit) {
-        runCatching { GuardUpdateManager.check(app) }
-        requiredUpdate = GuardUpdateManager.requiredUpdate(app)
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                runCatching { GuardUpdateManager.check(app) }
+                requiredUpdate = GuardUpdateManager.requiredUpdate(app)
+                delay(UPDATE_RECHECK_INTERVAL_MS)
+            }
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshAdminNotifications()
     }
 
     LaunchedEffect(state.prefs.accessToken, state.prefs.isLoggedIn) {
@@ -262,11 +276,6 @@ fun GuardianAppRoot(
         } else if (!state.prefs.isLoggedIn) {
             showAdminInbox = false
         }
-    }
-
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        recheckUpdateState()
-        viewModel.refreshAdminNotifications()
     }
 
     LaunchedEffect(banner) {
