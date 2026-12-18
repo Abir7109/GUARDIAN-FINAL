@@ -23,6 +23,8 @@ import kotlin.coroutines.resume
 
 object GuardLocationHelper {
     private const val TAG = "GuardLocation"
+    private const val FRESH_CACHE_AGE_MS = 5 * 60 * 1000L
+    private const val FUSED_LAST_LOCATION_TIMEOUT_MS = 1_200L
 
     @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(
@@ -34,6 +36,9 @@ object GuardLocationHelper {
             Log.w(TAG, "Location permission missing")
             return getLastKnownLocation(context)
         }
+
+        val cached = getLastKnownLocation(context)
+        if (isFreshCachedLocation(cached)) return cached
 
         val fusedTimeoutMs = (timeoutMs / 2).coerceAtLeast(3_000L)
         val current = withTimeoutOrNull(fusedTimeoutMs) {
@@ -69,7 +74,7 @@ object GuardLocationHelper {
             (timeoutMs / 2).coerceAtLeast(3_000L),
         )
         if (gps != null && isValid(gps)) return gps
-        return getLastKnownLocation(context)
+        return getLastKnownLocation(context) ?: cached
     }
 
     @SuppressLint("MissingPermission")
@@ -116,10 +121,35 @@ object GuardLocationHelper {
         }
     }
 
-    fun locationAgeMs(location: Location?): Long? {
+    fun locationAgeMs(
+        location: Location?,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Long? {
         if (location == null || location.time <= 0L) return null
-        return (System.currentTimeMillis() - location.time).coerceAtLeast(0L)
+        return (nowMillis - location.time).coerceAtLeast(0L)
     }
+
+    internal fun isFreshCachedLocation(
+        location: Location?,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): Boolean {
+        val age = locationAgeMs(location, nowMillis) ?: return false
+        return age <= FRESH_CACHE_AGE_MS
+    }
+
+    internal fun bestCachedLocation(candidates: Iterable<Location?>): Location? =
+        candidates
+            .filterNotNull()
+            .filter {
+                isValid(it) &&
+                    it.latitude.isFinite() &&
+                    it.longitude.isFinite()
+            }
+            .sortedWith(
+                compareByDescending<Location> { it.time }
+                    .thenBy { if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE },
+            )
+            .firstOrNull()
 
     fun formatLocation(location: Location?): String {
         if (location == null) return "unavailable"
@@ -156,18 +186,53 @@ object GuardLocationHelper {
     }
 
     @SuppressLint("MissingPermission")
-    fun getLastKnownLocation(context: Context): Location? {
+    suspend fun getLastKnownLocation(context: Context): Location? {
         if (!hasLocationPermission(context)) return null
-        return try {
-            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+        val candidates = mutableListOf<Location?>()
+        try {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm != null) {
+                val providers = linkedSetOf(
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.PASSIVE_PROVIDER,
+                )
+                runCatching { providers.addAll(lm.allProviders) }
+                providers.forEach { provider ->
+                    candidates.add(
+                        runCatching { lm.getLastKnownLocation(provider) }
+                            .onFailure { Log.w(TAG, "Last known location failed for $provider", it) }
+                            .getOrNull(),
+                    )
+                }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Last known location failed", e)
-            null
         }
+        candidates.add(getFusedLastLocation(context))
+        return bestCachedLocation(candidates)
     }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun getFusedLastLocation(context: Context): Location? =
+        withTimeoutOrNull(FUSED_LAST_LOCATION_TIMEOUT_MS) {
+            suspendCancellableCoroutine { continuation ->
+                try {
+                    val client = LocationServices.getFusedLocationProviderClient(context)
+                    client.lastLocation
+                        .addOnSuccessListener { location ->
+                            if (continuation.isActive) continuation.resume(location)
+                        }
+                        .addOnFailureListener { error ->
+                            Log.w(TAG, "Fused last location failed", error)
+                            if (continuation.isActive) continuation.resume(null)
+                        }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Fused last location exception", e)
+                    if (continuation.isActive) continuation.resume(null)
+                }
+            }
+        }
 
     fun hasLocationPermission(context: Context): Boolean {
         val fine = ContextCompat.checkSelfPermission(

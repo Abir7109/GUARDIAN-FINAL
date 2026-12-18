@@ -17,28 +17,36 @@ object KeystoreCryptoManager {
     class SecureStorageException(message: String, cause: Throwable? = null) :
         IllegalStateException(message, cause)
 
-    private fun getOrCreateKey(): SecretKey? {
-        return try {
-            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
-            if (existing != null) return existing
+    private fun loadOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+        if (existing != null) return existing
 
-            val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-            val spec = KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-            keyGen.init(spec)
-            keyGen.generateKey()
-        } catch (_: Exception) {
-            null
-        }
+        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGen.init(spec)
+        return keyGen.generateKey()
     }
 
+    @Synchronized
+    private fun getOrCreateKey(): SecretKey? {
+        repeat(2) {
+            try {
+                return loadOrCreateKey()
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    @Synchronized
     fun encrypt(plainText: String): String {
         if (plainText.isBlank()) return ""
         val key = getOrCreateKey() ?: throw SecureStorageException(
@@ -61,6 +69,7 @@ object KeystoreCryptoManager {
 
     fun isEncrypted(value: String): Boolean = value.startsWith("KS:")
 
+    @Synchronized
     fun decrypt(cipherText: String): String {
         if (cipherText.isBlank()) return ""
         if (cipherText.startsWith("PLAIN:")) {

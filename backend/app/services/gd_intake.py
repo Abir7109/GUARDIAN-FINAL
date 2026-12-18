@@ -214,6 +214,26 @@ def _contact_phone(contact: TrustedContact) -> Optional[str]:
         return None
 
 
+RETARGETABLE_LINK_STATUSES = {
+    "created",
+    "awaiting_chat",
+    "chat_sent",
+    "chat_failed",
+    "sms_sent",
+    "failed",
+}
+
+
+def _normalize_phone_or_none(value: Optional[str]) -> Optional[str]:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        return normalize_phone(raw)
+    except EmergencyContactError:
+        return None
+
+
 def _recipient_for_link(
     db: Session,
     incident: Incident,
@@ -222,13 +242,8 @@ def _recipient_for_link(
     trigger_sender_phone: Optional[str],
     chat_available: bool,
 ) -> dict[str, Any]:
-    sender_phone = None
-    if trigger_sender_phone:
-        try:
-            sender_phone = normalize_phone(trigger_sender_phone)
-        except EmergencyContactError:
-            sender_phone = None
-    if trigger_sender_masked or sender_phone:
+    sender_phone = _normalize_phone_or_none(trigger_sender_phone)
+    if sender_phone or (trigger_sender_masked and chat_available):
         return {
             "kind": "trigger_sender",
             "masked": mask_sender(trigger_sender_masked or "") or _mask_phone(sender_phone or ""),
@@ -248,6 +263,53 @@ def _recipient_for_link(
     return {"kind": "none", "masked": None, "phone": None, "status": "created"}
 
 
+def _retarget_link_if_needed(
+    db: Session,
+    link: GdIntakeLink,
+    recipient: dict[str, Any],
+    *,
+    chat_available: bool,
+) -> bool:
+    if link.status not in RETARGETABLE_LINK_STATUSES:
+        return False
+    if submission_for_link(db, link.id) is not None:
+        return False
+    existing_phone = _normalize_phone_or_none(decrypt_sensitive(link.recipient_phone_encrypted))
+    desired_phone = _normalize_phone_or_none(recipient.get("phone"))
+    existing_masked = str(link.recipient_masked or "").strip()
+    desired_masked = str(recipient.get("masked") or "").strip()
+    recipient_changed = (
+        link.recipient_kind != recipient["kind"]
+        or existing_phone != desired_phone
+        or (
+            not existing_phone
+            and not desired_phone
+            and existing_masked != desired_masked
+        )
+    )
+    desired_channel = (
+        "chat"
+        if chat_available and str(recipient["kind"]) == "trigger_sender"
+        else "sms"
+    )
+    desired_status = "awaiting_chat" if desired_channel == "chat" else "created"
+    delivery_changed = (
+        link.status in {"created", "awaiting_chat", "chat_failed", "failed"}
+        and (link.status != desired_status or (link.channel or "") != desired_channel)
+    )
+    if not recipient_changed and not delivery_changed:
+        return False
+    link.recipient_kind = str(recipient["kind"])
+    link.recipient_masked = recipient.get("masked")
+    link.recipient_phone_encrypted = (
+        encrypt_sensitive(desired_phone) if desired_phone else None
+    )
+    link.channel = desired_channel
+    link.status = desired_status
+    link.delivery_via = None
+    return True
+
+
 def ensure_intake_link(
     db: Session,
     incident: Incident,
@@ -262,20 +324,30 @@ def ensure_intake_link(
     report_draft_id: Optional[str] = None,
 ) -> tuple[GdIntakeLink, str, bool]:
     now = _utcnow()
-    if trigger_channel:
-        incident.trigger_channel = _clean_text(trigger_channel, "trigger_channel", max_length=32)
-    if trigger_sender_masked:
-        incident.trigger_sender_masked = mask_sender(
-            _clean_text(trigger_sender_masked, "trigger_sender_masked", max_length=120)
+    if trigger_channel is not None:
+        incident.trigger_channel = (
+            _clean_text(trigger_channel, "trigger_channel", max_length=32) or None
         )
-    if trigger_sender_phone:
-        try:
-            normalized = normalize_phone(trigger_sender_phone)
-            incident.trigger_sender_phone_encrypted = encrypt_sensitive(normalized)
-        except EmergencyContactError:
-            pass
-    if trigger_package:
-        incident.trigger_package = _clean_text(trigger_package, "trigger_package", max_length=120)
+    previous_masked = incident.trigger_sender_masked
+    incoming_masked = None
+    if trigger_sender_masked is not None:
+        cleaned_sender = _clean_text(
+            trigger_sender_masked, "trigger_sender_masked", max_length=120
+        )
+        incoming_masked = mask_sender(cleaned_sender) or None
+        incident.trigger_sender_masked = incoming_masked
+    if trigger_sender_phone is not None:
+        normalized_phone = _normalize_phone_or_none(
+            _clean_text(trigger_sender_phone, "trigger_sender_phone", max_length=32)
+        )
+        if normalized_phone:
+            incident.trigger_sender_phone_encrypted = encrypt_sensitive(normalized_phone)
+        elif trigger_sender_masked is not None and incoming_masked != previous_masked:
+            incident.trigger_sender_phone_encrypted = None
+    if trigger_package is not None:
+        incident.trigger_package = (
+            _clean_text(trigger_package, "trigger_package", max_length=120) or None
+        )
 
     existing = (
         db.query(GdIntakeLink)
@@ -290,9 +362,22 @@ def ensure_intake_link(
         expires = _as_utc(existing.expires_at)
         raw_token = decrypt_sensitive(existing.token_encrypted)
         if expires is not None and expires > now and raw_token:
-            if existing.status == "created" and chat_available:
-                existing.status = "awaiting_chat"
-                db.commit()
+            recipient = _recipient_for_link(
+                db,
+                incident,
+                trigger_sender_masked=incident.trigger_sender_masked,
+                trigger_sender_phone=decrypt_sensitive(
+                    incident.trigger_sender_phone_encrypted
+                ),
+                chat_available=chat_available,
+            )
+            _retarget_link_if_needed(
+                db,
+                existing,
+                recipient,
+                chat_available=chat_available,
+            )
+            db.commit()
             return existing, raw_token, False
         existing.status = "expired"
         db.commit()

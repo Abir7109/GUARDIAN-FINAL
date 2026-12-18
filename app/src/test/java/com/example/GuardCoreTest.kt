@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.location.Location
+import android.location.LocationManager
 import android.media.AudioManager
 import android.os.Looper
 import android.telephony.SmsManager
@@ -26,6 +27,7 @@ import com.example.guard.GuardConstants
 import com.example.guard.GuardContactAlerter
 import com.example.guard.GuardController
 import com.example.guard.GuardDeviceInfo
+import com.example.guard.GuardEmergencyOrchestrator
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardNotificationContext
 import com.example.guard.GuardNotificationReplyStore
@@ -39,6 +41,8 @@ import com.example.guard.GuardSettings
 import com.example.guard.GuardSmsQueue
 import com.example.guard.GuardSmsSender
 import com.example.guard.GuardSmsStatus
+import com.example.guard.GuardTriggerContext
+import com.example.guard.GuardTriggerContextStore
 import com.example.guard.GuardTriggerSource
 import com.example.guard.GuardVolumeShield
 import kotlinx.coroutines.async
@@ -453,6 +457,95 @@ class GuardCoreTest {
     }
 
     @Test
+    fun notificationReplyFallbackIsScopedToNotificationTriggers() {
+        val context = GuardNotificationContext(
+            packageName = "com.whatsapp",
+            sender = "Chat Sender",
+            replyAction = null,
+        )
+        GuardNotificationReplyStore.remember(context)
+        try {
+            assertEquals(
+                context,
+                GuardEmergencyOrchestrator.notificationReplyContext(
+                    GuardTriggerSource.NOTIFICATION,
+                    null,
+                ),
+            )
+            assertNull(
+                GuardEmergencyOrchestrator.notificationReplyContext(
+                    GuardTriggerSource.SMS,
+                    null,
+                ),
+            )
+            assertNull(
+                GuardEmergencyOrchestrator.notificationReplyContext(
+                    GuardTriggerSource.SMS,
+                    context,
+                ),
+            )
+        } finally {
+            GuardNotificationReplyStore.clear()
+        }
+    }
+
+    @Test
+    fun triggerContextPersistsSenderPhoneAndScopesGdRequestToTriggerVersion() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GuardTriggerContextStore(context)
+        val incidentId = "guard-trigger-context-${System.nanoTime()}"
+        val savedAt = System.currentTimeMillis()
+        try {
+            store.save(
+                GuardTriggerContext(
+                    incidentId = incidentId,
+                    channel = "sms",
+                    senderMasked = "+8801712345678",
+                    senderPhone = "+8801712345678",
+                    packageName = "",
+                    notificationKey = "",
+                    hasReplyAction = false,
+                    savedAtMillis = savedAt,
+                ),
+            )
+            val loaded = store.get(incidentId)
+            assertNotNull(loaded)
+            assertEquals("+8801712345678", loaded!!.senderPhone)
+            assertFalse(store.wasGdRequested(incidentId, savedAt))
+
+            store.markGdRequested(incidentId, savedAt)
+            assertTrue(store.wasGdRequested(incidentId, savedAt))
+            assertFalse(store.wasGdRequested(incidentId, savedAt + 1L))
+
+            val secondSavedAt = savedAt + 2L
+            store.save(
+                GuardTriggerContext(
+                    incidentId = incidentId,
+                    channel = "sms",
+                    senderMasked = "+8801987654321",
+                    senderPhone = "+8801987654321",
+                    packageName = "",
+                    notificationKey = "",
+                    hasReplyAction = false,
+                    savedAtMillis = secondSavedAt,
+                ),
+            )
+            val updated = store.get(incidentId)
+            assertNotNull(updated)
+            assertEquals("+8801987654321", updated!!.senderPhone)
+            assertEquals(secondSavedAt, updated.savedAtMillis)
+            assertFalse(store.wasGdRequested(incidentId, secondSavedAt))
+            assertFalse(store.wasGdRequested(incidentId, savedAt))
+
+            store.markGdRequested(incidentId, secondSavedAt)
+            assertTrue(store.wasGdRequested(incidentId, secondSavedAt))
+        } finally {
+            store.clear(incidentId)
+        }
+        assertNull(store.get(incidentId))
+    }
+
+    @Test
     fun guardMediaQueueMovesThroughUploadAndLinkStates() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, GuardianDatabase::class.java)
@@ -753,6 +846,83 @@ class GuardCoreTest {
         assertTrue(update.contains("https://maps.google.com/?q=-6.208800,106.845600"))
         assertFalse(update.contains("Ref:"))
         assertTrue(GuardContactAlerter.buildLocationUpdate(null).contains("Location: unavailable"))
+    }
+
+    @Test
+    fun locationHelperChoosesFreshestValidCachedFixAndShortCircuitsFreshCache() {
+        val now = System.currentTimeMillis()
+        val stale = Location(LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 23.8103
+            longitude = 90.4125
+            accuracy = 25f
+            time = now - 10 * 60 * 1000L
+            provider = LocationManager.NETWORK_PROVIDER
+        }
+        val fresh = Location(LocationManager.GPS_PROVIDER).apply {
+            latitude = 23.8203
+            longitude = 90.4225
+            accuracy = 8f
+            time = now - 5_000L
+            provider = LocationManager.GPS_PROVIDER
+        }
+        val invalid = Location(LocationManager.PASSIVE_PROVIDER).apply {
+            latitude = 0.0
+            longitude = 0.0
+            time = now
+            provider = LocationManager.PASSIVE_PROVIDER
+        }
+
+        val best = GuardLocationHelper.bestCachedLocation(listOf(stale, null, invalid, fresh))
+        assertNotNull(best)
+        assertEquals(LocationManager.GPS_PROVIDER, best!!.provider)
+        assertEquals(23.8203, best.latitude, 0.0001)
+        assertEquals(90.4225, best.longitude, 0.0001)
+        assertTrue(GuardLocationHelper.isFreshCachedLocation(fresh, now))
+        assertFalse(GuardLocationHelper.isFreshCachedLocation(stale, now))
+        assertFalse(GuardLocationHelper.isFreshCachedLocation(null, now))
+    }
+
+    @Test
+    fun lastKnownLocationQueriesProvidersAndCurrentLocationUsesFreshCache() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApp = shadowOf(context)
+        shadowApp.grantPermissions(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val shadowManager = shadowOf(manager)
+        val now = System.currentTimeMillis()
+        val gps = Location(LocationManager.GPS_PROVIDER).apply {
+            latitude = 23.8103
+            longitude = 90.4125
+            accuracy = 15f
+            time = now - 60_000L
+        }
+        val network = Location(LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 23.8203
+            longitude = 90.4225
+            accuracy = 10f
+            time = now - 1_000L
+        }
+        shadowManager.setLastKnownLocation(LocationManager.GPS_PROVIDER, gps)
+        shadowManager.setLastKnownLocation(LocationManager.NETWORK_PROVIDER, network)
+        try {
+            val cached = GuardLocationHelper.getLastKnownLocation(context)
+            assertNotNull(cached)
+            assertEquals(LocationManager.NETWORK_PROVIDER, cached!!.provider)
+            assertEquals(23.8203, cached.latitude, 0.0001)
+
+            val current = GuardLocationHelper.getCurrentLocation(context, timeoutMs = 200L)
+            assertNotNull(current)
+            assertEquals(LocationManager.NETWORK_PROVIDER, current!!.provider)
+            assertEquals(network.time, current.time)
+        } finally {
+            shadowApp.denyPermissions(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            )
+        }
     }
 
     @Test

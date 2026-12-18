@@ -31,7 +31,7 @@ object GuardEmergencyOrchestrator {
         val validSender = sender
             ?.takeIf { GuardSmsSender.isValidPhone(it) }
             ?.takeIf { !GuardSmsSender.isOwnNumber(context, it) }
-        val replyContext = notificationContext ?: GuardNotificationReplyStore.get()
+        val replyContext = notificationReplyContext(source, notificationContext)
         val triggerSenderMasked = replyContext?.sender
             ?.takeIf { it.isNotBlank() }
             ?.let { GuardSmsSender.maskSender(it) }
@@ -75,7 +75,10 @@ object GuardEmergencyOrchestrator {
         if (!incidentId.isNullOrBlank()) {
             store.setActiveIncident(incidentId)
             store.rememberRecentIncident(incidentId)
-            GuardTriggerContextStore(context).save(
+            val contextStore = GuardTriggerContextStore(context)
+            val previousSavedAt = contextStore.get(incidentId)?.savedAtMillis ?: 0L
+            val triggerSavedAt = maxOf(System.currentTimeMillis(), previousSavedAt + 1L)
+            contextStore.save(
                 GuardTriggerContext(
                     incidentId = incidentId,
                     channel = source.label,
@@ -84,10 +87,10 @@ object GuardEmergencyOrchestrator {
                     packageName = replyContext?.packageName.orEmpty(),
                     notificationKey = replyContext?.notificationKey.orEmpty(),
                     hasReplyAction = replyContext?.replyAction != null,
-                    savedAtMillis = System.currentTimeMillis(),
+                    savedAtMillis = triggerSavedAt,
                 ),
             )
-            GdIntakeLinkWorker.enqueue(context, incidentId)
+            GdIntakeLinkWorker.enqueue(context, incidentId, triggerSavedAt)
             GuardEventLogger.log(
                 context,
                 GuardEventLogger.Types.INCIDENT_CREATED,
@@ -236,7 +239,7 @@ object GuardEmergencyOrchestrator {
             GuardServiceController.startLocationSharing(
                 context,
                 validSender.orEmpty(),
-                skipInitialSms = autoReplySent || smsAccepted,
+                skipInitialSms = (autoReplySent || smsAccepted) && location != null,
             )
         }
 
@@ -291,5 +294,13 @@ object GuardEmergencyOrchestrator {
             smsAcceptedToSender = smsAccepted,
             contactsAlerted = contactsAlerted,
         )
+    }
+
+    internal fun notificationReplyContext(
+        source: GuardTriggerSource,
+        explicit: GuardNotificationContext?,
+    ): GuardNotificationContext? {
+        if (source != GuardTriggerSource.NOTIFICATION) return null
+        return explicit ?: GuardNotificationReplyStore.get()
     }
 }

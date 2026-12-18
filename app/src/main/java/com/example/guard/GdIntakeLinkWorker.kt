@@ -30,7 +30,12 @@ class GdIntakeLinkWorker(
 
         val store = GuardTriggerContextStore(applicationContext)
         val trigger = store.get(incidentId) ?: return Result.success()
-        if (store.wasGdRequested(incidentId)) return Result.success()
+        val requestedSavedAt = inputData.getLong(KEY_TRIGGER_SAVED_AT, 0L)
+        if (requestedSavedAt > 0L && trigger.savedAtMillis != requestedSavedAt) {
+            return Result.success()
+        }
+        val triggerSavedAt = trigger.savedAtMillis
+        if (store.wasGdRequested(incidentId, triggerSavedAt)) return Result.success()
 
         val db = GuardianDatabase.getInstance(applicationContext)
         val incident = db.incidentDao().getIncidentById(incidentId) ?: return Result.success()
@@ -42,6 +47,7 @@ class GdIntakeLinkWorker(
 
         val prefs = UserPreferencesRepository(applicationContext).prefsFlow.first()
         if (prefs.accessToken.isBlank()) return Result.success()
+        if (store.get(incidentId)?.savedAtMillis != triggerSavedAt) return Result.success()
 
         val api = GuardianApiService.create(applicationContext)
         val bearer = "Bearer ${prefs.accessToken}"
@@ -77,6 +83,7 @@ class GdIntakeLinkWorker(
         }
 
         val body = response.body() ?: return Result.success()
+        if (store.get(incidentId)?.savedAtMillis != triggerSavedAt) return Result.success()
         val token = body.token.orEmpty()
         val intakeUrl = body.intakeUrl.orEmpty()
         if (token.isBlank() || intakeUrl.isBlank()) return Result.success()
@@ -114,7 +121,7 @@ class GdIntakeLinkWorker(
             )
         }
 
-        store.markGdRequested(incidentId)
+        store.markGdRequested(incidentId, triggerSavedAt)
         GuardTelemetryQueue(applicationContext).record(
             eventType = "gd_intake_link",
             severity = "info",
@@ -140,11 +147,15 @@ class GdIntakeLinkWorker(
     companion object {
         private const val TAG = "GdIntakeLinkWorker"
         private const val KEY_INCIDENT_ID = "incident_id"
+        private const val KEY_TRIGGER_SAVED_AT = "trigger_saved_at"
         private const val WORK_PREFIX = "gd_intake_link_"
 
-        fun enqueue(context: Context, incidentId: String) {
+        fun enqueue(context: Context, incidentId: String, triggerSavedAtMillis: Long? = null) {
             if (incidentId.isBlank()) return
             runCatching {
+                val savedAt = triggerSavedAtMillis
+                    ?: GuardTriggerContextStore(context).get(incidentId)?.savedAtMillis
+                    ?: 0L
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build()
@@ -155,11 +166,21 @@ class GdIntakeLinkWorker(
                         30,
                         TimeUnit.SECONDS,
                     )
-                    .setInputData(workDataOf(KEY_INCIDENT_ID to incidentId))
+                    .setInputData(
+                        workDataOf(
+                            KEY_INCIDENT_ID to incidentId,
+                            KEY_TRIGGER_SAVED_AT to savedAt,
+                        ),
+                    )
                     .build()
+                val uniqueName = if (savedAt > 0L) {
+                    "$WORK_PREFIX${incidentId}_$savedAt"
+                } else {
+                    "$WORK_PREFIX$incidentId"
+                }
                 WorkManager.getInstance(context)
                     .enqueueUniqueWork(
-                        "$WORK_PREFIX$incidentId",
+                        uniqueName,
                         ExistingWorkPolicy.KEEP,
                         request,
                     )

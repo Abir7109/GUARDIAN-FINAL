@@ -378,3 +378,26 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `d1f05992743745d2849427051cff8faa4853177d5290e8b2f195e8c7562dfafb`, hosted at
   `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.1.apk`; older
   `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.
+
+## Release 1.6.2 GD sender routing and location fallback
+
+- Android `1.6.2` (`versionCode 11`) fixes Guardian Defense intake SMS routing
+  and emergency location reporting:
+  - Backend GD-intake links target the triggering SMS sender instead of the
+    primary contact, retarget reused active links to a new trigger sender, and
+    preserve same-sender retries when an empty phone payload is received.
+  - Android scopes notification reply context to notification triggers,
+    persists encrypted trigger sender context with an in-memory fallback,
+    synchronizes Keystore operations, and scopes GD request idempotency by
+    trigger version.
+  - Emergency alerts now prefer a fresh cached fix, query Fused and all
+    `LocationManager` providers for the best last-known location, and skip the
+    location-sharing initial SMS only when the alert already carried location.
+- Unit coverage: backend 46 tests; Android 67 tests across the debug suite
+  (`GuardCoreTest` 33), plus `lintVitalRelease` and signed release assembly.
+- Migration `014_seed_app_release_162` activates `1.6.2` with
+  `min_supported_version_code = 11`, forcing every older build to update.
+- The release APK is 51,725,493 bytes with SHA-256
+  `e99379066c0fa59b1a53fe06d8cea33472b22e7888816ec3143bb4ba2627aaf8`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.2.apk`; older
+  `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.

@@ -346,8 +346,7 @@ async def create_intake_link(
 
     sms_result = None
     if (
-        created
-        and not body.chat_available
+        not body.chat_available
         and link.status == "created"
         and service.submission_for_link(db, link.id) is None
     ):
