@@ -71,9 +71,7 @@ class GuardNotificationListenerService : NotificationListenerService() {
                 rebindScheduled = false
                 if (!GuardPermissions.isNotificationListenerEnabled(this)) return@postDelayed
                 try {
-                    requestRebind(
-                        ComponentName(this, GuardNotificationListenerService::class.java),
-                    )
+                    GuardNotificationRecovery.recover(this, "listener_disconnected")
                     GuardRemoteLogger.logInfo(
                         this,
                         "notification",

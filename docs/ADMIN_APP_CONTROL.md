@@ -354,3 +354,27 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `c3e18a60e0320be71327d90c873842085e8ee4bc1c24714656f3a2e387b2ae02`, hosted at
   `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.0.apk`; older
   `v1.2.*` through `v1.5.*` website APK paths 301-redirect to it.
+
+## Release 1.6.1 post-update trigger recovery
+
+- Android `1.6.1` (`versionCode 10`) fixes missing chat triggers after an
+  in-app APK update:
+  - `GuardAccessibilityService` now skips fallback notifications only when the
+    notification listener is actually connected, not merely when its permission
+    is listed as granted.
+  - `GuardNotificationRecovery` calls `requestRebind()`, verifies the binding
+    after five seconds, and resets the listener component disabled/re-enabled
+    with `DONT_KILL_APP` if OEM firmware ignored the rebind. It is invoked from
+    app start, boot/package-replaced handling, accessibility connect, listener
+    disconnect, auto-restore, the protection service loop, and update recovery.
+  - `GuardUpdateRecovery` arms an `AlarmManager` recovery broadcast before the
+    in-app installer opens, then restores armed protection and listener binding
+    with backoff retries for up to one hour after the new version starts.
+- Unit coverage is in `GuardRecoveryTest`; the full Android suite (63 tests)
+  passes.
+- Migration `013_seed_app_release_161` activates `1.6.1` with
+  `min_supported_version_code = 10`, forcing every older build to update.
+- The release APK is 51,725,493 bytes with SHA-256
+  `d1f05992743745d2849427051cff8faa4853177d5290e8b2f195e8c7562dfafb`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.1.apk`; older
+  `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.

@@ -57,6 +57,8 @@ class GuardBootReceiver : BroadcastReceiver() {
                         },
                     )
                 }
+                GuardNotificationRecovery.recover(context, "boot_receiver:$action")
+                GuardUpdateRecovery.recover(context, "boot_receiver:$action")
                 if (restoreAlarm) {
                     val source = GuardTriggerSource.values()
                         .firstOrNull { it.name == runtime.activeSource }

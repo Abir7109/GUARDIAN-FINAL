@@ -92,6 +92,9 @@ object GuardUpdateManager {
         val file = apkFile(context, update.versionCode)
         if (file.isFile && file.length() > 0) {
             runCatching { context.startActivity(installIntent(context, file)) }
+                .onSuccess {
+                    GuardUpdateRecovery.prepareForUpdate(context, update.versionCode)
+                }
                 .onFailure {
                     GuardRemoteLogger.logWarn(
                         context,

@@ -16,6 +16,7 @@ object GuardAutoRestore {
         val resolved = settings ?: app.guardPreferencesRepository.snapshot()
         if (!resolved.armed || !resolved.autoStart) return false
         GuardController.setArmed(true)
+        GuardNotificationRecovery.recover(context, "auto_restore:$source")
         if (GuardController.value.protectionRunning) return true
 
         val started = GuardServiceController.startProtection(context)

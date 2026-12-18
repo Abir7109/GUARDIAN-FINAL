@@ -162,6 +162,10 @@
         </receiver>
 
         <receiver
+            android:name=".guard.GuardUpdateRecoveryReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".guard.GuardSmsStateReceiver"
             android:exported="false">
             <intent-filter>

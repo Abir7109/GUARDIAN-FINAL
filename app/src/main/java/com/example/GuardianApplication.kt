@@ -9,7 +9,7 @@ import com.example.guard.GuardAutoRestore
 import com.example.guard.GuardController
 import com.example.guard.GuardCoroutines
 import com.example.guard.GuardDeviceLogWorker
-import com.example.guard.GuardNotificationListenerService
+import com.example.guard.GuardNotificationRecovery
 import com.example.guard.GuardPermissions
 import com.example.guard.GuardPreferencesRepository
 import com.example.guard.GuardPushTokenRegistrar
@@ -18,6 +18,7 @@ import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardUpdateManager
+import com.example.guard.GuardUpdateRecovery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,7 +46,7 @@ class GuardianApplication : Application() {
         repository = GuardianRepository(this, database, preferencesRepository)
         guardPreferencesRepository = GuardPreferencesRepository(this)
         GuardRemoteLogger.install(this)
-        runCatching { GuardNotificationListenerService.requestRebind(this) }
+        runCatching { GuardNotificationRecovery.recover(this, "app_start") }
             .onFailure {
                 Log.w(TAG, "Unable to restore notification listener binding", it)
             }
@@ -116,6 +117,11 @@ class GuardianApplication : Application() {
             }
         }
         appScope.launch {
+            runCatching {
+                GuardUpdateRecovery.recover(this@GuardianApplication, "app_start")
+            }.onFailure {
+                Log.w(TAG, "Unable to run post-update recovery on app start", it)
+            }
             runCatching {
                 GuardAutoRestore.restoreIfArmed(this@GuardianApplication, "app_start")
             }.onFailure {

@@ -63,6 +63,7 @@ class GuardAccessibilityService : AccessibilityService() {
         logPowerShieldConnected()
         scope.launch {
             GuardAutoRestore.restoreIfArmed(this@GuardAccessibilityService, "accessibility_connected")
+            GuardNotificationRecovery.recover(this@GuardAccessibilityService, "accessibility_connected")
         }
         if (runtimeStore.isLockdownActive && !GuardFakeShutdown.isShowing) {
             mainHandler.postDelayed(
@@ -267,7 +268,7 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     private fun handleNotificationEvent(event: AccessibilityEvent, packageName: String) {
-        if (GuardPermissions.isNotificationListenerEnabled(this)) return
+        if (GuardNotificationListenerService.isConnected()) return
         if (packageName !in GuardConstants.NOTIFICATION_TRIGGER_PACKAGES) return
         val text = buildString {
             event.text?.forEach { value ->
