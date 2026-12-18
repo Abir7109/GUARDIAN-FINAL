@@ -761,6 +761,9 @@ export default function AdminDashboardPage() {
           <p className="mt-4 text-center text-xs leading-5 text-muted">
             No demo mode. Live emergencies and device lockdowns appear immediately after sign-in.
           </p>
+          <p className="mt-2 text-center text-[11px] leading-5 text-muted">
+            © 2026 Guardian AI · RM Abir (ABIR), Nishat, and Shan. All rights reserved.
+          </p>
         </div>
       </main>
     );

@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/Abir7109/GUARDIAN-FINAL"><img alt="Repository" src="https://img.shields.io/badge/GitHub-GUARDIAN--FINAL-181717?logo=github&logoColor=white" /></a>
+  <a href="LICENSE"><img alt="License: All Rights Reserved" src="https://img.shields.io/badge/License-All%20Rights%20Reserved-red" /></a>
   <img alt="Android 7.0+" src="https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white" />
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" />
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-1.0-009688?logo=fastapi&logoColor=white" />
@@ -21,7 +22,8 @@
 <p align="center">
   <strong>An offline-first AI duty officer that turns a chaotic phone theft into verified, bilingual, safe next actions.</strong><br />
   Android app + FastAPI backend + Next.js operations dashboard + grounded RAG + on-device ML, built for Bangladesh.<br />
-  Created by <strong>ABIR</strong> and <strong>Nishat</strong>.
+  Created by <strong>ABIR</strong> and <strong>Nishat</strong>.<br />
+  <sub>Copyright &copy; 2026 RM Abir (ABIR), Nishat, and Shan. All rights reserved. <a href="LICENSE">Proprietary license</a>.</sub>
 </p>
 
 > [!IMPORTANT]
@@ -58,6 +60,7 @@
 - [FAQ](#faq)
 - [Terms and Conditions](#terms-and-conditions)
 - [Privacy Policy](#privacy-policy)
+- [License](#license)
 - [Tools and AI stack](#tools-and-ai-stack)
 
 ---
@@ -1196,7 +1199,7 @@ Re-run `backend/scripts/seed_demo.py`. It is idempotent and refreshes timestamps
 
 ## Terms and Conditions
 
-**Effective date:** 13 December 2026
+**Effective date:** 18 December 2026
 
 **Who we are.** Guardian AI is an independent project created by **ABIR** and **Nishat** (the "Guardian AI team", "we", "us", or "our"). These Terms govern the Guardian AI Android app, the FastAPI backend, the Next.js admin dashboard, the hosted demo, emergency links, and the project repository (together, the "Service").
 
@@ -1264,7 +1267,7 @@ The hosted demo is an evaluation environment. It may be reset, suspended, rate-l
 
 ### 9. Intellectual property
 
-The Guardian AI name, logo, original documentation, and original code are the property of ABIR and Nishat unless a separate license says otherwise. Third-party libraries, models, datasets, map tiles, and services remain the property of their respective owners and are used under their licenses. Do not remove attribution notices or represent the project as your own.
+The Guardian AI name, logo, mascot, designs, original documentation, prompts, models, and original code are the property of RM Abir (ABIR), Nishat, and Shan. The Project is proprietary software under the [Guardian AI Proprietary License](LICENSE); no open-source license or right to copy, modify, distribute, sell, or create derivative works is granted. Viewing, cloning, downloading, or forking the public repository does not waive any rights. Third-party libraries, models, datasets, map tiles, and services remain the property of their respective owners and are used under their licenses. Do not remove attribution or copyright notices or represent the Project as your own.
 
 ### 10. Privacy
 
@@ -1460,6 +1463,18 @@ Open an issue at [github.com/Abir7109/GUARDIAN-FINAL/issues](https://github.com/
 
 ---
 
+## License
+
+**Copyright &copy; 2026 RM Abir (ABIR), Nishat, and Shan. All rights reserved.**
+
+Guardian AI is **proprietary software**, not open source. The source code, Android app, backend API, dashboard, machine-learning pipeline, prompts, documentation, designs, screenshots, name, logo, mascot, and other original materials in this repository are the property of RM Abir (ABIR), Nishat, and Shan.
+
+No permission is granted to copy, reproduce, modify, distribute, publish, sublicense, sell, create derivative works from, train models on, or commercially use any part of this project without prior written permission from the copyright holders. Viewing, cloning, downloading, or forking the public repository does not grant a license or waive any rights. The full terms are in [`LICENSE`](LICENSE).
+
+Third-party libraries, models, datasets, map tiles, and services remain under their own licenses and terms. For permission requests, licensing inquiries, or infringement reports, contact [rahikulmakhtum147@gmail.com](mailto:rahikulmakhtum147@gmail.com), visit [RM Abir's portfolio](https://rmabir71.vercel.app/), or open a private security/licensing inquiry through [GitHub](https://github.com/Abir7109).
+
+---
+
 ## Tools and AI stack
 
 ### What the product is built with
@@ -1510,5 +1525,7 @@ The Autopilot is the strongest expression of the same discipline. Idle ticks cos
 **Created by ABIR and Nishat**, co-creators of Guardian AI.
 
 Guardian AI combines an Android app, a FastAPI backend, a Next.js operations dashboard, a grounded RAG pipeline, and a scikit-learn ML pipeline. It was built by ABIR and Nishat as an international AI builders hackathon project for the Bangladesh phone-theft response context.
+
+**Copyright &copy; 2026 RM Abir (ABIR), Nishat, and Shan. All rights reserved.** See [`LICENSE`](LICENSE).
 
 > **Guardian AI prepares the next safe action. It does not replace 999, the police, or your own judgment.**

@@ -27,7 +27,7 @@ object GuardianLegalDocuments {
     private fun englishDocument(type: LegalDocumentType): LegalDocument = when (type) {
         LegalDocumentType.TERMS -> LegalDocument(
             title = "Terms & Conditions",
-            effectiveDate = "Effective 13 December 2026",
+            effectiveDate = "Effective 18 December 2026",
             intro = "Guardian AI is an independent response companion created by ABIR and Nishat. By ticking the box and continuing, you confirm that you are at least 13, that you accept these Terms, and that you have read the Privacy Policy.",
             sections = listOf(
                 LegalSection(
@@ -61,6 +61,10 @@ object GuardianLegalDocuments {
                 LegalSection(
                     "Availability, liability, and changes",
                     "The app is provided as-is and without a guarantee of recovery, protection, or uninterrupted service. To the extent permitted by law, the Guardian AI team is not liable for indirect loss. We may update these Terms; continued use means acceptance.",
+                ),
+                LegalSection(
+                    "Copyright and intellectual property",
+                    "Guardian AI, including its name, logo, original code, design, documentation, and content, is Copyright © 2026 RM Abir (ABIR), Nishat, and Shan. All rights reserved. It is proprietary software: no permission is granted to copy, modify, distribute, sell, or create derivative works without written permission. Viewing or downloading the public repository grants no license. Third-party components remain under their own licenses.",
                 ),
                 LegalSection(
                     "Contact",
@@ -123,7 +127,7 @@ object GuardianLegalDocuments {
     private fun banglaDocument(type: LegalDocumentType): LegalDocument = when (type) {
         LegalDocumentType.TERMS -> LegalDocument(
             title = "শর্তাবলি ও নিয়মাবলি",
-            effectiveDate = "কার্যকর: ১৩ ডিসেম্বর ২০২৬",
+            effectiveDate = "কার্যকর: ১৮ ডিসেম্বর ২০২৬",
             intro = "Guardian AI হলো ABIR ও Nishat-এর তৈরি একটি স্বাধীন সহায়ক অ্যাপ। টিক দিয়ে সাইন ইন বা নিবন্ধন করার মাধ্যমে আপনি নিশ্চিত করছেন যে আপনার বয়স অন্তত ১৩ বছর, আপনি এই শর্তাবলি মেনে নিচ্ছেন এবং গোপনীয়তা নীতি পড়েছেন।",
             sections = listOf(
                 LegalSection(
@@ -157,6 +161,10 @@ object GuardianLegalDocuments {
                 LegalSection(
                     "উপলব্ধতা, দায় ও পরিবর্তন",
                     "অ্যাপটি যেমন আছে তেমনই দেওয়া হয়; ফোন উদ্ধার, সুরক্ষা বা নিরবচ্ছিন্ন সেবার কোনো নিশ্চয়তা নেই। আইন যতটা অনুমোদন করে, পরোক্ষ ক্ষতির জন্য Guardian AI দল দায়ী নয়। শর্তাবলি বদলাতে পারে; ব্যবহার চালিয়ে গেলে নতুন শর্ত মানা হয়েছে বলে ধরা হবে।",
+                ),
+                LegalSection(
+                    "কপিরাইট ও মেধাস্বত্ব",
+                    "Guardian AI-এর নাম, লোগো, মূল কোড, ডিজাইন, ডকুমেন্টেশন ও কনটেন্টের কপিরাইট © ২০২৬ RM Abir (ABIR), Nishat ও Shan-এর। সর্বস্বত্ব সংরক্ষিত। এটি প্রোপ্রাইটারি সফটওয়্যার: লিখিত অনুমতি ছাড়া কপি, পরিবর্তন, বিতরণ, বিক্রি বা ডেরিভেটিভ কাজ তৈরির কোনো অনুমতি দেওয়া হয়নি। পাবলিক রিপোজিটরি দেখা বা ডাউনলোড করলে কোনো লাইসেন্স পাওয়া যায় না। তৃতীয় পক্ষের উপাদান তাদের নিজস্ব লাইসেন্সের অধীন।",
                 ),
                 LegalSection(
                     "যোগাযোগ",
