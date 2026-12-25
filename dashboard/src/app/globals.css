@@ -481,6 +481,37 @@ select.field {
   animation: none;
 }
 
+/* AI pipeline diagram flows */
+.ai-flow-line {
+  stroke-dasharray: 3 7;
+  animation: ai-dash 1.5s linear infinite;
+}
+
+.ai-node-glow {
+  animation: ai-node-breathe 2.8s ease-in-out infinite;
+}
+
+.flow-paused .ai-flow-line,
+.flow-paused .ai-node-glow {
+  animation-play-state: paused !important;
+}
+
+@keyframes ai-dash {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+
+@keyframes ai-node-breathe {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

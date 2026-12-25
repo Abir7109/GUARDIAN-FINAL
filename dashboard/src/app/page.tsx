@@ -49,6 +49,7 @@ import UsersWorkspace from "@/components/admin/UsersWorkspace";
 import AppControlWorkspace from "@/components/admin/AppControlWorkspace";
 import KnowledgeWorkspace from "@/components/admin/KnowledgeWorkspace";
 import MonitoringWorkspace from "@/components/admin/MonitoringWorkspace";
+import AiPipelineWorkspace from "@/components/admin/AiPipelineWorkspace";
 import AuditWorkspace from "@/components/admin/AuditWorkspace";
 import { Spinner, ToastStack, type ToastMessage } from "@/components/admin/ui";
 
@@ -898,6 +899,16 @@ export default function AdminDashboardPage() {
         return <KnowledgeWorkspace token={token} docs={knowledge} isAdmin={isAdmin} onRefresh={refreshAll} onToast={pushToast} />;
       case "monitoring":
         return <MonitoringWorkspace token={token} monitoring={monitoring} onRefresh={refreshAll} onToast={pushToast} />;
+      case "aipipeline":
+        return (
+          <AiPipelineWorkspace
+            monitoring={monitoring}
+            autopilotStatus={autopilotStatus}
+            knowledge={knowledge}
+            onRefresh={refreshAll}
+            onNavigate={navigate}
+          />
+        );
       case "audit":
         return <AuditWorkspace auditLogs={auditLogs} />;
       default:

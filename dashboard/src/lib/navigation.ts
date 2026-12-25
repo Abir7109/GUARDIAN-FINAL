@@ -11,6 +11,7 @@ export type TabId =
   | "appcontrol"
   | "knowledge"
   | "monitoring"
+  | "aipipeline"
   | "audit";
 
 export type NavIcon =
@@ -26,6 +27,7 @@ export type NavIcon =
   | "appcontrol"
   | "knowledge"
   | "monitoring"
+  | "pipeline"
   | "audit";
 
 export type NavItem = {
@@ -152,6 +154,13 @@ export const NAV_GROUPS: NavGroup[] = [
         shortLabel: "AI health",
         icon: "monitoring",
         description: "Providers, ML, and AI interactions",
+      },
+      {
+        id: "aipipeline",
+        label: "AI pipeline",
+        shortLabel: "Pipeline",
+        icon: "pipeline",
+        description: "Animated map of how AI handles every request",
       },
       {
         id: "audit",

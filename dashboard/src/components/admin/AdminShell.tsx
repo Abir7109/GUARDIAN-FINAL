@@ -24,6 +24,7 @@ import {
   Sparkles,
   Sun,
   Users,
+  Workflow,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -50,6 +51,7 @@ const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   appcontrol: Radio,
   knowledge: Database,
   monitoring: Microscope,
+  pipeline: Workflow,
   audit: FileSearch,
 };
 

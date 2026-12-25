@@ -20,6 +20,7 @@ import {
   ScrollText,
   Users,
   Shield,
+  Workflow,
 } from "lucide-react";
 import type { AdminGuardDevice, AdminIncident, AdminUser, CaseFileListItem } from "@/lib/api";
 import {
@@ -42,6 +43,7 @@ const ICONS: Record<NavIcon, LucideIcon> = {
   appcontrol: Radio,
   knowledge: Database,
   monitoring: Microscope,
+  pipeline: Workflow,
   audit: FileSearch,
 };
 
