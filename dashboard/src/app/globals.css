@@ -494,7 +494,7 @@ select.field {
 .flow-paused .ai-flow-line,
 .flow-paused .ai-node-glow,
 .flow-paused .ai-led,
-.flow-paused .ai-shard {
+.flow-paused .ai-travel {
   animation-play-state: paused !important;
 }
 
@@ -540,31 +540,12 @@ select.field {
   -webkit-backdrop-filter: blur(14px);
 }
 
-.ai-node {
-  outline: none;
-}
-
-.ai-node .ai-node-card {
-  transition: stroke-opacity 220ms ease, stroke-width 220ms ease;
-}
-
-.ai-node:hover .ai-node-card {
-  stroke-opacity: 0.85;
-}
-
-.ai-node:focus-visible .ai-node-card {
-  stroke: #ffffff;
-  stroke-opacity: 0.95;
-  stroke-width: 2;
-}
-
 .ai-led {
   animation: ai-led-blink 1.9s ease-in-out infinite;
 }
 
-.ai-shard {
-  animation: ai-float 7s ease-in-out infinite;
-  opacity: 0.35;
+.ai-travel {
+  animation: ai-travel 2.4s linear infinite;
 }
 
 @keyframes ai-led-blink {
@@ -577,15 +558,18 @@ select.field {
   }
 }
 
-@keyframes ai-float {
-  0%,
-  100% {
-    transform: translateY(0);
-    opacity: 0.25;
+@keyframes ai-travel {
+  0% {
+    left: -2px;
+    opacity: 0;
   }
-  50% {
-    transform: translateY(-9px);
-    opacity: 0.75;
+  18%,
+  82% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(100% - 4px);
+    opacity: 0;
   }
 }
 
