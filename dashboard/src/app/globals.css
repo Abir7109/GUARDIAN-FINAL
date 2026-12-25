@@ -492,7 +492,9 @@ select.field {
 }
 
 .flow-paused .ai-flow-line,
-.flow-paused .ai-node-glow {
+.flow-paused .ai-node-glow,
+.flow-paused .ai-led,
+.flow-paused .ai-shard {
   animation-play-state: paused !important;
 }
 
@@ -509,6 +511,81 @@ select.field {
   }
   50% {
     opacity: 0.95;
+  }
+}
+
+.ai-grid-floor {
+  position: absolute;
+  left: -18%;
+  right: -18%;
+  top: 40%;
+  bottom: -42%;
+  transform: perspective(760px) rotateX(62deg);
+  transform-origin: 50% 0%;
+  background-image:
+    linear-gradient(rgba(110, 231, 183, 0.16) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(110, 231, 183, 0.16) 1px, transparent 1px);
+  background-size: 46px 46px;
+  -webkit-mask-image: radial-gradient(ellipse 60% 68% at 50% 32%, #000 10%, transparent 74%);
+  mask-image: radial-gradient(ellipse 60% 68% at 50% 32%, #000 10%, transparent 74%);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.ai-glass {
+  background: linear-gradient(180deg, rgb(13 28 21 / 0.82), rgb(8 18 13 / 0.88));
+  border: 1px solid rgb(255 255 255 / 0.09);
+  box-shadow: 0 24px 60px -28px rgb(0 0 0 / 0.85), inset 0 1px 0 rgb(255 255 255 / 0.06);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.ai-node {
+  outline: none;
+}
+
+.ai-node .ai-node-card {
+  transition: stroke-opacity 220ms ease, stroke-width 220ms ease;
+}
+
+.ai-node:hover .ai-node-card {
+  stroke-opacity: 0.85;
+}
+
+.ai-node:focus-visible .ai-node-card {
+  stroke: #ffffff;
+  stroke-opacity: 0.95;
+  stroke-width: 2;
+}
+
+.ai-led {
+  animation: ai-led-blink 1.9s ease-in-out infinite;
+}
+
+.ai-shard {
+  animation: ai-float 7s ease-in-out infinite;
+  opacity: 0.35;
+}
+
+@keyframes ai-led-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes ai-float {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateY(-9px);
+    opacity: 0.75;
   }
 }
 

@@ -6,21 +6,18 @@ import {
   ArrowUpRight,
   Bot,
   CheckCircle2,
-  CircleDot,
-  Cpu,
+  ChevronRight,
   Database,
   FileText,
-  Gauge,
   GitBranch,
   LockKeyhole,
-  MousePointerClick,
   Pause,
   Play,
   RefreshCw,
   ScanSearch,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
-  Waypoints,
   type LucideIcon,
 } from "lucide-react";
 import type { AIMonitoring, AutopilotStatus, KnowledgeDoc } from "@/lib/api";
@@ -30,721 +27,814 @@ import {
   formatDuration,
   humanize,
   relativeTime,
-  severityTone,
 } from "@/lib/admin-ui";
 import type { TabId } from "@/lib/navigation";
-import { Badge, PageHeader, SectionHeading, StatCard } from "@/components/admin/ui";
+
+type StageId = "signals" | "context" | "rag" | "router" | "trust" | "action";
 
 type Stage = {
-  id: string;
+  id: StageId;
   step: string;
   title: string;
-  line1: string;
-  line2: string;
+  sub: string;
   tagline: string;
-  summary: string;
-  bullets: string[];
-  code: string;
+  accent: string;
   icon: LucideIcon;
+  x: number;
+  y: number;
+  core?: boolean;
 };
 
 const STAGES: Stage[] = [
   {
     id: "signals",
-    step: "01 · INPUT",
-    title: "Signals in",
-    line1: "Guard events · incident",
-    line2: "Admin or autopilot ask",
+    step: "01",
+    title: "Signals",
+    sub: "Guards · cases · asks",
     tagline: "Where every request starts",
-    summary:
-      "Everything begins with a concrete signal: a Guard event from the phone, a synced incident report, or an admin or autopilot request such as a briefing, dossier or triage.",
-    bullets: [
-      "The Android app records incidents offline first and syncs through a durable outbox.",
-      "Guard telemetry, events and consent-based locations arrive through the /guard routes.",
-      "Admin and Autopilot requests enter through /api/v1/ai and /api/v1/admin.",
-    ],
-    code: "backend/app/api/v1/ai.py · backend/app/api/v1/guard.py",
+    accent: "#5eead4",
     icon: Activity,
+    x: 140,
+    y: 372,
   },
   {
     id: "context",
-    step: "02 · PRIVACY",
-    title: "Redact & context",
-    line1: "Mask IMEI · phone · GPS",
-    line2: "Timeline + rule trace",
-    tagline: "Assemble context, mask sensitive data",
-    summary:
-      "Guardian collects the incident record, timeline, checklist, Guard signals and retrieved knowledge, then redacts sensitive identifiers before any external model sees the prompt.",
-    bullets: [
-      "IMEIs, BD phone numbers and exact lat/lng decimals are masked by redact_sensitive_fields().",
-      "Sensitive incident payloads are never routed to the secondary provider unless explicitly allowed.",
-      "The deterministic rule trace records what is observed versus what is still missing.",
-    ],
-    code: "backend/app/ai/provider.py · redact_sensitive_fields",
+    step: "02",
+    title: "Redact",
+    sub: "IMEI · phone · GPS",
+    tagline: "Mask sensitive fields before any model",
+    accent: "#60a5fa",
     icon: ScanSearch,
+    x: 305,
+    y: 282,
   },
   {
     id: "rag",
-    step: "03 · GROUNDING",
-    title: "Hybrid RAG",
-    line1: "BM25 + hashed vectors",
-    line2: "RRF over verified KB",
-    tagline: "Retrieve only from verified sources",
-    summary:
-      "Retrieval runs exclusively over the verified knowledge base: bilingual query expansion, BM25 keyword ranking and 128-dimension hashed dense vectors fused with reciprocal-rank fusion.",
-    bullets: [
-      "Bangla and Banglish terms expand into operator, MFS, GD and IMEI synonyms.",
-      "A strict grounding threshold rejects weak matches instead of guessing.",
-      "Citations keep the publisher, source URL and last-verified date attached.",
-    ],
-    code: "backend/app/rag/pipeline.py · HybridRAGPipeline",
+    step: "03",
+    title: "Retrieve",
+    sub: "Verified KB only",
+    tagline: "Hybrid BM25 + vector retrieval",
+    accent: "#c084fc",
     icon: Database,
+    x: 480,
+    y: 232,
   },
   {
     id: "router",
-    step: "04 · ROUTING",
-    title: "LLM router",
-    line1: "Groq → Gemini → rules",
-    line2: "Retry · cooldown · log",
-    tagline: "Groq first, Gemini second, rules always",
-    summary:
-      "A provider-independent router sends each prompt to Groq first, falls back to Gemini, and finally to a deterministic rule-grounded response, so answers survive missing keys, quota limits and provider outages.",
-    bullets: [
-      "Transient errors retry once; HTTP 429 honors Retry-After and cools the provider down.",
-      "Invalid model or key failures fall back immediately without retrying.",
-      "Each call records provider, model, tokens, latency and the fallback flag.",
-    ],
-    code: "backend/app/ai/provider.py · LLMRouter.generate",
+    step: "04",
+    title: "LLM Router",
+    sub: "Groq → Gemini → rules",
+    tagline: "Failover chain with deterministic fallback",
+    accent: "#4ade80",
     icon: GitBranch,
+    x: 650,
+    y: 352,
+    core: true,
   },
   {
     id: "trust",
-    step: "05 · VERIFY",
-    title: "Trust layer",
-    line1: "Checks numbers & URLs",
-    line2: "Verified vs unsupported",
-    tagline: "Check every number and URL before advice ships",
-    summary:
-      "Before an answer becomes guidance, the Trust Layer extracts phone numbers and URLs and matches them against the verified knowledge base.",
-    bullets: [
-      "Recognised sources such as 999 or gd.police.gov.bd are labelled verified.",
-      "Fabricated helplines and lookalike URLs are flagged unsupported and never silently followed.",
-      "The safety prompt forbids invented facts, suspect accusations, and claims that Guardian files a GD.",
-    ],
-    code: "backend/app/ai/trust.py · ClaimVerifier",
+    step: "05",
+    title: "Verify",
+    sub: "Numbers & URLs",
+    tagline: "Helplines and links checked against sources",
+    accent: "#fbbf24",
     icon: ShieldCheck,
+    x: 825,
+    y: 238,
   },
   {
     id: "action",
-    step: "06 · OUTPUT",
-    title: "Safe action",
-    line1: "Dossier · draft GD",
-    line2: "Audited, never auto-filed",
-    tagline: "Advisory output, audited end to end",
-    summary:
-      "Outputs stay labelled and advisory: readiness scores, prioritised action plans, DRAFT-ONLY case files and audited automation. Emergencies reach admins, never an official filing.",
-    bullets: [
-      "Case files are always watermarked DRAFT ONLY and are never filed, signed or sent automatically.",
-      "Autopilot may notify admins, queue a check-in, draft a GD or gate an emergency-contact SMS.",
-      "Every AI interaction, operator command and admin action is written to the audit trail.",
-    ],
-    code: "backend/app/services/autopilot.py · backend/app/services/case_file.py",
+    step: "06",
+    title: "Safe Action",
+    sub: "Draft only · audited",
+    tagline: "Advisory output, never auto-filed",
+    accent: "#fb7185",
     icon: FileText,
+    x: 1000,
+    y: 312,
   },
 ];
 
-const GUARDRAILS: Array<{ title: string; detail: string; icon: LucideIcon }> = [
+const ORBIT_PATH = "M 815 352 A 165 62 0 1 1 485 352 A 165 62 0 1 1 815 352";
+
+const INPUTS: Array<{
+  label: string;
+  d: string;
+  accent: string;
+  labelX: number;
+  labelY: number;
+}> = [
   {
-    title: "Grounded or silent",
-    detail:
-      "Answers come only from verified sources above a strict retrieval threshold; weak matches are refused instead of improvised.",
-    icon: Database,
+    label: "GUARD",
+    d: "M 2 252 C 40 252 50 322 92 350",
+    accent: "#5eead4",
+    labelX: 8,
+    labelY: 242,
   },
   {
-    title: "No invented facts or accusations",
-    detail:
-      "The system prompt forbids fabricated dates, locations, IMEIs, helplines and URLs, and the Trust Layer flags unsupported numbers and links.",
-    icon: ShieldCheck,
+    label: "CASES",
+    d: "M 2 336 C 28 336 38 360 56 370",
+    accent: "#60a5fa",
+    labelX: 8,
+    labelY: 327,
   },
   {
-    title: "Draft only, human decides",
-    detail:
-      "Case files stay watermarked DRAFT ONLY. Nothing is filed, signed or sent to an authority automatically, and AI never identifies a suspect.",
-    icon: FileText,
-  },
-  {
-    title: "Privacy before providers",
-    detail:
-      "IMEIs, BD phone numbers and precise coordinates are redacted before external calls; sensitive payloads are not sent to a secondary provider.",
-    icon: LockKeyhole,
-  },
-  {
-    title: "Budget-capped autonomy",
-    detail:
-      "Free-tier daily token and call budgets, a 90-second minimum interval, an hourly action cap and a per-device cooldown bound every autopilot decision.",
-    icon: Gauge,
-  },
-  {
-    title: "Everything is audited",
-    detail:
-      "Every AI call, Guard command and admin action records actor, reason, provider, tokens and latency in the audit trail.",
-    icon: CheckCircle2,
+    label: "ASKS",
+    d: "M 2 430 C 40 430 52 396 94 390",
+    accent: "#fbbf24",
+    labelX: 8,
+    labelY: 421,
   },
 ];
 
-function usePausableSvg(paused: boolean) {
-  const ref = useRef<SVGSVGElement | null>(null);
-  useEffect(() => {
-    const svg = ref.current;
-    if (!svg) return;
-    if (paused) svg.pauseAnimations();
-    else svg.unpauseAnimations();
-  }, [paused]);
-  return ref;
+const CONDUITS: Array<{ d: string; accent: string; dots: number; dur: number }> = [
+  { d: "M 182 354 C 214 348 230 316 260 300", accent: "#60a5fa", dots: 2, dur: 2 },
+  { d: "M 349 262 C 374 258 402 254 436 250", accent: "#c084fc", dots: 2, dur: 2 },
+  { d: "M 524 248 C 566 260 564 306 594 329", accent: "#4ade80", dots: 3, dur: 2.2 },
+  { d: "M 706 327 C 742 318 752 282 781 256", accent: "#fbbf24", dots: 2, dur: 2 },
+  { d: "M 870 256 C 906 266 924 282 956 292", accent: "#fb7185", dots: 2, dur: 2 },
+];
+
+const OUTPUTS: Array<{
+  label: string;
+  d: string;
+  accent: string;
+  labelX: number;
+  labelY: number;
+}> = [
+  {
+    label: "DRAFT",
+    d: "M 1042 292 C 1090 282 1136 262 1194 256",
+    accent: "#fb7185",
+    labelX: 1192,
+    labelY: 246,
+  },
+  {
+    label: "ADMIN",
+    d: "M 1052 323 C 1096 332 1140 324 1194 318",
+    accent: "#4ade80",
+    labelX: 1192,
+    labelY: 308,
+  },
+  {
+    label: "AUDIT",
+    d: "M 1020 340 C 1076 366 1138 370 1194 382",
+    accent: "#fbbf24",
+    labelX: 1192,
+    labelY: 398,
+  },
+];
+
+const SHARDS: Array<{ x: number; y: number; r: number; dur: number; delay: number }> = [
+  { x: 58, y: 194, r: 2.5, dur: 6.2, delay: 0 },
+  { x: 248, y: 116, r: 2, dur: 7.4, delay: 1.2 },
+  { x: 588, y: 112, r: 2.2, dur: 5.8, delay: 0.6 },
+  { x: 762, y: 148, r: 2, dur: 8.1, delay: 2.1 },
+  { x: 1112, y: 188, r: 2.5, dur: 6.6, delay: 1.5 },
+  { x: 944, y: 468, r: 2, dur: 7.2, delay: 0.9 },
+  { x: 332, y: 474, r: 2.2, dur: 6.8, delay: 2.6 },
+  { x: 566, y: 498, r: 2, dur: 8.4, delay: 1.8 },
+];
+
+function providerColor(provider?: string | null): string {
+  const value = (provider ?? "").toLowerCase();
+  if (value.includes("groq")) return "#4ade80";
+  if (value.includes("gemini")) return "#60a5fa";
+  if (value.includes("rule") || value.includes("determin")) return "#fbbf24";
+  return "#5eead4";
 }
 
-function SvgCard({
-  x,
-  y,
-  w,
-  h,
-  step,
-  title,
-  lines = [],
-  accent = "var(--brand)",
-  selected = false,
-  interactive = false,
-  onSelect,
-  tooltip,
-  badge,
-}: {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  step?: string;
-  title: string;
-  lines?: string[];
-  accent?: string;
-  selected?: boolean;
-  interactive?: boolean;
-  onSelect?: () => void;
-  tooltip?: string;
-  badge?: string;
-}) {
+function providerShort(provider?: string | null): string {
+  const value = (provider ?? "").toLowerCase();
+  if (value.includes("groq")) return "GROQ";
+  if (value.includes("gemini")) return "GEM";
+  if (value.includes("rule") || value.includes("determin")) return "RULE";
+  return humanize(provider).toUpperCase().slice(0, 6);
+}
+
+function StageGlyph({ id, accent }: { id: StageId; accent: string }) {
+  if (id === "signals") {
+    return <path d="M -8 0 H -4 L -2 -5.5 L 2 5.5 L 4 0 H 8" />;
+  }
+  if (id === "context") {
+    return (
+      <>
+        <rect x={-5.5} y={-1.5} width={11} height={9} rx={2} />
+        <path d="M -3.5 -1.5 V -4.2 a3.5 3.5 0 0 1 7 0 V -1.5" />
+      </>
+    );
+  }
+  if (id === "rag") {
+    return (
+      <>
+        <ellipse cx={0} cy={-5.5} rx={6} ry={2.5} />
+        <path d="M -6 -5.5 V 4.5 a6 2.5 0 0 0 12 0 V -5.5" />
+        <path d="M -6 -0.5 a6 2.5 0 0 0 12 0" />
+      </>
+    );
+  }
+  if (id === "router") {
+    return (
+      <>
+        <path d="M -7 0 L -3.5 -6 H 3.5 L 7 0 L 3.5 6 H -3.5 Z" />
+        <circle cx={0} cy={0} r={1.8} fill={accent} stroke="none" />
+      </>
+    );
+  }
+  if (id === "trust") {
+    return (
+      <>
+        <path d="M 0 -8 L 7 -5 V 0 C 7 4 4 6.5 0 8 C -4 6.5 -7 4 -7 0 V -5 Z" />
+        <path d="M -3 0.2 L -0.6 2.6 L 3.4 -2" />
+      </>
+    );
+  }
   return (
-    <g
-      className={interactive ? "cursor-pointer" : undefined}
-      onClick={interactive ? onSelect : undefined}
-    >
-      {tooltip && <title>{tooltip}</title>}
-      {selected && (
-        <rect
-          x={x - 5}
-          y={y - 5}
-          width={w + 10}
-          height={h + 10}
-          rx={20}
-          className="ai-node-glow"
-          style={{ fill: `rgb(${accent} / 0.14)` }}
-        />
-      )}
-      <rect
-        x={x}
-        y={y}
-        width={w}
-        height={h}
-        rx={16}
-        strokeWidth={selected ? 1.8 : 1.1}
-        style={{
-          fill: selected ? "rgb(var(--brand-soft))" : "rgb(var(--surface))",
-          stroke: selected ? `rgb(${accent})` : "rgb(var(--line))",
-        }}
-      />
-      <rect
-        x={x + 12}
-        y={y + 14}
-        width={3.5}
-        height={h - 28}
-        rx={1.75}
-        opacity={selected ? 1 : 0.8}
-        style={{ fill: `rgb(${accent})` }}
-      />
-      {step && (
-        <text
-          x={x + 26}
-          y={y + 21}
-          fontSize={9}
-          fontWeight={700}
-          letterSpacing="0.09em"
-          style={{ fill: `rgb(${accent})` }}
-        >
-          {step}
-        </text>
-      )}
-      {badge && (
-        <text
-          x={x + w - 14}
-          y={y + 21}
-          textAnchor="end"
-          fontSize={8.5}
-          fontWeight={700}
-          letterSpacing="0.08em"
-          opacity={0.9}
-          style={{ fill: `rgb(${accent})` }}
-        >
-          {badge}
-        </text>
-      )}
-      <text x={x + 26} y={y + 41} fontSize={14} fontWeight={600} style={{ fill: "rgb(var(--ink))" }}>
-        {title}
-      </text>
-      {lines.map((line, index) => (
-        <text
-          key={line}
-          x={x + 26}
-          y={y + 59 + index * 16}
-          fontSize={10.5}
-          style={{ fill: "rgb(var(--muted))" }}
-        >
-          {line}
-        </text>
-      ))}
-    </g>
+    <>
+      <path d="M -5 -7 H 2 L 6 -3 V 7 H -5 Z" />
+      <path d="M 2 -7 V -3 H 6" />
+      <path d="M -2 -1 H 3" />
+      <path d="M -2 3 H 3" />
+    </>
   );
 }
 
 function FlowEdge({
   d,
-  color = "var(--brand)",
-  dotCount = 2,
-  dotDur = 1.9,
-  dotRadius = 3.4,
-  dotOpacity = 1,
-  width = 1.6,
+  accent,
+  paused,
+  dots = 2,
+  dur = 2.1,
 }: {
   d: string;
-  color?: string;
-  dotCount?: number;
-  dotDur?: number;
-  dotRadius?: number;
-  dotOpacity?: number;
-  width?: number;
+  accent: string;
+  paused: boolean;
+  dots?: number;
+  dur?: number;
 }) {
   return (
     <g>
       <path
         d={d}
         fill="none"
+        stroke="rgba(255, 255, 255, 0.09)"
+        strokeWidth={3}
         strokeLinecap="round"
-        strokeWidth={width}
-        style={{ stroke: "rgb(var(--line))" }}
       />
       <path
         d={d}
         fill="none"
+        stroke={accent}
+        strokeOpacity={0.5}
+        strokeWidth={1.5}
         strokeLinecap="round"
-        strokeWidth={width}
         className="ai-flow-line"
-        style={{ stroke: `rgb(${color} / 0.7)` }}
       />
-      {Array.from({ length: dotCount }).map((_, index) => {
-        const begin = -((dotDur / dotCount) * index);
-        return (
-          <g key={index}>
-            <circle r={dotRadius * 2.1} style={{ fill: `rgb(${color} / 0.16)` }}>
-              <animateMotion
-                dur={`${dotDur}s`}
-                begin={`${begin}s`}
-                repeatCount="indefinite"
-                path={d}
-              />
-            </circle>
-            <circle r={dotRadius} fillOpacity={dotOpacity} style={{ fill: `rgb(${color})` }}>
-              <animateMotion
-                dur={`${dotDur}s`}
-                begin={`${begin}s`}
-                repeatCount="indefinite"
-                path={d}
-              />
-            </circle>
-          </g>
-        );
-      })}
+      {!paused &&
+        Array.from({ length: dots }).map((_, index) => {
+          const begin = `-${((dur / dots) * index).toFixed(2)}s`;
+          return (
+            <g key={index}>
+              <circle r={6.5} fill={accent} fillOpacity={0.16}>
+                <animateMotion
+                  dur={`${dur}s`}
+                  begin={begin}
+                  repeatCount="indefinite"
+                  path={d}
+                />
+              </circle>
+              <circle r={2.4} fill={accent}>
+                <animateMotion
+                  dur={`${dur}s`}
+                  begin={begin}
+                  repeatCount="indefinite"
+                  path={d}
+                />
+              </circle>
+            </g>
+          );
+        })}
     </g>
   );
 }
 
-const STAGE_X = [30, 262, 494, 726, 958, 1190];
-const STAGE_CARD_W = 180;
-
-function RequestPathDiagram({
+function StageNode({
+  stage,
+  selected,
   paused,
-  selectedId,
+  index,
   onSelect,
 }: {
+  stage: Stage;
+  selected: boolean;
   paused: boolean;
-  selectedId: string;
-  onSelect: (id: string) => void;
+  index: number;
+  onSelect: (id: StageId) => void;
 }) {
-  const svgRef = usePausableSvg(paused);
+  const { x, y, accent, core } = stage;
+  const rx = core ? 106 : 84;
+  const ry = core ? 42 : 36;
+  const thickness = core ? 16 : 14;
+  const cardTop = y - 140;
+  const cardBottom = y - 70;
+  const platformTop = y - ry;
+  const glyphScale = core ? 0.92 : 0.68;
+  const select = () => onSelect(stage.id);
+
   return (
-    <svg
-      ref={svgRef}
-      viewBox="0 0 1400 176"
-      role="img"
-      aria-label="Animated request path: signals, privacy redaction, hybrid RAG, LLM router, trust layer, and safe action. Dots travel between each stage."
-      className="h-auto w-full"
+    <g
+      role="button"
+      tabIndex={0}
+      aria-label={`Step ${stage.step}: ${stage.title} — ${stage.tagline}`}
+      aria-pressed={selected}
+      onClick={select}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          select();
+        }
+      }}
+      className="ai-node cursor-pointer"
+      style={{ opacity: selected ? 1 : 0.86, transition: "opacity 280ms ease" }}
     >
-      {STAGE_X.slice(0, -1).map((x, index) => (
-        <FlowEdge
-          key={index}
-          d={`M ${x + STAGE_CARD_W} 88 L ${STAGE_X[index + 1]} 88`}
-          dotDur={1.7}
+      <title>{`${stage.step} · ${stage.title} — ${stage.tagline}`}</title>
+
+      {(selected || core) && (
+        <ellipse
+          cx={x}
+          cy={y}
+          rx={rx + 24}
+          ry={ry + 15}
+          fill="none"
+          stroke={accent}
+          strokeOpacity={selected ? 0.42 : 0.18}
+          strokeWidth={1.1}
+          strokeDasharray="5 8"
+          className="ai-node-glow"
         />
-      ))}
-      {STAGES.map((stage, index) => (
-        <SvgCard
-          key={stage.id}
-          x={STAGE_X[index]}
-          y={42}
-          w={STAGE_CARD_W}
-          h={92}
-          step={stage.step}
-          title={stage.title}
-          lines={[stage.line1, stage.line2]}
-          selected={selectedId === stage.id}
-          interactive
-          onSelect={() => onSelect(stage.id)}
-          tooltip={`${stage.title} — ${stage.tagline}`}
+      )}
+      <ellipse
+        cx={x}
+        cy={y + 18}
+        rx={rx + 18}
+        ry={ry + 2}
+        fill={accent}
+        fillOpacity={selected ? 0.14 : 0.06}
+      />
+      <ellipse
+        cx={x}
+        cy={y + 8}
+        rx={rx}
+        ry={ry}
+        fill={accent}
+        fillOpacity={selected ? 0.16 : 0.09}
+      />
+
+      <path
+        d={`M ${x - rx} ${y} L ${x} ${y + ry} L ${x} ${y + ry + thickness} L ${x - rx} ${y + thickness} Z`}
+        fill={accent}
+        fillOpacity={0.2}
+      />
+      <path
+        d={`M ${x + rx} ${y} L ${x} ${y + ry} L ${x} ${y + ry + thickness} L ${x + rx} ${y + thickness} Z`}
+        fill={accent}
+        fillOpacity={0.11}
+      />
+      <path
+        d={`M ${x} ${platformTop} L ${x + rx} ${y} L ${x} ${y + ry} L ${x - rx} ${y} Z`}
+        fill={accent}
+        fillOpacity={selected ? 0.26 : core ? 0.2 : 0.13}
+        stroke={accent}
+        strokeOpacity={selected ? 0.95 : 0.5}
+        strokeWidth={selected ? 1.6 : 1}
+      />
+      <path
+        d={`M ${x} ${platformTop + 10} L ${x + rx - 18} ${y} L ${x} ${y + ry - 10} L ${x - rx + 18} ${y} Z`}
+        fill="none"
+        stroke={accent}
+        strokeOpacity={0.25}
+        strokeWidth={0.8}
+      />
+
+      <circle
+        cx={x}
+        cy={y}
+        r={core ? 10 : 7}
+        fill="#06110c"
+        stroke={accent}
+        strokeOpacity={0.9}
+        strokeWidth={1.1}
+      />
+      <g
+        transform={`translate(${x} ${y}) scale(${glyphScale})`}
+        fill="none"
+        stroke={accent}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <StageGlyph id={stage.id} accent={accent} />
+      </g>
+
+      <line
+        x1={x}
+        y1={cardBottom}
+        x2={x}
+        y2={platformTop - 2}
+        stroke={accent}
+        strokeOpacity={0.3}
+        strokeWidth={1.4}
+        strokeDasharray="2 4"
+      />
+      {!paused && (
+        <circle r={2.2} fill={accent}>
+          <animateMotion
+            dur="1.9s"
+            begin={`-${(index * 0.37).toFixed(2)}s`}
+            repeatCount="indefinite"
+            path={`M ${x} ${cardBottom} L ${x} ${platformTop - 2}`}
+          />
+        </circle>
+      )}
+
+      <g
+        style={{
+          transform: selected ? "translateY(-6px)" : "translateY(0px)",
+          transition: "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
+        }}
+      >
+        <rect
+          x={x - 82}
+          y={cardTop}
+          width={164}
+          height={70}
+          rx={14}
+          fill="#07130e"
+          fillOpacity={selected ? 0.94 : 0.86}
+          stroke={accent}
+          strokeOpacity={selected ? 0.9 : 0.34}
+          strokeWidth={selected ? 1.6 : 1}
+          className="ai-node-card"
         />
-      ))}
-    </svg>
+        <rect
+          x={x - 82}
+          y={cardTop}
+          width={164}
+          height={70}
+          rx={14}
+          fill="url(#ai-pipe-sheen)"
+          pointerEvents="none"
+        />
+        <rect
+          x={x - 70}
+          y={cardTop - 1.2}
+          width={34}
+          height={2.4}
+          rx={1.2}
+          fill={accent}
+          fillOpacity={0.85}
+        />
+        <text
+          x={x - 70}
+          y={cardTop + 19}
+          fill={accent}
+          fillOpacity={0.8}
+          fontSize={8}
+          fontWeight={700}
+          letterSpacing="1.4"
+        >
+          {stage.step}
+        </text>
+        <circle cx={x + 42} cy={cardTop + 15.6} r={2.1} fill={accent} className="ai-led" />
+        <text
+          x={x + 70}
+          y={cardTop + 19}
+          textAnchor="end"
+          fill={accent}
+          fillOpacity={0.8}
+          fontSize={8}
+          fontWeight={700}
+          letterSpacing="1.2"
+        >
+          LIVE
+        </text>
+        <circle
+          cx={x - 52}
+          cy={cardTop + 38}
+          r={15}
+          fill={accent}
+          fillOpacity={0.14}
+          stroke={accent}
+          strokeOpacity={0.42}
+          strokeWidth={0.8}
+        />
+        <g
+          transform={`translate(${x - 52} ${cardTop + 38}) scale(0.95)`}
+          fill="none"
+          stroke={accent}
+          strokeWidth={1.55}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <StageGlyph id={stage.id} accent={accent} />
+        </g>
+        <text x={x - 30} y={cardTop + 35} fill="#f1f8f3" fontSize={13} fontWeight={600}>
+          {stage.title}
+        </text>
+        <text x={x - 30} y={cardTop + 50.5} fill="rgba(226, 241, 231, 0.56)" fontSize={9.2}>
+          {stage.sub}
+        </text>
+      </g>
+    </g>
   );
 }
 
-function ProviderDiagram({
-  paused,
+function PodLink({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className="grid h-6 w-6 shrink-0 place-items-center rounded-md border border-white/[0.08] bg-white/[0.04] text-emerald-50/60 transition hover:border-emerald-300/30 hover:bg-emerald-400/10 hover:text-emerald-100"
+    >
+      <ArrowUpRight className="h-3 w-3" />
+    </button>
+  );
+}
+
+function UsageBar({
+  label,
+  value,
+  cap,
+  color,
+}: {
+  label: string;
+  value?: number;
+  cap?: number;
+  color: string;
+}) {
+  const hasData = value != null && cap != null;
+  const pct = hasData && cap > 0 ? Math.min(100, Math.round((value / cap) * 100)) : 0;
+  const tone = hasData && pct >= 100 ? "#fb7185" : hasData && pct >= 75 ? "#fbbf24" : color;
+  const width = pct > 0 ? Math.max(pct, 3) : 0;
+
+  return (
+    <div>
+      <div className="flex items-center justify-between text-[10px] leading-none">
+        <span className="text-emerald-50/55">{label}</span>
+        <span className="tabular-nums text-white/80">
+          {hasData ? compactNumber(value) : "—"}
+          <span className="text-white/30">/{hasData ? compactNumber(cap) : "—"}</span>
+        </span>
+      </div>
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.07]">
+        <div
+          className="h-full rounded-full transition-[width] duration-700"
+          style={{
+            width: `${width}%`,
+            backgroundColor: tone,
+            boxShadow: width > 0 ? `0 0 10px ${tone}55` : undefined,
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function StageVisual({
+  id,
+  activeSources,
+  totalSources,
+  groqCalls,
+  geminiCalls,
+  ruleCalls,
   groqReady,
   geminiReady,
-  groqModel,
-  geminiModel,
+  avgLatency,
 }: {
-  paused: boolean;
-  groqReady?: boolean;
-  geminiReady?: boolean;
-  groqModel: string;
-  geminiModel: string;
+  id: StageId;
+  activeSources: number;
+  totalSources: number;
+  groqCalls: number;
+  geminiCalls: number;
+  ruleCalls: number;
+  groqReady: boolean | null;
+  geminiReady: boolean | null;
+  avgLatency: number | null;
 }) {
-  const svgRef = usePausableSvg(paused);
-  const readinessBadge = (ready?: boolean, fallback?: string) =>
-    ready == null ? fallback : ready ? "KEY SET" : "NO KEY";
-  return (
-    <svg
-      ref={svgRef}
-      viewBox="0 0 1320 344"
-      role="img"
-      aria-label="Animated LLM router diagram: a redacted prompt enters the router, which tries Groq primary, falls back to Gemini, then to a deterministic rule response. The chosen answer flows into the trust layer and audit log."
-      className="h-auto w-full"
-    >
-      <FlowEdge d="M 234 170 C 266 170 264 60 300 60" dotDur={2.2} />
-      <FlowEdge d="M 234 170 L 300 170" color="var(--info)" dotDur={1.5} />
-      <FlowEdge d="M 234 170 C 266 170 264 280 300 280" color="var(--warning)" dotDur={2.2} />
-      <FlowEdge
-        d="M 390 98 C 378 110 378 120 390 132"
-        color="var(--warning)"
-        dotCount={1}
-        dotDur={1.4}
-        dotRadius={3}
-      />
-      <FlowEdge
-        d="M 390 208 C 378 220 378 230 390 242"
-        color="var(--warning)"
-        dotCount={1}
-        dotDur={1.4}
-        dotRadius={3}
-      />
-      <FlowEdge d="M 720 60 C 812 60 800 140 880 140" dotDur={2.6} />
-      <FlowEdge d="M 720 170 L 880 170" color="var(--info)" dotDur={2.0} />
-      <FlowEdge d="M 720 280 C 812 280 800 200 880 200" color="var(--warning)" dotDur={2.6} />
-      <text x={404} y={120} fontSize={9.5} fontWeight={600} style={{ fill: "rgb(var(--warning-fg))" }}>
-        429 / error → next
-      </text>
-      <text x={404} y={230} fontSize={9.5} fontWeight={600} style={{ fill: "rgb(var(--warning-fg))" }}>
-        both fail → rules
-      </text>
+  if (id === "signals") {
+    const channels = [
+      { label: "Guard", color: "#5eead4", Icon: Activity },
+      { label: "Incidents", color: "#60a5fa", Icon: FileText },
+      { label: "Admin", color: "#fbbf24", Icon: ShieldCheck },
+      { label: "Autopilot", color: "#4ade80", Icon: Bot },
+    ];
+    return (
+      <>
+        {channels.map(({ label, color, Icon }) => (
+          <span
+            key={label}
+            className="inline-flex h-6 items-center gap-1.5 rounded-md border border-white/[0.07] bg-white/[0.04] px-2 text-[10px] font-medium text-white/75"
+          >
+            <Icon className="h-3 w-3" style={{ color }} />
+            {label}
+          </span>
+        ))}
+      </>
+    );
+  }
 
-      <SvgCard
-        x={20}
-        y={120}
-        w={214}
-        h={100}
-        step="ROUTING HUB"
-        title="LLM router"
-        lines={["Redacted prompt in", "Safe system prompt"]}
-        tooltip="The single entry point for every model call. It redacts the prompt, chooses providers in order and records the result."
-      />
-      <SvgCard
-        x={300}
-        y={22}
-        w={420}
-        h={76}
-        step="PRIMARY · GROQ"
-        title="Groq · primary"
-        lines={[`${groqModel} · retries transient errors once`, "429 honors Retry-After cooldown"]}
-        badge={readinessBadge(groqReady, "PRIMARY")}
-        tooltip="Primary provider. One transient retry; rate limits put the provider on cooldown."
-      />
-      <SvgCard
-        x={300}
-        y={132}
-        w={420}
-        h={76}
-        step="FALLBACK · GEMINI"
-        title="Gemini · fallback"
-        lines={[`${geminiModel} · privacy-gated route`, "Skipped for sensitive payloads by default"]}
-        accent="var(--info)"
-        badge={readinessBadge(geminiReady, "FALLBACK")}
-        tooltip="Secondary provider, used only when Groq fails and the payload is allowed to leave the primary provider."
-      />
-      <SvgCard
-        x={300}
-        y={242}
-        w={420}
-        h={76}
-        step="LAST RESORT · RULES"
-        title="Deterministic fallback"
-        lines={["rule-grounded-v1 · 0 tokens · always on", "Rule-grounded JSON or safe plain text"]}
-        accent="var(--warning)"
-        badge="ALWAYS ON"
-        tooltip="Rule-grounded response generated locally with zero tokens and zero network calls."
-      />
-      <SvgCard
-        x={880}
-        y={132}
-        w={420}
-        h={76}
-        step="VERIFY & RECORD"
-        title="Trust layer + audit log"
-        lines={["Verify numbers & URLs against the KB", "Record provider · model · latency · tokens"]}
-        accent="var(--success)"
-        tooltip="Whichever provider answers, the result is labelled with its source and verified before the user sees it."
-      />
-    </svg>
+  if (id === "context") {
+    const masks = [
+      { label: "IMEI", mask: "•••• 4821" },
+      { label: "Phone", mask: "+880 •••• 88" },
+      { label: "GPS", mask: "••.4, ••.7" },
+    ];
+    return (
+      <>
+        {masks.map((item) => (
+          <span
+            key={item.label}
+            className="inline-flex h-6 items-center gap-1.5 rounded-md border border-white/[0.07] bg-white/[0.04] px-2 font-mono text-[9.5px] text-emerald-50/60"
+          >
+            <LockKeyhole className="h-2.5 w-2.5 text-[#60a5fa]" />
+            {item.label} <span className="text-white/35">{item.mask}</span>
+          </span>
+        ))}
+        <span className="inline-flex h-6 items-center gap-1 rounded-md border border-emerald-300/25 bg-emerald-400/10 px-2 text-[10px] font-medium text-emerald-200">
+          <ShieldCheck className="h-3 w-3" /> 0 leaks
+        </span>
+      </>
+    );
+  }
+
+  if (id === "rag") {
+    const lanes = [
+      { label: "BM25", width: 84, color: "#c084fc" },
+      { label: "Vector", width: 68, color: "#a78bfa" },
+      { label: "RRF", width: 92, color: "#e879f9" },
+    ];
+    return (
+      <>
+        {lanes.map((lane) => (
+          <span
+            key={lane.label}
+            className="inline-flex h-6 items-center gap-1.5 rounded-md border border-white/[0.07] bg-white/[0.04] px-2"
+          >
+            <span className="text-[9px] font-medium text-white/55">{lane.label}</span>
+            <span className="h-1 w-9 overflow-hidden rounded-full bg-white/[0.08]">
+              <span
+                className="block h-full rounded-full"
+                style={{
+                  width: `${lane.width}%`,
+                  backgroundColor: lane.color,
+                  boxShadow: `0 0 8px ${lane.color}88`,
+                }}
+              />
+            </span>
+          </span>
+        ))}
+        <span className="inline-flex h-6 items-center gap-1 rounded-md border border-violet-300/25 bg-violet-400/10 px-2 text-[10px] font-medium text-violet-200">
+          <Database className="h-3 w-3" />
+          {totalSources > 0 ? `${activeSources}/${totalSources} docs` : "verified KB"}
+        </span>
+      </>
+    );
+  }
+
+  if (id === "router") {
+    const chain = [
+      { label: "Groq", color: "#4ade80", ready: groqReady, calls: groqCalls },
+      { label: "Gemini", color: "#60a5fa", ready: geminiReady, calls: geminiCalls },
+      { label: "Rules", color: "#fbbf24", ready: true as boolean | null, calls: ruleCalls },
+    ];
+    return (
+      <>
+        {chain.map((provider, index) => (
+          <span key={provider.label} className="inline-flex items-center gap-1">
+            <span
+              className="inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-[10px] font-medium"
+              style={{
+                borderColor: `${provider.color}44`,
+                backgroundColor: `${provider.color}14`,
+                color:
+                  provider.ready === false ? "rgba(230, 242, 234, 0.35)" : provider.color,
+              }}
+            >
+              <span
+                className={classNames(
+                  "h-1.5 w-1.5 rounded-full",
+                  provider.ready !== false && "ai-led"
+                )}
+                style={{
+                  backgroundColor: provider.ready === false ? "#fb7185" : provider.color,
+                  boxShadow: provider.ready === false ? undefined : `0 0 8px ${provider.color}`,
+                  opacity: provider.ready === null ? 0.5 : 1,
+                }}
+              />
+              {provider.label}
+              <span className="tabular-nums text-white/40">{compactNumber(provider.calls)}</span>
+            </span>
+            {index < chain.length - 1 && <ChevronRight className="h-3 w-3 text-white/25" />}
+          </span>
+        ))}
+        <span className="inline-flex h-6 items-center rounded-md border border-white/[0.07] bg-white/[0.04] px-2 text-[10px] text-emerald-50/60">
+          {avgLatency != null ? `${avgLatency} ms avg` : "no telemetry"}
+        </span>
+      </>
+    );
+  }
+
+  if (id === "trust") {
+    const checks = [
+      { label: "999", ok: true },
+      { label: "gd.police.gov.bd", ok: true },
+      { label: "invented helpline", ok: false },
+    ];
+    return (
+      <>
+        {checks.map((check) => (
+          <span
+            key={check.label}
+            className={classNames(
+              "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10px] font-medium",
+              check.ok
+                ? "border-emerald-300/25 bg-emerald-400/10 text-emerald-200"
+                : "border-rose-300/25 bg-rose-400/10 text-rose-200"
+            )}
+          >
+            {check.ok ? (
+              <CheckCircle2 className="h-3 w-3" />
+            ) : (
+              <ShieldAlert className="h-3 w-3" />
+            )}
+            {check.label}
+          </span>
+        ))}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <span className="inline-flex h-6 items-center gap-1 rounded-md border border-rose-300/30 bg-rose-400/10 px-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-rose-200">
+        <FileText className="h-3 w-3" /> Draft only
+      </span>
+      <span className="inline-flex h-6 items-center gap-1 rounded-md border border-emerald-300/25 bg-emerald-400/10 px-2 text-[10px] font-medium text-emerald-200">
+        <ShieldCheck className="h-3 w-3" /> Audited
+      </span>
+      <span className="inline-flex h-6 items-center gap-1 rounded-md border border-white/[0.07] bg-white/[0.04] px-2 text-[10px] font-medium text-white/70">
+        Human decides
+      </span>
+    </>
   );
 }
 
-function AutopilotDiagram({ paused }: { paused: boolean }) {
-  const svgRef = usePausableSvg(paused);
+function StageDock({
+  selectedId,
+  onSelect,
+  className,
+}: {
+  selectedId: StageId;
+  onSelect: (id: StageId) => void;
+  className?: string;
+}) {
   return (
-    <svg
-      ref={svgRef}
-      viewBox="0 0 1320 386"
-      role="img"
-      aria-label="Animated autopilot loop: a 60 second database tick detects new signals, runs deterministic triage, checks the budget, optionally makes one compact LLM call, then follows an audited action ladder and records everything for the handover summary."
-      className="h-auto w-full"
-    >
-      <FlowEdge d="M 264 72 L 324 72" dotDur={1.7} />
-      <FlowEdge d="M 588 72 L 648 72" dotDur={1.7} />
-      <FlowEdge d="M 920 72 L 980 72" dotDur={1.7} />
-      <FlowEdge
-        d="M 456 116 L 456 158"
-        color="var(--muted)"
-        dotCount={1}
-        dotDur={1.4}
-        dotRadius={3}
-      />
-      <FlowEdge d="M 1140 116 C 1140 186 1155 194 1155 264" dotDur={2.8} />
-      <FlowEdge d="M 1010 313 L 950 313" dotDur={1.7} />
-      <FlowEdge d="M 640 313 L 580 313" dotDur={1.7} />
-      <FlowEdge d="M 320 313 L 260 313" dotDur={1.7} />
-      <FlowEdge
-        d="M 20 313 C 6 313 6 72 20 72"
-        color="var(--muted)"
-        dotCount={1}
-        dotDur={5}
-        dotRadius={2.8}
-        dotOpacity={0.85}
-      />
-      <text
-        x={618}
-        y={60}
-        textAnchor="middle"
-        fontSize={8.5}
-        fontWeight={700}
-        letterSpacing="0.08em"
-        style={{ fill: "rgb(var(--muted))" }}
-      >
-        YES
-      </text>
-      <text
-        x={468}
-        y={142}
-        fontSize={8.5}
-        fontWeight={700}
-        letterSpacing="0.08em"
-        style={{ fill: "rgb(var(--muted))" }}
-      >
-        NO
-      </text>
-      <text x={1166} y={196} fontSize={9.5} style={{ fill: "rgb(var(--muted))" }}>
-        if allowed
-      </text>
-
-      <SvgCard
-        x={20}
-        y={28}
-        w={244}
-        h={88}
-        step="01 · TIMER"
-        title="Tick every 60 s"
-        lines={["Cheap DB scan", "No LLM call by default"]}
-        tooltip="Every tick is a cheap database query. With no new signals it costs zero tokens and zero model calls."
-      />
-      <SvgCard
-        x={324}
-        y={28}
-        w={264}
-        h={88}
-        step="02 · DETECT"
-        title="New signal?"
-        lines={["Critical event · lockdown", "Active incident · stale device"]}
-        accent="var(--info)"
-        tooltip="Looks for critical Guard events, lockdowns, active incidents, stale armed devices and missing GD drafts."
-      />
-      <SvgCard
-        x={648}
-        y={28}
-        w={272}
-        h={88}
-        step="03 · RULES FIRST"
-        title="Deterministic triage"
-        lines={["Severity & draft candidates", "Zero tokens, always safe"]}
-        tooltip="Rules classify severity before any model is considered, so the LLM is only used when an event is genuinely ambiguous."
-      />
-      <SvgCard
-        x={980}
-        y={28}
-        w={320}
-        h={88}
-        step="04 · BUDGET GUARD"
-        title="Budget & cap check"
-        lines={["Calls · tokens · 90 s interval", "Over budget → rule fallback"]}
-        tooltip="Daily call and token caps, the 90 second minimum interval and provider cooldowns are checked before any model call."
-      />
-      <SvgCard
-        x={324}
-        y={158}
-        w={264}
-        h={72}
-        step="QUIET TICK"
-        title="0 tokens · 0 calls"
-        lines={["Just update last_tick_at"]}
-        accent="var(--muted)"
-        tooltip="Nothing new: the engine updates the tick timestamp and returns without touching an LLM."
-      />
-      <SvgCard
-        x={1010}
-        y={264}
-        w={290}
-        h={98}
-        step="05 · OPTIONAL LLM"
-        title="Compact triage call"
-        lines={["Only if ambiguous & budget allows", "≤ 350 output tokens · logged"]}
-        tooltip="At most one compact triage call per tick, with a truncated digest and a capped output length."
-      />
-      <SvgCard
-        x={640}
-        y={264}
-        w={310}
-        h={98}
-        step="06 · ACTION LADDER"
-        title="Audited actions only"
-        lines={["Notify admins · check-in · draft GD", "TextBee SMS if consent + caps"]}
-        tooltip="Each action is audited: notify admins, queue a check-in, draft a DRAFT-ONLY GD, and optionally escalate to a consented emergency contact."
-      />
-      <SvgCard
-        x={320}
-        y={264}
-        w={260}
-        h={98}
-        step="07 · TRACE"
-        title="Audit & activity"
-        lines={["Tokens, provider, status", "Per-action record"]}
-        tooltip="Every action and AI call lands in the Autopilot activity feed with tokens used and outcome status."
-      />
-      <SvgCard
-        x={20}
-        y={264}
-        w={240}
-        h={98}
-        step="08 · HANDOVER"
-        title="Resume & handover"
-        lines={["Operator disarms", "Summary of what AI did"]}
-        tooltip="When an admin resumes control, a handover summary lists everything the autopilot did while they were away."
-      />
-    </svg>
-  );
-}
-
-function MlDiagram({ paused }: { paused: boolean }) {
-  const svgRef = usePausableSvg(paused);
-  return (
-    <svg
-      ref={svgRef}
-      viewBox="0 0 1320 178"
-      role="img"
-      aria-label="Animated explainable ML flow: 561 sensor features feed an activity classifier, an anomaly detector, and an explainable output with top weighted signals and a readable rule trace."
-      className="h-auto w-full"
-    >
-      <FlowEdge d="M 298 89 L 362 89" dotDur={1.8} />
-      <FlowEdge d="M 662 89 L 726 89" dotDur={1.8} />
-      <FlowEdge d="M 1004 89 L 1068 89" dotDur={1.8} />
-
-      <SvgCard
-        x={20}
-        y={42}
-        w={278}
-        h={94}
-        step="01 · SENSOR WINDOW"
-        title="561 motion features"
-        lines={["Feature window from sensors", "Scaled before inference"]}
-        accent="var(--info)"
-        tooltip="A 561-dimension window of motion features is validated and scaled before it reaches any model."
-      />
-      <SvgCard
-        x={362}
-        y={42}
-        w={300}
-        h={94}
-        step="02 · ACTIVITY"
-        title="Activity classifier"
-        lines={["UCI HAR model → label", "Confidence + uncertainty note"]}
-        tooltip="Classifies device motion context with a trained UCI HAR model and reports a confidence score."
-      />
-      <SvgCard
-        x={726}
-        y={42}
-        w={278}
-        h={94}
-        step="03 · ANOMALY"
-        title="Anomaly detector"
-        lines={["Unusual motion signal", "Anomaly score from the model"]}
-        accent="var(--warning)"
-        tooltip="Flags unusual motion and reports an anomaly score. It never identifies a person or accuses anyone."
-      />
-      <SvgCard
-        x={1068}
-        y={42}
-        w={232}
-        h={94}
-        step="04 · EXPLAIN"
-        title="Explainable output"
-        lines={["Top weighted signals", "Rule trace, no accusation"]}
-        accent="var(--success)"
-        tooltip="Feature importance exposes the top contributing signals so the context can be reviewed, not blindly trusted."
-      />
-    </svg>
+    <div className={className} role="group" aria-label="Pipeline steps">
+      {STAGES.map((stage) => {
+        const Icon = stage.icon;
+        const active = stage.id === selectedId;
+        return (
+          <button
+            key={stage.id}
+            type="button"
+            onClick={() => onSelect(stage.id)}
+            aria-label={`Step ${stage.step}: ${stage.title}`}
+            aria-pressed={active}
+            title={`${stage.step} · ${stage.title}`}
+            className={classNames(
+              "grid h-7 w-7 place-items-center rounded-lg border transition",
+              active
+                ? ""
+                : "border-white/[0.06] bg-white/[0.03] text-emerald-50/40 hover:bg-white/[0.07] hover:text-white/80"
+            )}
+            style={
+              active
+                ? {
+                    backgroundColor: `${stage.accent}26`,
+                    borderColor: `${stage.accent}80`,
+                    color: stage.accent,
+                    boxShadow: `0 0 18px -8px ${stage.accent}`,
+                  }
+                : undefined
+            }
+          >
+            <Icon className="h-3.5 w-3.5" />
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -762,34 +852,70 @@ export default function AiPipelineWorkspace({
   onNavigate: (tab: TabId) => void;
 }) {
   const [paused, setPaused] = useState(false);
-  const [selectedId, setSelectedId] = useState("router");
+  const [auto, setAuto] = useState(true);
+  const [selectedId, setSelectedId] = useState<StageId>("router");
   const [refreshing, setRefreshing] = useState(false);
+  const [frameH, setFrameH] = useState<number | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setPaused(true);
+      setAuto(false);
     }
   }, []);
 
+  useEffect(() => {
+    const measure = () => {
+      const element = rootRef.current;
+      if (!element) return;
+      const rect = element.getBoundingClientRect();
+      const top = rect.top + window.scrollY;
+      const main = element.closest("main");
+      const padBottom = main
+        ? parseFloat(window.getComputedStyle(main).paddingBottom) || 0
+        : 0;
+      setFrameH(Math.max(360, Math.floor(window.innerHeight - top - padBottom)));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(document.documentElement);
+    const header = document.querySelector("header");
+    if (header) observer.observe(header);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (paused || !auto) return;
+    const timer = window.setInterval(() => {
+      setSelectedId((current) => {
+        const index = STAGES.findIndex((stage) => stage.id === current);
+        return STAGES[(index + 1) % STAGES.length]?.id ?? "router";
+      });
+    }, 4200);
+    return () => window.clearInterval(timer);
+  }, [paused, auto]);
+
   const llm = monitoring?.llm_config;
   const stats = monitoring?.ai_stats;
-  const ml = monitoring?.ml_stats;
   const interactions = monitoring?.recent_interactions ?? [];
-  const latestHop = interactions[0];
-  const fallbackRate =
-    stats && stats.total_requests > 0
-      ? Math.round((stats.fallback_requests / stats.total_requests) * 100)
-      : 0;
-
+  const usage = autopilotStatus?.usage;
+  const autopilotArmed = autopilotStatus?.armed ?? false;
   const activeSources = useMemo(
     () => knowledge.filter((doc) => doc.is_active).length,
     [knowledge]
   );
-
-  const primaryLabel = humanize(llm?.primary_provider ?? "groq");
-  const fallbackLabel = humanize(llm?.fallback_provider ?? "gemini");
-  const autopilotArmed = autopilotStatus?.armed ?? false;
-  const usage = autopilotStatus?.usage;
+  const fallbackRate =
+    stats && stats.total_requests > 0
+      ? Math.round((stats.fallback_requests / stats.total_requests) * 100)
+      : 0;
+  const groqCalls = monitoring?.provider_breakdown?.groq ?? 0;
+  const geminiCalls = monitoring?.provider_breakdown?.gemini ?? 0;
+  const ruleCalls = monitoring?.provider_breakdown?.deterministic_fallback ?? 0;
 
   const activeIndex = Math.max(
     0,
@@ -797,6 +923,55 @@ export default function AiPipelineWorkspace({
   );
   const activeStage = STAGES[activeIndex] ?? STAGES[3];
   const ActiveIcon = activeStage.icon;
+
+  const providers: Array<{
+    key: string;
+    label: string;
+    color: string;
+    ready: boolean | null;
+    calls: number;
+    detail: string;
+  }> = [
+    {
+      key: "groq",
+      label: "Groq",
+      color: "#4ade80",
+      ready: llm ? llm.groq_configured : null,
+      calls: groqCalls,
+      detail: llm?.groq_model || "openai/gpt-oss-120b",
+    },
+    {
+      key: "gemini",
+      label: "Gemini",
+      color: "#60a5fa",
+      ready: llm ? llm.gemini_configured : null,
+      calls: geminiCalls,
+      detail: llm?.gemini_model || "gemini-3.5-flash-lite",
+    },
+    {
+      key: "rules",
+      label: "Rules",
+      color: "#fbbf24",
+      ready: true,
+      calls: ruleCalls,
+      detail: "rule-grounded-v1 · deterministic",
+    },
+  ];
+
+  const kpis = [
+    { label: "Requests", value: stats ? compactNumber(stats.total_requests) : "—" },
+    { label: "Fallback", value: stats ? `${fallbackRate}%` : "—" },
+    { label: "Latency", value: stats ? `${stats.avg_latency_ms} ms` : "—" },
+    {
+      label: "KB",
+      value: knowledge.length > 0 ? `${activeSources}/${knowledge.length}` : "—",
+    },
+  ];
+
+  const selectStage = (id: StageId) => {
+    setAuto(false);
+    setSelectedId(id);
+  };
 
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -808,487 +983,487 @@ export default function AiPipelineWorkspace({
     }
   };
 
-  const providerLanes: Array<{
-    label: string;
-    ready: boolean | null;
-    detail: string;
-    note: string;
-  }> = [
-    {
-      label: "Groq · primary",
-      ready: llm ? llm.groq_configured : null,
-      detail: `${llm?.groq_model || "openai/gpt-oss-120b"} · ${compactNumber(
-        monitoring?.provider_breakdown?.groq ?? 0
-      )} calls recorded`,
-      note: "One transient retry. HTTP 429 honors Retry-After and cools the provider down.",
-    },
-    {
-      label: "Gemini · fallback",
-      ready: llm ? llm.gemini_configured : null,
-      detail: `${llm?.gemini_model || "gemini-3.5-flash-lite"} · ${compactNumber(
-        monitoring?.provider_breakdown?.gemini ?? 0
-      )} calls recorded`,
-      note: "Privacy-gated: sensitive incident data is never sent here unless explicitly allowed.",
-    },
-    {
-      label: "Deterministic · last resort",
-      ready: true,
-      detail: `rule-grounded-v1 · ${compactNumber(
-        monitoring?.provider_breakdown?.deterministic_fallback ?? 0
-      )} calls recorded`,
-      note: "Zero tokens, zero network. Works with no API key, after quota limits and during provider outages.",
-    },
-  ];
-
   return (
-    <div className={classNames("space-y-4 animate-fade-in", paused && "flow-paused")}>
-      <PageHeader
-        eyebrow="Administration"
-        title="AI pipeline"
-        description="An animated map of how Guardian AI handles everything behind the scenes: signals in, privacy redaction, grounded retrieval, model routing, verification and audited action."
-        actions={
-          <>
-            <button
-              type="button"
-              className="btn-soft"
-              onClick={() => setPaused((current) => !current)}
-              aria-pressed={paused}
-            >
-              {paused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-              {paused ? "Resume motion" : "Pause motion"}
-            </button>
-            <button
-              type="button"
-              className="btn-soft"
-              onClick={() => void handleRefresh()}
-              disabled={refreshing}
-            >
-              <RefreshCw className={classNames("h-4 w-4", refreshing && "animate-spin")} />
-              {refreshing ? "Refreshing" : "Refresh"}
-            </button>
-          </>
-        }
+    <div
+      ref={rootRef}
+      className={classNames(
+        "relative isolate h-[calc(100dvh-112px)] w-full overflow-hidden rounded-2xl border border-white/[0.07] text-[#e6f2ea]",
+        paused && "flow-paused"
+      )}
+      style={{ height: frameH ? `${frameH}px` : undefined, background: "#050d09" }}
+    >
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(120% 95% at 50% 0%, #0f241a 0%, #081511 44%, #040b08 100%)",
+        }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(55% 55% at 52% 50%, rgba(52, 211, 153, 0.18), transparent 72%)",
+        }}
+      />
+      <div aria-hidden className="ai-grid-floor" />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -left-24 top-8 h-72 w-72 rounded-full bg-[#34d399]/[0.14] blur-[90px]"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -right-20 top-1/3 h-80 w-80 rounded-full bg-[#60a5fa]/[0.10] blur-[100px]"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(ellipse at center, transparent 42%, rgba(2, 7, 5, 0.75) 100%)",
+        }}
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Model routing"
-          value={monitoring ? `${primaryLabel} → ${fallbackLabel}` : "—"}
-          hint={
-            llm
-              ? `${llm.groq_model || "groq"} primary · ${llm.gemini_model || "gemini"} fallback`
-              : "Waiting for AI monitoring"
-          }
-          icon={<Waypoints className="h-4 w-4" />}
-        />
-        <StatCard
-          label="Requests handled"
-          value={stats ? compactNumber(stats.total_requests) : "—"}
-          hint={
-            stats
-              ? `${fallbackRate}% fallback · ${stats.avg_latency_ms} ms avg latency`
-              : "Waiting for AI monitoring"
-          }
-          icon={<Sparkles className="h-4 w-4" />}
-        />
-        <StatCard
-          label="ML context"
-          value={ml ? (ml.models_loaded ? "Loaded" : "Offline") : "—"}
-          hint={
-            ml
-              ? `${ml.model_version || "unknown version"} · ${compactNumber(
-                  ml.total_inferences
-                )} inferences`
-              : "Waiting for model telemetry"
-          }
-          tone={ml ? (ml.models_loaded ? "success" : "warning") : "default"}
-          icon={<Cpu className="h-4 w-4" />}
-        />
-        <StatCard
-          label="Autopilot"
-          value={autopilotStatus ? (autopilotArmed ? "On duty" : "Standby") : "—"}
-          hint={
-            usage
-              ? `${usage.calls_today}/${usage.calls_cap} calls · ${compactNumber(
-                  usage.tokens_today
-                )}/${compactNumber(usage.tokens_cap)} tokens today`
-              : "Manual handover · budget-capped"
-          }
-          tone={autopilotArmed ? "success" : "default"}
-          icon={<Bot className="h-4 w-4" />}
-        />
-      </div>
+      <svg
+        viewBox="0 0 1200 600"
+        preserveAspectRatio="xMidYMid meet"
+        className="absolute inset-0 h-full w-full"
+        role="group"
+        aria-label="Live 3D map of the Guardian AI pipeline"
+      >
+        <defs>
+          <linearGradient id="ai-pipe-sheen" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#ffffff" stopOpacity={0.09} />
+            <stop offset="45%" stopColor="#ffffff" stopOpacity={0.02} />
+            <stop offset="100%" stopColor="#000000" stopOpacity={0.18} />
+          </linearGradient>
+        </defs>
 
-      <section className="panel p-4 md:p-5">
-        <SectionHeading
-          title="The request path — from signal to safe action"
-          description="Click any step to see what happens there. Dots move left to right, one hop per request."
-          actions={
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-subtle px-2.5 py-1 text-xs text-muted">
-              <MousePointerClick className="h-3.5 w-3.5" />
-              Interactive steps
-            </span>
-          }
-        />
-
-        <div className="mt-4 overflow-x-auto pb-1 thin-scrollbar">
-          <div className="min-w-[980px]">
-            <RequestPathDiagram paused={paused} selectedId={selectedId} onSelect={setSelectedId} />
-          </div>
-        </div>
-
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-brand" />
-            {paused
-              ? "Motion paused. Resume to watch requests travel."
-              : "Each dot is one request moving to the next stage."}
-          </span>
-          {latestHop && (
-            <span>
-              Latest hop: {humanize(latestHop.feature)} via {latestHop.provider}/
-              {latestHop.model_name} · {latestHop.latency_ms} ms
-            </span>
-          )}
-          <span>
-            {knowledge.length > 0
-              ? `${activeSources}/${knowledge.length} verified knowledge sources active`
-              : "Verified knowledge base"}
-          </span>
-        </div>
-
-        <div className="mt-4 grid gap-4 border-t border-line pt-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-          <div className="rounded-xl border border-line bg-subtle p-4">
-            <div className="flex items-start gap-3">
-              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-strong">
-                <ActiveIcon className="h-5 w-5" />
-              </span>
-              <div className="min-w-0">
-                <p className="g-label">Step {String(activeIndex + 1).padStart(2, "0")}</p>
-                <h3 className="mt-0.5 text-base font-semibold text-ink">{activeStage.title}</h3>
-                <p className="mt-0.5 text-xs text-muted">{activeStage.tagline}</p>
-              </div>
-            </div>
-            <p className="mt-3 text-sm leading-6 text-muted">{activeStage.summary}</p>
-            <ul className="mt-3 space-y-2">
-              {activeStage.bullets.map((bullet) => (
-                <li key={bullet} className="flex gap-2 text-sm leading-6 text-ink">
-                  <CircleDot className="mt-1 h-3.5 w-3.5 shrink-0 text-brand" />
-                  <span>{bullet}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-3 break-words rounded-lg border border-line bg-surface px-3 py-2 font-mono text-[11px] leading-5 text-muted">
-              {activeStage.code}
-            </p>
-          </div>
-
-          <div>
-            <p className="g-label mb-2">Pipeline steps</p>
-            <div className="grid gap-2">
-              {STAGES.map((stage, index) => {
-                const Icon = stage.icon;
-                const active = stage.id === activeStage.id;
-                return (
-                  <button
-                    key={stage.id}
-                    type="button"
-                    onClick={() => setSelectedId(stage.id)}
-                    aria-pressed={active}
-                    className={classNames(
-                      "flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition",
-                      active
-                        ? "border-brand/40 bg-brand-soft/70 shadow-sm"
-                        : "border-line bg-surface hover:bg-subtle"
-                    )}
-                  >
-                    <span
-                      className={classNames(
-                        "grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-semibold tabular",
-                        active ? "bg-brand text-brand-fg" : "bg-subtle text-muted"
-                      )}
-                    >
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-ink">
-                        {stage.title}
-                      </span>
-                      <span className="block truncate text-xs text-muted">{stage.tagline}</span>
-                    </span>
-                    <Icon
-                      className={classNames(
-                        "h-4 w-4 shrink-0",
-                        active ? "text-brand-strong" : "text-muted"
-                      )}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="panel p-4 md:p-5">
-        <SectionHeading
-          title="Inside the LLM router"
-          description="One redacted prompt, three levels of resilience. Providers are tried in order; the first healthy one answers and the response is labelled with its provider, model and fallback state."
-          actions={
-            <button
-              type="button"
-              className="btn-ghost border border-line"
-              onClick={() => onNavigate("monitoring")}
-            >
-              AI health
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </button>
-          }
-        />
-        <div className="mt-4 overflow-x-auto pb-1 thin-scrollbar">
-          <div className="min-w-[1040px]">
-            <ProviderDiagram
-              paused={paused}
-              groqReady={llm?.groq_configured}
-              geminiReady={llm?.gemini_configured}
-              groqModel={llm?.groq_model || "openai/gpt-oss-120b"}
-              geminiModel={llm?.gemini_model || "gemini-3.5-flash-lite"}
+        <g aria-hidden="true">
+          {SHARDS.map((shard, index) => (
+            <circle
+              key={index}
+              cx={shard.x}
+              cy={shard.y}
+              r={shard.r}
+              fill="#a7f3d0"
+              className="ai-shard"
+              style={{
+                animationDuration: `${shard.dur}s`,
+                animationDelay: `${shard.delay}s`,
+              }}
             />
-          </div>
-        </div>
-        <div className="mt-3 grid gap-3 border-t border-line pt-4 sm:grid-cols-3">
-          {providerLanes.map((lane) => (
-            <div key={lane.label} className="rounded-xl border border-line bg-subtle p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium text-ink">{lane.label}</p>
-                <Badge
-                  className={
-                    lane.ready === true
-                      ? severityTone("success")
-                      : lane.ready === false
-                        ? severityTone("warning")
-                        : ""
-                  }
-                >
-                  {lane.ready === true ? "Ready" : lane.ready === false ? "No key" : "No telemetry"}
-                </Badge>
-              </div>
-              <p className="mt-1 text-xs text-muted">{lane.detail}</p>
-              <p className="mt-1.5 text-xs leading-5 text-muted">{lane.note}</p>
-            </div>
           ))}
-        </div>
-      </section>
+        </g>
 
-      <section className="panel p-4 md:p-5">
-        <SectionHeading
-          title="The autopilot loop — when admins hand over"
-          description="A manually armed, budget-capped duty officer. Every tick starts with a cheap database scan; the model is only asked when ambiguous signals appear and the budget allows."
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+        <g aria-hidden="true">
+          <ellipse
+            cx={650}
+            cy={352}
+            rx={165}
+            ry={62}
+            fill="none"
+            stroke="rgba(134, 239, 172, 0.14)"
+            strokeWidth={1}
+            strokeDasharray="4 8"
+          />
+          <ellipse
+            cx={650}
+            cy={352}
+            rx={132}
+            ry={49}
+            fill="none"
+            stroke="rgba(134, 239, 172, 0.1)"
+            strokeWidth={1}
+          />
+          {!paused &&
+            providers.map((provider, index) => (
+              <circle
+                key={provider.key}
+                r={2.6}
+                fill={provider.color}
+                opacity={provider.ready === false ? 0.3 : 0.85}
+              >
+                <animateMotion
+                  dur="18s"
+                  begin={`-${index * 6}s`}
+                  repeatCount="indefinite"
+                  path={ORBIT_PATH}
+                />
+              </circle>
+            ))}
+        </g>
+
+        {INPUTS.map((input) => (
+          <text
+            key={input.label}
+            x={input.labelX}
+            y={input.labelY}
+            fill={input.accent}
+            fillOpacity={0.42}
+            fontSize={7.5}
+            fontWeight={600}
+            letterSpacing="1.4"
+          >
+            {input.label}
+          </text>
+        ))}
+        {INPUTS.map((input) => (
+          <FlowEdge
+            key={`flow-${input.label}`}
+            d={input.d}
+            accent={input.accent}
+            paused={paused}
+            dots={2}
+            dur={2.9}
+          />
+        ))}
+        {CONDUITS.map((edge, index) => (
+          <FlowEdge
+            key={`conduit-${index}`}
+            d={edge.d}
+            accent={edge.accent}
+            paused={paused}
+            dots={edge.dots}
+            dur={edge.dur}
+          />
+        ))}
+        {OUTPUTS.map((output) => (
+          <text
+            key={output.label}
+            x={output.labelX}
+            y={output.labelY}
+            textAnchor="end"
+            fill={output.accent}
+            fillOpacity={0.42}
+            fontSize={7.5}
+            fontWeight={600}
+            letterSpacing="1.4"
+          >
+            {output.label}
+          </text>
+        ))}
+        {OUTPUTS.map((output) => (
+          <FlowEdge
+            key={`out-${output.label}`}
+            d={output.d}
+            accent={output.accent}
+            paused={paused}
+            dots={2}
+            dur={2.8}
+          />
+        ))}
+
+        {[...STAGES]
+          .sort(
+            (first, second) =>
+              Number(first.id === selectedId) - Number(second.id === selectedId)
+          )
+          .map((stage) => (
+            <StageNode
+              key={stage.id}
+              stage={stage}
+              selected={stage.id === selectedId}
+              paused={paused}
+              index={STAGES.findIndex((item) => item.id === stage.id)}
+              onSelect={selectStage}
+            />
+          ))}
+      </svg>
+
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-2 p-3 md:p-4">
+        <div className="pointer-events-auto flex min-w-0 items-center gap-2.5">
+          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-emerald-300/20 bg-emerald-400/10 text-emerald-300 shadow-[0_0_24px_-6px_rgba(52,211,153,0.6)]">
+            <Sparkles className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-sm font-semibold tracking-tight text-white md:text-[15px]">
+                AI pipeline
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/25 bg-emerald-400/10 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-[0.16em] text-emerald-200">
                 <span
                   className={classNames(
-                    "h-2 w-2 rounded-full",
-                    autopilotArmed ? "bg-success" : "bg-muted"
+                    "h-1.5 w-1.5 rounded-full bg-emerald-300",
+                    !paused && "ai-led"
                   )}
                 />
-                {autopilotStatus
-                  ? `${autopilotArmed ? "On duty" : "Standby"} · ${autopilotStatus.config.autonomy} mode`
-                  : "Telemetry unavailable"}
+                Live
               </span>
-              <button
-                type="button"
-                className="btn-ghost border border-line"
-                onClick={() => onNavigate("automation")}
-              >
-                AI autopilot
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </button>
             </div>
-          }
-        />
-        <div className="mt-4 overflow-x-auto pb-1 thin-scrollbar">
-          <div className="min-w-[1040px]">
-            <AutopilotDiagram paused={paused} />
+            <p className="hidden truncate text-[11px] leading-tight text-emerald-50/45 sm:block">
+              The live brain behind Guardian
+            </p>
           </div>
         </div>
-        {usage && (
-          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line pt-4 text-xs text-muted">
-            <span>
-              {usage.calls_today}/{usage.calls_cap} calls today
-            </span>
-            <span>·</span>
-            <span>
-              {compactNumber(usage.tokens_today)}/{compactNumber(usage.tokens_cap)} tokens today
-            </span>
-            <span>·</span>
-            <span>
-              {usage.actions_last_hour}/{usage.actions_cap} actions last hour
-            </span>
-            {autopilotStatus?.last_tick_at && (
-              <>
-                <span>·</span>
-                <span>last tick {relativeTime(autopilotStatus.last_tick_at)}</span>
-              </>
-            )}
-            {autopilotArmed && autopilotStatus && autopilotStatus.elapsed_seconds > 0 && (
-              <>
-                <span>·</span>
-                <span>on duty for {formatDuration(autopilotStatus.elapsed_seconds)}</span>
-              </>
-            )}
-          </div>
-        )}
-      </section>
 
-      <section className="panel p-4 md:p-5">
-        <SectionHeading
-          title="Explainable ML — context, never an accusation"
-          description="Trained models read motion context and flag anomalies; they never label a person or declare a phone stolen. Every score ships with its top weighted signals."
-          actions={
-            <Badge className={ml?.models_loaded ? severityTone("success") : ""}>
-              {ml ? (ml.models_loaded ? "Models loaded" : "Models offline") : "No telemetry"}
-            </Badge>
-          }
-        />
-        <div className="mt-4 overflow-x-auto pb-1 thin-scrollbar">
-          <div className="min-w-[900px]">
-            <MlDiagram paused={paused} />
-          </div>
+        <div className="pointer-events-auto hidden items-center gap-3 rounded-full border border-white/[0.08] bg-black/30 px-3.5 py-1.5 backdrop-blur-md lg:flex">
+          {kpis.map((kpi) => (
+            <span
+              key={kpi.label}
+              className="flex items-baseline gap-1.5"
+              title={`${kpi.label}: ${kpi.value}`}
+            >
+              <span className="text-[9px] font-semibold uppercase tracking-[0.14em] text-emerald-50/40">
+                {kpi.label}
+              </span>
+              <span className="text-[11px] font-semibold tabular-nums text-white/90">
+                {kpi.value}
+              </span>
+            </span>
+          ))}
         </div>
-        <div className="mt-3 grid gap-3 border-t border-line pt-4 sm:grid-cols-3">
-          <div className="panel-soft p-3">
-            <p className="g-label">Activity classifier</p>
-            <p className="mt-1 text-sm font-medium text-ink">
-              {ml?.best_activity_classifier || (ml ? "Not reported" : "—")}
-            </p>
-            <p className="mt-1 text-xs text-muted">
-              UCI HAR motion window · {ml ? compactNumber(ml.total_inferences) : "—"} total
-              inferences
-            </p>
-          </div>
-          <div className="panel-soft p-3">
-            <p className="g-label">Anomaly detector</p>
-            <p className="mt-1 text-sm font-medium text-ink">
-              {ml?.best_anomaly_detector || (ml ? "Not reported" : "—")}
-            </p>
-            <p className="mt-1 text-xs text-muted">
-              Confidence under 0.65 adds an explicit uncertainty notice instead of a confident
-              verdict.
-            </p>
-          </div>
-          <div className="panel-soft p-3">
-            <p className="g-label">Rule baseline</p>
-            <p className="mt-1 text-sm font-medium text-ink">Readiness trace</p>
-            <p className="mt-1 text-xs text-muted">
-              Narrative 20 · IMEI 25 · device 15 · location 15 · checklist 15 · timeline 10.
-            </p>
-          </div>
-        </div>
-        <p className="mt-3 text-xs leading-5 text-muted">
-          Sensor context is never proof of theft. The deterministic rule baseline measures
-          documentation completeness only; only the owner can confirm whether a device was lost or
-          stolen.
-        </p>
-      </section>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <section className="panel p-4 md:p-5">
-          <SectionHeading
-            title="Guardrails that never switch off"
-            description="These rules are enforced in code, not just in the prompt."
-          />
-          <ul className="mt-3 grid gap-2.5">
-            {GUARDRAILS.map((rail) => {
-              const Icon = rail.icon;
-              return (
-                <li
-                  key={rail.title}
-                  className="flex gap-3 rounded-xl border border-line bg-subtle p-3"
-                >
-                  <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-strong">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium text-ink">{rail.title}</span>
-                    <span className="mt-0.5 block text-xs leading-5 text-muted">{rail.detail}</span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
-            {[
-              { label: "AI health", tab: "monitoring" as TabId },
-              { label: "AI autopilot", tab: "automation" as TabId },
-              { label: "Knowledge base", tab: "knowledge" as TabId },
-              { label: "Audit log", tab: "audit" as TabId },
-            ].map((link) => (
-              <button
-                key={link.tab}
-                type="button"
-                className="btn-ghost border border-line"
-                onClick={() => onNavigate(link.tab)}
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          <div className="hidden items-center gap-2.5 rounded-full border border-white/[0.08] bg-black/30 px-3 py-1.5 backdrop-blur-md xl:flex">
+            {providers.map((provider) => (
+              <span
+                key={provider.key}
+                className="inline-flex items-center gap-1.5 text-[10px]"
+                title={`${provider.label} · ${provider.detail}${
+                  provider.ready === false ? " · no key" : ""
+                } · ${compactNumber(provider.calls)} calls`}
               >
-                {link.label}
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              </button>
+                <span
+                  className={classNames(
+                    "h-1.5 w-1.5 rounded-full",
+                    provider.ready !== false && !paused && "ai-led"
+                  )}
+                  style={{
+                    backgroundColor: provider.ready === false ? "#fb7185" : provider.color,
+                    boxShadow:
+                      provider.ready === false ? undefined : `0 0 8px ${provider.color}`,
+                    opacity: provider.ready === null ? 0.5 : 1,
+                  }}
+                />
+                <span
+                  className="font-semibold"
+                  style={{
+                    color:
+                      provider.ready === false
+                        ? "rgba(230, 242, 234, 0.45)"
+                        : provider.color,
+                  }}
+                >
+                  {provider.label}
+                </span>
+                <span className="tabular-nums text-emerald-50/45">
+                  {compactNumber(provider.calls)}
+                </span>
+              </span>
             ))}
           </div>
-        </section>
+          <button
+            type="button"
+            onClick={() => setPaused((current) => !current)}
+            aria-pressed={paused}
+            aria-label={paused ? "Resume animation" : "Pause animation"}
+            title={paused ? "Resume animation" : "Pause animation"}
+            className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 bg-black/35 text-emerald-50/80 backdrop-blur-md transition hover:border-emerald-300/30 hover:bg-emerald-400/10 hover:text-emerald-100"
+          >
+            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleRefresh()}
+            disabled={refreshing}
+            aria-label="Refresh live data"
+            title="Refresh live data"
+            className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 bg-black/35 text-emerald-50/80 backdrop-blur-md transition hover:border-emerald-300/30 hover:bg-emerald-400/10 hover:text-emerald-100 disabled:opacity-60"
+          >
+            <RefreshCw className={classNames("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          </button>
+        </div>
+      </div>
 
-        <section className="panel overflow-hidden">
-          <div className="border-b border-line p-4 md:p-5">
-            <SectionHeading
-              title="Latest AI hops behind the scenes"
-              description="The newest recorded interactions from AI monitoring: provider, model, latency, tokens and fallback state."
+      <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 flex items-end gap-2 md:inset-x-3 md:bottom-3 md:gap-3">
+        <aside className="ai-glass pointer-events-auto hidden w-[212px] shrink-0 rounded-2xl p-3 xl:block 2xl:w-[224px]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Bot className="h-3.5 w-3.5 text-emerald-300" />
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/80">
+                Autopilot
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <span
+                className={classNames(
+                  "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-semibold",
+                  autopilotArmed
+                    ? "border-emerald-300/25 bg-emerald-400/10 text-emerald-200"
+                    : "border-white/[0.08] bg-white/[0.04] text-emerald-50/45"
+                )}
+              >
+                <span
+                  className={classNames(
+                    "h-1.5 w-1.5 rounded-full",
+                    autopilotArmed ? "ai-led bg-emerald-300" : "bg-emerald-50/30"
+                  )}
+                />
+                {autopilotStatus ? (autopilotArmed ? "On duty" : "Standby") : "Offline"}
+              </span>
+              <PodLink label="Open AI autopilot" onClick={() => onNavigate("automation")} />
+            </div>
+          </div>
+          <div className="mt-2 space-y-1.5">
+            <UsageBar
+              label="Calls"
+              value={usage?.calls_today}
+              cap={usage?.calls_cap}
+              color="#4ade80"
+            />
+            <UsageBar
+              label="Tokens"
+              value={usage?.tokens_today}
+              cap={usage?.tokens_cap}
+              color="#60a5fa"
+            />
+            <UsageBar
+              label="Actions / hr"
+              value={usage?.actions_last_hour}
+              cap={usage?.actions_cap}
+              color="#fbbf24"
             />
           </div>
-          {interactions.length === 0 ? (
-            <div className="px-4 py-10 text-center">
-              <Sparkles className="mx-auto h-6 w-6 text-muted" />
-              <p className="mt-2 text-sm font-medium text-ink">No AI hops recorded yet</p>
-              <p className="mx-auto mt-1 max-w-sm text-xs leading-5 text-muted">
-                Generate an operations briefing, open an incident dossier or let the autopilot run a
-                tick — the live hops will appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-line">
-              {interactions.slice(0, 6).map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 md:px-5"
+          <p className="mt-2 truncate text-[9.5px] text-emerald-50/40">
+            {autopilotStatus?.last_tick_at
+              ? `Last tick ${relativeTime(autopilotStatus.last_tick_at)}${
+                  autopilotArmed && autopilotStatus.elapsed_seconds > 0
+                    ? ` · ${formatDuration(autopilotStatus.elapsed_seconds)} on duty`
+                    : ""
+                }`
+              : "Budget-capped · manually armed"}
+          </p>
+        </aside>
+
+        <div className="ai-glass pointer-events-auto min-w-0 flex-1 rounded-2xl p-3 md:p-3.5">
+          <div className="flex items-start gap-2.5">
+            <span
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border"
+              style={{
+                backgroundColor: `${activeStage.accent}1f`,
+                borderColor: `${activeStage.accent}59`,
+                color: activeStage.accent,
+                boxShadow: `0 0 24px -8px ${activeStage.accent}`,
+              }}
+            >
+              <ActiveIcon className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-baseline gap-1.5">
+                <span
+                  className="shrink-0 font-mono text-[9px] font-semibold tracking-[0.16em]"
+                  style={{ color: activeStage.accent }}
                 >
-                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-strong">
-                    <Sparkles className="h-4 w-4" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-ink">
-                      {humanize(item.feature)}
-                    </span>
-                    <span className="block truncate text-xs text-muted">
-                      {item.provider}/{item.model_name} · {item.latency_ms} ms ·{" "}
-                      {compactNumber(item.prompt_tokens + item.completion_tokens)} tokens ·{" "}
-                      {relativeTime(item.created_at)}
-                    </span>
-                  </span>
-                  {item.used_fallback && (
-                    <Badge className={severityTone("warning")}>Fallback</Badge>
-                  )}
-                  <Badge
-                    className={
-                      item.status === "success" ? severityTone("success") : severityTone("warning")
-                    }
-                  >
-                    {humanize(item.status)}
-                  </Badge>
-                </div>
-              ))}
+                  STEP {activeStage.step}/06
+                </span>
+                <h3 className="truncate text-[13px] font-semibold leading-tight text-white">
+                  {activeStage.title}
+                </h3>
+              </div>
+              <p
+                className="mt-0.5 hidden truncate text-[10.5px] leading-tight text-emerald-50/45 sm:block"
+                title={activeStage.tagline}
+              >
+                {activeStage.tagline}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <StageVisual
+                  id={activeStage.id}
+                  activeSources={activeSources}
+                  totalSources={knowledge.length}
+                  groqCalls={groqCalls}
+                  geminiCalls={geminiCalls}
+                  ruleCalls={ruleCalls}
+                  groqReady={llm ? llm.groq_configured : null}
+                  geminiReady={llm ? llm.gemini_configured : null}
+                  avgLatency={stats ? stats.avg_latency_ms : null}
+                />
+              </div>
             </div>
-          )}
-        </section>
+            <StageDock
+              selectedId={activeStage.id}
+              onSelect={selectStage}
+              className="hidden shrink-0 items-center gap-1 sm:flex"
+            />
+          </div>
+          <StageDock
+            selectedId={activeStage.id}
+            onSelect={selectStage}
+            className="mt-2 flex items-center gap-1 sm:hidden"
+          />
+        </div>
+
+        <aside className="ai-glass pointer-events-auto hidden w-[228px] shrink-0 rounded-2xl p-3 xl:block 2xl:w-[248px]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={classNames(
+                  "h-1.5 w-1.5 rounded-full bg-emerald-300",
+                  !paused && "ai-led"
+                )}
+              />
+              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/80">
+                Live hops
+              </span>
+            </div>
+            <PodLink label="Open AI health" onClick={() => onNavigate("monitoring")} />
+          </div>
+          <div className="mt-2 h-[96px]">
+            {interactions.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-1 text-center">
+                <Sparkles className="h-4 w-4 text-emerald-300/50" />
+                <p className="text-[10px] leading-4 text-emerald-50/40">
+                  Waiting for the first AI hop
+                </p>
+              </div>
+            ) : (
+              <div className="flex h-full flex-col justify-between">
+                {interactions.slice(0, 4).map((item) => {
+                  const ok = item.status === "success";
+                  const color = ok ? providerColor(item.provider) : "#fb7185";
+                  return (
+                    <div
+                      key={item.id}
+                      title={`${humanize(item.feature)} · ${item.provider}/${item.model_name} · ${
+                        item.latency_ms
+                      } ms · ${compactNumber(
+                        item.prompt_tokens + item.completion_tokens
+                      )} tokens${item.used_fallback ? " · fallback" : ""} · ${relativeTime(
+                        item.created_at
+                      )}`}
+                      className="flex h-[21px] items-center gap-2"
+                    >
+                      <span
+                        className="h-1.5 w-1.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-[10px] font-medium text-white/80">
+                        {humanize(item.feature)}
+                      </span>
+                      {item.used_fallback && (
+                        <span className="shrink-0 rounded border border-amber-300/25 bg-amber-400/10 px-1 text-[8px] font-semibold uppercase tracking-wide text-amber-200">
+                          fb
+                        </span>
+                      )}
+                      <span
+                        className="shrink-0 text-[9px] font-semibold uppercase tracking-wide"
+                        style={{ color }}
+                      >
+                        {providerShort(item.provider)}
+                      </span>
+                      <span className="w-[36px] shrink-0 text-right text-[10px] tabular-nums text-emerald-50/60">
+                        {item.latency_ms}ms
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </aside>
       </div>
     </div>
   );
