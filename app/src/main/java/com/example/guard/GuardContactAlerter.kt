@@ -20,6 +20,7 @@ object GuardContactAlerter {
         excludePhone: String? = null,
     ): Int {
         val app = context.applicationContext as? GuardianApplication ?: return 0
+        val safeLocation = location.takeIf { GuardLocationConsent.isGranted(context) }
         val contacts = try {
             app.repository.contactsFlow.first()
         } catch (e: Exception) {
@@ -39,7 +40,7 @@ object GuardContactAlerter {
             }
             val digits = phone.filter(Char::isDigit).takeLast(10)
             if (!alreadySent.add(digits)) return@forEach
-            val message = buildMessage(source, device, location, incidentId)
+            val message = buildMessage(source, device, safeLocation, incidentId)
             val result = GuardSmsDispatcher.send(context, phone, message, incidentId)
             if (result.accepted) {
                 sent += 1
@@ -47,7 +48,7 @@ object GuardContactAlerter {
                     app.repository.logContactShare(
                         incidentId = incidentId,
                         contact = contact,
-                        includeLocation = location != null,
+                        includeLocation = safeLocation != null,
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "Contact share was sent but could not be logged", e)

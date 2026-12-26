@@ -62,13 +62,14 @@ object GuardEventLogger {
     ) {
         try {
             val app = context.applicationContext as? GuardianApplication ?: return
+            val sharedLocation = location?.takeIf { GuardLocationConsent.isGranted(app) }
             app.database.guardEventDao().insert(
                 GuardEventEntity(
                     eventType = eventType,
                     note = note,
                     actorRole = actorRole,
-                    latitude = location?.latitude,
-                    longitude = location?.longitude,
+                    latitude = sharedLocation?.latitude,
+                    longitude = sharedLocation?.longitude,
                 ),
             )
         } catch (e: Exception) {

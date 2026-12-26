@@ -97,6 +97,25 @@ class GuardTelemetryQueue(context: Context) {
         }
     }
 
+    fun stripLocation() {
+        synchronized(LOCK) {
+            val array = runCatching { JSONArray(prefs.getString(KEY_EVENTS, "[]")) }
+                .getOrElse { JSONArray() }
+            var changed = false
+            for (index in 0 until array.length()) {
+                val obj = array.optJSONObject(index) ?: continue
+                if (!obj.isNull("latitude") || !obj.isNull("longitude")) {
+                    obj.put("latitude", JSONObject.NULL)
+                    obj.put("longitude", JSONObject.NULL)
+                    changed = true
+                }
+            }
+            if (changed) {
+                prefs.edit().putString(KEY_EVENTS, array.toString()).apply()
+            }
+        }
+    }
+
     fun remove(clientEventIds: Set<String>) {
         if (clientEventIds.isEmpty()) return
         synchronized(LOCK) {

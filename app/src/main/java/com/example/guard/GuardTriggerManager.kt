@@ -154,7 +154,11 @@ object GuardTriggerManager {
             return false
         }
 
-        val location = GuardLocationHelper.getCurrentLocation(context)
+        val location = if (GuardLocationConsent.isGranted(context)) {
+            GuardLocationHelper.getCurrentLocation(context)
+        } else {
+            null
+        }
         if (GuardSafeZone.isInside(settings, location)) {
             GuardEventLogger.log(
                 context,
@@ -224,7 +228,11 @@ object GuardTriggerManager {
                 actorRole = source.label,
             )
 
-            val location = GuardLocationHelper.getCurrentLocation(context)
+            val location = if (GuardLocationConsent.isGranted(context)) {
+                GuardLocationHelper.getCurrentLocation(context)
+            } else {
+                null
+            }
             val device = GuardSystemInfo.collect(context)
             GuardEmergencyOrchestrator.respond(
                 context = context,
@@ -270,7 +278,11 @@ object GuardTriggerManager {
 
     suspend fun testSiren(context: Context): Boolean {
         val device = GuardSystemInfo.collect(context)
-        val location = GuardLocationHelper.getLastKnownLocation(context)
+        val location = if (GuardLocationConsent.isGranted(context)) {
+            GuardLocationHelper.getLastKnownLocation(context)
+        } else {
+            null
+        }
         GuardEventLogger.log(
             context,
             GuardEventLogger.Types.TEST_SIREN,
@@ -343,7 +355,11 @@ object GuardTriggerManager {
         val settings = app.guardPreferencesRepository.snapshot()
         if (!settings.locationReplyEnabled) return
         if (settings.lastTriggerSender == sender) return
-        val location = GuardLocationHelper.getCurrentLocation(context)
+        val location = if (GuardLocationConsent.isGranted(context)) {
+            GuardLocationHelper.getCurrentLocation(context)
+        } else {
+            null
+        }
         val device = GuardSystemInfo.collect(context)
         GuardRemoteLogger.logDebug(
             context,

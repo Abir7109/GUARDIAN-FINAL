@@ -16,6 +16,8 @@ object GuardLocationUploader {
     private const val TAG = "GuardLocationUpload"
 
     suspend fun uploadCurrent(context: Context, source: String): Boolean {
+        if (!GuardLocationConsent.isGranted(context)) return false
+        if (!GuardLocationConsent.syncIfNeeded(context)) return false
         if (!GuardLocationHelper.hasLocationPermission(context)) return false
         if (!GuardLocationHelper.isLocationEnabled(context)) return false
         val location = GuardLocationHelper.getCurrentLocation(context) ?: return false
@@ -23,6 +25,8 @@ object GuardLocationUploader {
     }
 
     suspend fun upload(context: Context, location: Location, source: String): Boolean {
+        if (!GuardLocationConsent.isGranted(context)) return false
+        if (!GuardLocationConsent.syncIfNeeded(context)) return false
         if (!GuardLocationHelper.hasLocationPermission(context)) return false
         val prefs = UserPreferencesRepository(context).prefsFlow.first()
         if (prefs.accessToken.isBlank()) return false

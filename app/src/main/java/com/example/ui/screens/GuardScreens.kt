@@ -808,6 +808,7 @@ fun GuardSetupScreen(
     viewModel: GuardViewModel = viewModel(),
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val locationConsent by viewModel.locationConsent.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val primaryContact by viewModel.primaryEmergencyContact.collectAsStateWithLifecycle()
@@ -1212,10 +1213,50 @@ fun GuardSetupScreen(
         }
 
         item {
+            GuardianCard(containerColor = SoftCreamSurface) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.LocationOn, contentDescription = null, tint = SoftCharcoal, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (bn) "লোকেশন শেয়ারিং সম্মতি" else "Location-sharing consent",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = GuardCopy.locationSharingDisclosure(bn),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Checkbox(
+                        checked = locationConsent,
+                        onCheckedChange = { checked ->
+                            if (checked != locationConsent) viewModel.setLocationConsent(checked)
+                        },
+                        modifier = Modifier.testTag("guard_setup_location_consent"),
+                        colors = CheckboxDefaults.colors(checkedColor = SoftCharcoal, checkmarkColor = OnCharcoal),
+                    )
+                    Text(
+                        text = if (bn) {
+                            "আমি বুঝেছি এবং সশস্ত্র অবস্থায় এই লোকেশন শেয়ারিংয়ে সম্মত।"
+                        } else {
+                            "I understand and consent to this location sharing while Guard is armed."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                    )
+                }
+            }
+        }
+
+        item {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(
                     onClick = { viewModel.completeSetup(onDone) },
-                    enabled = pinReady && accessReady && contactReady,
+                    enabled = pinReady && accessReady && contactReady && locationConsent,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("guard_setup_finish"),
                     shape = RoundedCornerShape(50),
                     colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
@@ -1227,7 +1268,7 @@ fun GuardSetupScreen(
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
-                if (!pinReady || !accessReady || !contactReady) {
+                if (!pinReady || !accessReady || !contactReady || !locationConsent) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = when {
@@ -1235,8 +1276,10 @@ fun GuardSetupScreen(
                             !accessReady -> "Finish 1. Access first."
                             !pinReady && bn -> "২. পিন সংরক্ষণ করুন।"
                             !pinReady -> "Save your PIN in 2."
-                            bn -> "৩. সম্মতিসহ ইমার্জেন্সি পরিচিতি যোগ করুন।"
-                            else -> "Add a consented emergency contact in 3."
+                            !contactReady && bn -> "৩. সম্মতিসহ ইমার্জেন্সি পরিচিতি যোগ করুন।"
+                            !contactReady -> "Add a consented emergency contact in 3."
+                            bn -> "লোকেশন শেয়ারিং সম্মতি নিশ্চিত করুন।"
+                            else -> "Confirm location-sharing consent."
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted,

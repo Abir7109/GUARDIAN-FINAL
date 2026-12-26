@@ -27,6 +27,7 @@ object GuardEmergencyOrchestrator {
         notificationContext: GuardNotificationContext? = null,
     ): ResponseResult {
         val app = context.applicationContext as? GuardianApplication
+        val safeLocation = location.takeIf { GuardLocationConsent.isGranted(context) }
         val store = GuardRuntimeStore(context)
         val validSender = sender
             ?.takeIf { GuardSmsSender.isValidPhone(it) }
@@ -41,7 +42,7 @@ object GuardEmergencyOrchestrator {
         var triggerSavedAt = 0L
         val incidentId = store.recentIncidentId() ?: run {
             try {
-                val map = location?.let {
+                val map = safeLocation?.let {
                     "https://maps.google.com/?q=${it.latitude},${it.longitude}"
                 }.orEmpty()
                 app?.repository?.createIncidentOfflineFirst(
@@ -57,11 +58,11 @@ object GuardEmergencyOrchestrator {
                     deviceBrand = Build.MANUFACTURER.orEmpty(),
                     deviceModel = Build.MODEL.orEmpty(),
                     rawImei = "",
-                    locationLabel = if (location != null) "Guard trigger location" else "",
-                    latitude = location?.latitude,
-                    longitude = location?.longitude,
-                    accuracy = location?.accuracy,
-                    locationConsent = location != null,
+                    locationLabel = if (safeLocation != null) "Guard trigger location" else "",
+                    latitude = safeLocation?.latitude,
+                    longitude = safeLocation?.longitude,
+                    accuracy = safeLocation?.accuracy,
+                    locationConsent = safeLocation != null,
                     triggerChannel = source.label,
                     triggerSenderMasked = triggerSenderMasked,
                     triggerSenderPhone = validSender,
@@ -97,7 +98,7 @@ object GuardEmergencyOrchestrator {
                 GuardEventLogger.Types.INCIDENT_CREATED,
                 "Guard incident linked to ${source.label}",
                 actorRole = source.label,
-                location = location,
+                location = safeLocation,
             )
             GuardTelemetryQueue(context).record(
                 eventType = "incident_created",
@@ -105,12 +106,12 @@ object GuardEmergencyOrchestrator {
                 source = source.label,
                 note = "Guard incident created or reused",
                 incidentId = incidentId,
-                latitude = location?.latitude,
-                longitude = location?.longitude,
+                latitude = safeLocation?.latitude,
+                longitude = safeLocation?.longitude,
             )
         }
 
-        val replyText = GuardContactAlerter.buildMessage(source, device, location, incidentId)
+        val replyText = GuardContactAlerter.buildMessage(source, device, safeLocation, incidentId)
         if (!incidentId.isNullOrBlank() && replyContext != null) {
             GuardNotificationReplyStore.rememberForIncident(incidentId, replyContext)
         }
@@ -118,7 +119,7 @@ object GuardEmergencyOrchestrator {
             Log.d(
                 TAG,
                 "Respond source=${source.label} senderValid=${validSender != null} " +
-                    "location=${location != null} replyEnabled=${settings.locationReplyEnabled} " +
+                    "location=${safeLocation != null} replyEnabled=${settings.locationReplyEnabled} " +
                     "notificationReply=${replyContext?.replyAction != null}",
             )
         }
@@ -144,7 +145,7 @@ object GuardEmergencyOrchestrator {
                     GuardEventLogger.Types.AUTO_REPLY,
                     "Automatic notification reply sent to ${GuardSmsSender.maskSender(replyContext.sender)}",
                     actorRole = source.label,
-                    location = location,
+                    location = safeLocation,
                 )
                 GuardTelemetryQueue(context).record(
                     eventType = "auto_reply",
@@ -152,8 +153,8 @@ object GuardEmergencyOrchestrator {
                     source = "notification",
                     note = "Automatic reply sent through the triggering notification",
                     incidentId = incidentId,
-                    latitude = location?.latitude,
-                    longitude = location?.longitude,
+                    latitude = safeLocation?.latitude,
+                    longitude = safeLocation?.longitude,
                 )
             }
         }
@@ -169,7 +170,7 @@ object GuardEmergencyOrchestrator {
                 GuardEventLogger.Types.CHAT_REPLY_FAILED,
                 "Triggering chat notification exposed no reply action; falling back to SMS",
                 actorRole = source.label,
-                location = location,
+                location = safeLocation,
             )
         }
 
@@ -194,7 +195,7 @@ object GuardEmergencyOrchestrator {
                         "Emergency reply queued for retry to ${GuardSmsSender.maskSender(validSender)}"
                     },
                     actorRole = source.label,
-                    location = location,
+                    location = safeLocation,
                 )
                 GuardTelemetryQueue(context).record(
                     eventType = "sms_reply",
@@ -206,8 +207,8 @@ object GuardEmergencyOrchestrator {
                         "Emergency reply SMS queued for retry to triggering sender"
                     },
                     incidentId = incidentId,
-                    latitude = location?.latitude,
-                    longitude = location?.longitude,
+                    latitude = safeLocation?.latitude,
+                    longitude = safeLocation?.longitude,
                     metadata = mapOf("accepted" to smsAccepted.toString(), "sent" to smsSent.toString()),
                 )
             } else {
@@ -216,7 +217,7 @@ object GuardEmergencyOrchestrator {
                     context,
                     GuardEventLogger.Types.PERMISSION_MISSING,
                     "Emergency reply could not be sent to ${GuardSmsSender.maskSender(validSender)}",
-                    location = location,
+                    location = safeLocation,
                 )
             }
         }
@@ -259,7 +260,7 @@ object GuardEmergencyOrchestrator {
             GuardServiceController.startLocationSharing(
                 context,
                 validSender.orEmpty(),
-                skipInitialSms = (autoReplySent || smsAccepted) && location != null,
+                skipInitialSms = (autoReplySent || smsAccepted) && safeLocation != null,
             )
         }
 

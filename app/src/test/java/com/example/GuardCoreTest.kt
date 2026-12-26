@@ -681,6 +681,7 @@ class GuardCoreTest {
             GuardRemoteCommandPolicy.evaluate(
                 "request_checkin",
                 armed = false,
+                hasLocationConsent = false,
                 hasLocationPermission = false,
                 locationEnabled = false,
             ).action,
@@ -690,6 +691,7 @@ class GuardCoreTest {
             GuardRemoteCommandPolicy.evaluate(
                 "request_location_ping",
                 armed = false,
+                hasLocationConsent = true,
                 hasLocationPermission = true,
                 locationEnabled = true,
             ).action,
@@ -699,6 +701,7 @@ class GuardCoreTest {
             GuardRemoteCommandPolicy.evaluate(
                 "request_location_ping",
                 armed = true,
+                hasLocationConsent = true,
                 hasLocationPermission = false,
                 locationEnabled = true,
             ).action,
@@ -708,8 +711,19 @@ class GuardCoreTest {
             GuardRemoteCommandPolicy.evaluate(
                 "request_location_ping",
                 armed = true,
+                hasLocationConsent = true,
                 hasLocationPermission = true,
                 locationEnabled = false,
+            ).action,
+        )
+        assertEquals(
+            GuardRemoteCommandPolicy.Action.REJECT,
+            GuardRemoteCommandPolicy.evaluate(
+                "request_location_ping",
+                armed = true,
+                hasLocationConsent = false,
+                hasLocationPermission = true,
+                locationEnabled = true,
             ).action,
         )
         assertEquals(
@@ -717,6 +731,7 @@ class GuardCoreTest {
             GuardRemoteCommandPolicy.evaluate(
                 "request_location_ping",
                 armed = true,
+                hasLocationConsent = true,
                 hasLocationPermission = true,
                 locationEnabled = true,
             ).action,
@@ -726,6 +741,7 @@ class GuardCoreTest {
             GuardRemoteCommandPolicy.evaluate(
                 "remote_wipe",
                 armed = true,
+                hasLocationConsent = true,
                 hasLocationPermission = true,
                 locationEnabled = true,
             ).action,
@@ -747,6 +763,7 @@ class GuardCoreTest {
                 GuardRemoteCommandPolicy.evaluate(
                     case.command,
                     armed = false,
+                    hasLocationConsent = false,
                     hasLocationPermission = false,
                     locationEnabled = false,
                 ).action,
@@ -1109,6 +1126,32 @@ class GuardCoreTest {
             queue.remove(retried.id)
             assertEquals(0, queue.count())
             assertFalse(queue.enqueue("123", "invalid recipient"))
+        } finally {
+            queue.pending().forEach { queue.remove(it.id) }
+        }
+    }
+
+    @Test
+    fun smsQueuePurgeLocationDropsOnlyLocationBearingMessages() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val queue = GuardSmsQueue(context)
+        try {
+            queue.pending().forEach { queue.remove(it.id) }
+
+            assertTrue(
+                queue.enqueue(
+                    "+8801712345678",
+                    "Guardian alert:\nLocation: 23.81030,90.41250 (gps)\n" +
+                        "https://maps.google.com/?q=23.810300,90.412500",
+                ),
+            )
+            assertTrue(queue.enqueue("+8801712345678", "Guardian photo link ready"))
+
+            queue.purgeLocation()
+
+            val pending = queue.pending()
+            assertEquals(1, pending.size)
+            assertEquals("Guardian photo link ready", pending.single().message)
         } finally {
             queue.pending().forEach { queue.remove(it.id) }
         }

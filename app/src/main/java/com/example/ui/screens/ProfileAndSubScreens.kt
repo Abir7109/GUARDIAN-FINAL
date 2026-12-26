@@ -74,8 +74,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.data.local.ChecklistItemEntity
+import com.example.guard.GuardController
 import com.example.ui.theme.ButterYellow
 import com.example.ui.theme.ButterYellowSoft
 import com.example.ui.theme.CreamFieldSurface
@@ -117,6 +119,8 @@ fun ProfileScreen(
     onOpenGuard: () -> Unit,
 ) {
     val bn = state.prefs.language == "bn"
+    val guardRuntime by GuardController.state.collectAsStateWithLifecycle()
+    val guardArmed = guardRuntime.armed
     var showVaultDialog by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
@@ -351,24 +355,35 @@ fun ProfileScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 ConsentSwitchRow(
-                    label = if (bn) "ইমার্জেন্সি অবস্থায় লোকেশন ক্যাপচার অনুমতি" else "Allow consent-based location in Emergency Mode",
-                    checked = state.prefs.consentLocation,
+                    label = if (bn) "সশস্ত্র অবস্থায় গার্ড লোকেশন শেয়ার (প্রতি ৩ মিনিট)" else "Share Guard location while armed (every 3 minutes)",
+                    checked = state.prefs.hasGuardLocationConsent,
+                    enabled = !guardArmed,
                     onCheckedChange = {
                         viewModel.updatePrivacyPrefs(it, state.prefs.consentAi, state.prefs.notifySync)
                     },
+                )
+                Text(
+                    text = if (bn) {
+                        "গার্ড সশস্ত্র থাকলে প্রতি ৩ মিনিট অন্তর লোকেশন আপডেট হয়; ইমার্জেন্সিতে ৫ মিনিট পর্যন্ত প্রতি ১০ সেকেন্ডে। ডিসআর্ম না করা পর্যন্ত এটি বন্ধ করা যায় না।"
+                    } else {
+                        "While Guard is armed, location updates every 3 minutes (every 10 seconds during an emergency, up to 5 minutes). It cannot be disabled until Guard is disarmed."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    modifier = Modifier.padding(bottom = 6.dp),
                 )
                 ConsentSwitchRow(
                     label = if (bn) "AI সহায়কের জন্য সক্রিয় ঘটনার তথ্য ব্যবহার" else "Share active incident summary with AI Assistant",
                     checked = state.prefs.consentAi,
                     onCheckedChange = {
-                        viewModel.updatePrivacyPrefs(state.prefs.consentLocation, it, state.prefs.notifySync)
+                        viewModel.updatePrivacyPrefs(state.prefs.hasGuardLocationConsent, it, state.prefs.notifySync)
                     },
                 )
                 ConsentSwitchRow(
                     label = if (bn) "অটো-সিঙ্ক সম্পন্ন হলে নোটিফিকেশন" else "Notify me when queued incidents finish syncing",
                     checked = state.prefs.notifySync,
                     onCheckedChange = {
-                        viewModel.updatePrivacyPrefs(state.prefs.consentLocation, state.prefs.consentAi, it)
+                        viewModel.updatePrivacyPrefs(state.prefs.hasGuardLocationConsent, state.prefs.consentAi, it)
                     },
                 )
                 Spacer(Modifier.height(6.dp))
@@ -530,6 +545,7 @@ private fun ConsentSwitchRow(
     label: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier
@@ -542,6 +558,7 @@ private fun ConsentSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = OnCharcoal,
                 checkedTrackColor = SageGreen,

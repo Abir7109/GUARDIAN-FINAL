@@ -19,4 +19,7 @@ interface GuardEventDao {
 
     @Query("DELETE FROM guard_events")
     suspend fun clear()
+
+    @Query("UPDATE guard_events SET latitude = NULL, longitude = NULL WHERE latitude IS NOT NULL OR longitude IS NOT NULL")
+    suspend fun clearLocationCoordinates()
 }

@@ -39,6 +39,10 @@ class GuardTelemetryWorker(
         }
         val prefs = UserPreferencesRepository(applicationContext).prefsFlow.first()
         if (prefs.accessToken.isBlank()) return Result.success()
+        val locationConsent = GuardLocationConsent.isGranted(applicationContext)
+        val locationConsentSynced = locationConsent &&
+            GuardLocationConsent.syncIfNeeded(applicationContext)
+        if (!locationConsent) GuardLocationConsent.purgeLocalLocation(applicationContext)
 
         val queue = GuardTelemetryQueue(applicationContext)
         val fingerprint = queue.deviceFingerprint()
@@ -79,6 +83,8 @@ class GuardTelemetryWorker(
                     batteryPercent = batteryPercent(),
                     networkType = networkType(),
                     locationSharing = settings.armed &&
+                        locationConsent &&
+                        locationConsentSynced &&
                         GuardLocationHelper.hasLocationPermission(applicationContext),
                 ),
             )
@@ -125,6 +131,7 @@ class GuardTelemetryWorker(
                 }
             }
 
+            if (!GuardLocationConsent.isGranted(applicationContext)) queue.stripLocation()
             val pendingEvents = queue.pending()
             if (pendingEvents.isNotEmpty()) {
                 val eventResponse = api.sendGuardEvents(
@@ -138,12 +145,14 @@ class GuardTelemetryWorker(
 
             val commandsResponse = api.getGuardCommands(bearer, fingerprint)
             if (commandsResponse.isSuccessful) {
+                val commandLocationConsent = GuardLocationConsent.isGranted(applicationContext)
                 val locationAllowed = GuardLocationHelper.hasLocationPermission(applicationContext)
                 val locationEnabled = GuardLocationHelper.isLocationEnabled(applicationContext)
                 commandsResponse.body()?.commands.orEmpty().forEach { command ->
                     val decision = GuardRemoteCommandPolicy.evaluate(
                         command = command.command,
                         armed = settings.armed,
+                        hasLocationConsent = commandLocationConsent,
                         hasLocationPermission = locationAllowed,
                         locationEnabled = locationEnabled,
                     )

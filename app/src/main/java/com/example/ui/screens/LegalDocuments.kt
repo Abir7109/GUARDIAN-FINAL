@@ -48,7 +48,7 @@ object GuardianLegalDocuments {
                 ),
                 LegalSection(
                     "Location and emergency contacts",
-                    "Location sharing is opt-in and can be withdrawn. Save an emergency contact only with that person's consent. SMS delivery depends on networks and providers and is not guaranteed.",
+                    "Guard location sharing requires explicit acknowledgement before Guard can be armed. While Guard is armed, location updates every 3 minutes (and every 10 seconds for up to 5 minutes during an emergency) to Guardian and cannot be disabled until Guard is disarmed. Incident GPS remains optional. Withdrawing Guard consent after disarming clears stored Guard location data and drops queued location-bearing telemetry and SMS on the device. Save an emergency contact only with that person's consent. SMS delivery depends on networks and providers and is not guaranteed.",
                 ),
                 LegalSection(
                     "AI limitations",
@@ -93,7 +93,7 @@ object GuardianLegalDocuments {
                 ),
                 LegalSection(
                     "Only with consent",
-                    "Dashboard sync, cloud AI, location sharing, push notifications, and emergency-contact SMS are separate choices. When Guard location sharing is enabled, the latest point is sent while Guard is armed, not a continuous location trail.",
+                    "Guard location sharing requires explicit acknowledgement before arming and continues while Guard is armed until it is disarmed; it is not a continuous movement trail. Incident GPS, dashboard sync, cloud AI, push notifications, and emergency-contact SMS remain separate choices. When Guard location sharing is active, the latest point is sent while Guard is armed, not a continuous location trail.",
                 ),
                 LegalSection(
                     "AI and service providers",
@@ -109,7 +109,7 @@ object GuardianLegalDocuments {
                 ),
                 LegalSection(
                     "Your rights and controls",
-                    "You can review or export your data, correct your profile, withdraw consent, revoke an emergency-contact share, and request account deletion. We may need to verify your identity before acting on a request.",
+                    "You can review or export your data, correct your profile, withdraw consent, revoke an emergency-contact share, and request account deletion. Guard location-sharing consent can be withdrawn after Guard is disarmed; revoking server consent also clears stored Guard location fields and queued location commands. We may need to verify your identity before acting on a request.",
                 ),
                 LegalSection(
                     "Security and children",

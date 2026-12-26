@@ -24,6 +24,7 @@ import com.example.guard.GuardCoroutines
 import com.example.guard.GuardEventLogger
 import com.example.guard.GuardForegroundStarter
 import com.example.guard.GuardLocationAlertController
+import com.example.guard.GuardLocationConsent
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardLocationUploader
 import com.example.guard.GuardNotificationHelper
@@ -210,6 +211,7 @@ class GuardProtectionService : Service() {
         while (true) {
             try {
                 if (settings.armed &&
+                    GuardLocationConsent.isGranted(this) &&
                     GuardLocationHelper.hasLocationPermission(this) &&
                     GuardLocationHelper.isLocationEnabled(this)
                 ) {

@@ -33,6 +33,7 @@ class GuardWatchdogTest {
         GuardController.setArmed(false)
         GuardController.setProtectionRunning(false)
         GuardRuntimeStore(app).clearAlarm()
+        shadowOf(app).clearStartedServices()
         Unit
     }
 
@@ -58,6 +59,7 @@ class GuardWatchdogTest {
         app.guardPreferencesRepository.setAutoStart(true)
         app.guardPreferencesRepository.setArmed(true)
 
+        shadowOf(app).clearStartedServices()
         assertFalse(GuardWatchdog.tick(app, "test"))
         assertNull(shadowOf(app).nextStartedService)
     }
@@ -69,6 +71,7 @@ class GuardWatchdogTest {
         app.guardPreferencesRepository.setAutoStart(false)
         app.guardPreferencesRepository.setArmed(true)
 
+        shadowOf(app).clearStartedServices()
         assertFalse(GuardWatchdog.tick(app, "test"))
         assertNull(shadowOf(app).nextStartedService)
     }

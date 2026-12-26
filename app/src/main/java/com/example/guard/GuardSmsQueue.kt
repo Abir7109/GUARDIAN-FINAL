@@ -108,6 +108,20 @@ class GuardSmsQueue(context: Context) {
         }
     }
 
+    fun purgeLocation() {
+        synchronized(LOCK) {
+            val array = readArray()
+            val remaining = JSONArray()
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                if (!item.optString("message").contains("maps.google.com/?q=")) {
+                    remaining.put(item)
+                }
+            }
+            if (remaining.length() != array.length()) save(remaining)
+        }
+    }
+
     fun count(): Int = pending().size
 
     private fun readArray(): JSONArray = runCatching {

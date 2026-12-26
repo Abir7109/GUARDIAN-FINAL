@@ -16,12 +16,17 @@ object GuardRemoteCommandPolicy {
     fun evaluate(
         command: String,
         armed: Boolean,
+        hasLocationConsent: Boolean,
         hasLocationPermission: Boolean,
         locationEnabled: Boolean,
     ): Decision = when (command) {
         "request_checkin" -> Decision(Action.CHECKIN)
         "request_location_ping" -> when {
             !armed -> Decision(Action.REJECT, "Guard is not armed; location ping rejected")
+            !hasLocationConsent -> Decision(
+                Action.REJECT,
+                "Location sharing consent is missing; location ping rejected",
+            )
             !hasLocationPermission -> Decision(
                 Action.REJECT,
                 "Location permission is missing; location ping rejected",

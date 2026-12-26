@@ -103,7 +103,8 @@ fun GuardHomeSection(
                 when (result) {
                     GuardArmResult.NEEDS_SETUP,
                     GuardArmResult.NEEDS_PERMISSIONS,
-                    GuardArmResult.NEEDS_SECURE_LOCK -> onOpenSetup()
+                    GuardArmResult.NEEDS_SECURE_LOCK,
+                    GuardArmResult.NEEDS_CONSENT -> onOpenSetup()
                     GuardArmResult.NEEDS_LOCATION_SERVICES -> showLocationDialog = true
                     GuardArmResult.SERVICE_FAILED -> onOpenGuard()
                     GuardArmResult.ARMED -> Unit

@@ -14,6 +14,7 @@ from app.schemas.dto import (
     UserProfileUpdate,
 )
 from app.services.audit import record_audit
+from app.services.guard_devices import revoke_guard_location_access
 
 router = APIRouter(tags=["Users & Devices"])
 
@@ -55,6 +56,8 @@ def update_me(
         p.district = body.district
     if body.consent_location_capture is not None:
         p.consent_location_capture = body.consent_location_capture
+        if body.consent_location_capture is False:
+            revoke_guard_location_access(db, user.id)
     if body.consent_ai_processing is not None:
         p.consent_ai_processing = body.consent_ai_processing
     if body.notify_push is not None:

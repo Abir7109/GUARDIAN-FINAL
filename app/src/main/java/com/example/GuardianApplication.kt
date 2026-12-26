@@ -9,6 +9,7 @@ import com.example.guard.GuardAutoRestore
 import com.example.guard.GuardController
 import com.example.guard.GuardCoroutines
 import com.example.guard.GuardDeviceLogWorker
+import com.example.guard.GuardLocationConsent
 import com.example.guard.GuardNotificationRecovery
 import com.example.guard.GuardPermissions
 import com.example.guard.GuardPreferencesRepository
@@ -106,6 +107,15 @@ class GuardianApplication : Application() {
                         "Emergency contact restore failed: ${it.javaClass.simpleName}",
                     )
                 }
+        }
+        appScope.launch {
+            runCatching {
+                if (GuardLocationConsent.isGranted(this@GuardianApplication)) {
+                    GuardLocationConsent.syncIfNeeded(this@GuardianApplication)
+                } else {
+                    GuardLocationConsent.purgeLocalLocation(this@GuardianApplication)
+                }
+            }
         }
         appScope.launch {
             preferencesRepository.migrateLegacySecrets()

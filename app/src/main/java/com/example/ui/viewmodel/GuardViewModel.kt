@@ -10,6 +10,7 @@ import com.example.data.repository.EmergencyContactSaveResult
 import com.example.guard.GuardConstants
 import com.example.guard.GuardController
 import com.example.guard.GuardEventLogger
+import com.example.guard.GuardLocationConsent
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardLockdownController
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -37,6 +39,7 @@ enum class GuardArmResult {
     NEEDS_PERMISSIONS,
     NEEDS_LOCATION_SERVICES,
     NEEDS_SECURE_LOCK,
+    NEEDS_CONSENT,
     SERVICE_FAILED,
 }
 
@@ -59,6 +62,10 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
         SharingStarted.WhileSubscribed(5_000),
         GuardSettings(),
     )
+
+    val locationConsent: StateFlow<Boolean> = appRepository.prefsFlow
+        .map { it.hasGuardLocationConsent }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val events: StateFlow<List<GuardEventEntity>> = eventDao.observeRecent(100).stateIn(
         viewModelScope,
@@ -175,11 +182,25 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
 
     fun decryptContactPhone(encrypted: String): String = KeystoreCryptoManager.decrypt(encrypted)
 
+    fun setLocationConsent(granted: Boolean, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = GuardLocationConsent.setGranted(app, granted)
+            _message.value = when {
+                ok && granted -> "Location-sharing consent saved"
+                ok -> "Location-sharing consent withdrawn"
+                !granted -> "Disarm Guard before withdrawing location-sharing consent"
+                else -> "Sign in to manage location-sharing consent"
+            }
+            onResult(ok)
+        }
+    }
+
     fun completeSetup(onDone: () -> Unit) {
         viewModelScope.launch {
             val current = repository.snapshot()
             val perms = GuardPermissions.snapshot(app)
             val contact = appRepository.getPrimaryEmergencyContact()
+            val consent = GuardLocationConsent.isGranted(app)
             _permissions.value = perms
             when {
                 !current.hasPin -> {
@@ -187,6 +208,9 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 contact == null || !contact.emergencyConsent -> {
                     _message.value = "Add a consented emergency contact before finishing setup"
+                }
+                !consent -> {
+                    _message.value = "Confirm location-sharing consent before finishing setup"
                 }
                 !perms.coreReady -> {
                     _message.value = "Grant all access before finishing setup. If Android denies SMS, allow restricted settings in App info."
@@ -227,6 +251,11 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
             if (!current.setupComplete || !current.hasPin) {
                 _message.value = "Complete Guard setup before turning it on"
                 onResult(GuardArmResult.NEEDS_SETUP)
+                return@launch
+            }
+            if (!GuardLocationConsent.isGranted(app)) {
+                _message.value = "Confirm location-sharing consent in Guard setup before arming"
+                onResult(GuardArmResult.NEEDS_CONSENT)
                 return@launch
             }
             if (!perms.coreReady) {

@@ -422,3 +422,28 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `e434a5b71756997dacdd38bc288143576b55600389dd77630db28e2842c562ce`, hosted at
   `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.3.apk`; older
   `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.
+
+## Release 1.6.4 Guard location consent
+
+- Android `1.6.4` (`versionCode 13`) makes Guard location sharing an explicit,
+  informed consent:
+  - Arming requires acknowledgement of the location-sharing disclosure in the
+    app; consent is stored per account and synchronized with the backend.
+  - While armed, routine 3-minute and emergency 10-second location updates are
+    mandatory and location sharing cannot be withdrawn until Guard is disarmed.
+  - Withdrawal clears local Guard-event, telemetry-queue, and queued
+    location-bearing SMS data; the backend clears device/event coordinates,
+    forces `location_sharing = false`, and cancels pending or delivered location
+    pings.
+- Backend coverage: `403` on location upload without consent, `409` on
+  admin-created location pings without consent, and owner ownership checks
+  remain in force. Android also gates sensor, trigger, emergency, startup
+  cleanup, telemetry, and trigger-late-reply location paths.
+- Unit coverage: backend 48 tests; Android 74 tests plus `lintVitalRelease` and
+  signed release assembly.
+- Migration `016_seed_app_release_164` activates `1.6.4` with
+  `min_supported_version_code = 13`, forcing every older build to update.
+- The release APK is 51,741,909 bytes with SHA-256
+  `526051b6a767fae0a8ac39f453881906b0510eca03625eb1dbd7a8059931c4ad`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.4.apk`; older
+  `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.

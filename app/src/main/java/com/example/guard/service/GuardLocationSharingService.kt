@@ -19,6 +19,7 @@ import com.example.guard.GuardContactAlerter
 import com.example.guard.GuardCoroutines
 import com.example.guard.GuardEventLogger
 import com.example.guard.GuardForegroundStarter
+import com.example.guard.GuardLocationConsent
 import com.example.guard.GuardLocationHelper
 import com.example.guard.GuardLocationUploader
 import com.example.guard.GuardNotificationHelper
@@ -88,6 +89,11 @@ class GuardLocationSharingService : Service() {
         var iteration = 0
         var smsUpdates = 0
         while (scope.isActive) {
+            if (!GuardLocationConsent.isGranted(this)) {
+                Log.w(TAG, "Location sharing consent is missing; stopping emergency sharing")
+                stopSelf()
+                return
+            }
             val location = GuardLocationHelper.getCurrentLocation(this)
             if (location != null) {
                 val uploaded = GuardLocationUploader.upload(this, location, "emergency")

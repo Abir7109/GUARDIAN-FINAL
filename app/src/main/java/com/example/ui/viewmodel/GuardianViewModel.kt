@@ -24,6 +24,7 @@ import com.example.domain.PdfReportExporter
 import com.example.guard.AdminInboxSeenStore
 import com.example.guard.AdminNotificationDeleteStore
 import com.example.guard.GuardActivityReporter
+import com.example.guard.GuardLocationConsent
 import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardPushTokenRegistrar
 import com.example.guard.GuardTelemetryWorker
@@ -486,7 +487,19 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     fun updatePrivacyPrefs(locationConsent: Boolean, aiConsent: Boolean, notifySync: Boolean) {
         viewModelScope.launch {
-            repo.prefsRepo.updatePrivacy(locationConsent, aiConsent, notifySync)
+            val ok = GuardLocationConsent.updatePrivacy(
+                getApplication(),
+                locationConsent,
+                aiConsent,
+                notifySync,
+            )
+            if (!ok) {
+                _statusBanner.value = if (!locationConsent) {
+                    "Disarm Guard before withdrawing location-sharing consent."
+                } else {
+                    "Sign in before granting location-sharing consent."
+                }
+            }
         }
     }
 

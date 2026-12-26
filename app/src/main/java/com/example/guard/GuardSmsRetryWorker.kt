@@ -16,6 +16,9 @@ class GuardSmsRetryWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val queue = GuardSmsQueue(applicationContext)
+        if (!GuardLocationConsent.isGranted(applicationContext)) {
+            queue.purgeLocation()
+        }
         val pending = queue.pending()
         if (pending.isEmpty()) return Result.success()
 

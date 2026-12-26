@@ -8,15 +8,16 @@ import android.util.Log
 object GuardLockdownController {
     private const val TAG = "GuardLockdown"
 
-    fun engage(
+    suspend fun engage(
         context: Context,
         source: GuardTriggerSource,
         sender: String?,
         location: Location?,
     ) {
         val appContext = context.applicationContext
+        val safeLocation = location.takeIf { GuardLocationConsent.isGranted(appContext) }
         GuardRuntimeStore(appContext).startAlarm(source, sender)
-        GuardNotificationHelper.showAlarmNotification(appContext, source, sender, location)
+        GuardNotificationHelper.showAlarmNotification(appContext, source, sender, safeLocation)
         val sirenStarted = GuardServiceController.startSiren(appContext, source)
         if (!sirenStarted) {
             GuardEventLogger.logAsync(
@@ -24,7 +25,7 @@ object GuardLockdownController {
                 GuardEventLogger.Types.PERMISSION_MISSING,
                 "Siren service could not start; alarm notification remains active",
                 actorRole = source.label,
-                location = location,
+                location = safeLocation,
             )
             GuardRemoteLogger.logError(
                 appContext,
@@ -33,14 +34,14 @@ object GuardLockdownController {
                 mapOf("source" to source.label),
             )
         }
-        GuardEmergencyLauncher.launch(appContext, source, sender, location)
+        GuardEmergencyLauncher.launch(appContext, source, sender, safeLocation)
         val accessibilityReady = GuardPermissions.isAccessibilityServiceEnabled(appContext)
         GuardEventLogger.logAsync(
             appContext,
             GuardEventLogger.Types.TRIGGER,
             "Lockdown engaged for ${source.label}",
             actorRole = source.label,
-            location = location,
+            location = safeLocation,
         )
         if (!accessibilityReady) {
             GuardEventLogger.logAsync(
@@ -59,7 +60,7 @@ object GuardLockdownController {
                 "accessibility" to accessibilityReady.toString(),
                 "device_admin" to GuardDeviceAdmin.isActive(appContext).toString(),
                 "secure_lock" to GuardDeviceAdmin.hasSecureLock(appContext).toString(),
-                "has_location" to (location != null).toString(),
+                "has_location" to (safeLocation != null).toString(),
             ),
         )
         runCatching {
@@ -68,8 +69,8 @@ object GuardLockdownController {
                 severity = "critical",
                 source = source.label,
                 note = "Guard alarm and best-effort lockdown engaged",
-                latitude = location?.latitude,
-                longitude = location?.longitude,
+                latitude = safeLocation?.latitude,
+                longitude = safeLocation?.longitude,
                 metadata = mapOf(
                     "accessibility" to accessibilityReady.toString(),
                     "device_admin" to GuardDeviceAdmin.isActive(appContext).toString(),

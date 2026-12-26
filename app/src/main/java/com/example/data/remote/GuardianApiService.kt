@@ -25,6 +25,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
 import retrofit2.http.Multipart
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
@@ -142,6 +143,11 @@ data class EmergencyContactRes(
     @Json(name = "is_verified") val isVerified: Boolean = false,
     @Json(name = "notify_sms_consent") val notifySmsConsent: Boolean = false,
     @Json(name = "created_at") val createdAt: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class UserProfileUpdateReq(
+    @Json(name = "consent_location_capture") val consentLocationCapture: Boolean,
 )
 
 @JsonClass(generateAdapter = true)
@@ -629,6 +635,12 @@ interface GuardianApiService {
 
     @GET("api/v1/resources")
     suspend fun getResources(): Response<List<Map<String, Any>>>
+
+    @PATCH("api/v1/users/me")
+    suspend fun updateUserProfile(
+        @Header("Authorization") bearer: String,
+        @Body req: UserProfileUpdateReq,
+    ): Response<Map<String, Any>>
 
     @POST("api/v1/guard/devices/heartbeat")
     suspend fun sendGuardHeartbeat(

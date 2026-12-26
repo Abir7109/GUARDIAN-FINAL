@@ -17,11 +17,16 @@ class GuardShutdownReceiver : BroadcastReceiver() {
                 val app = context.applicationContext as? GuardianApplication ?: return@launch
                 val settings = app.guardPreferencesRepository.snapshot()
                 if (settings.armed) {
+                    val location = if (GuardLocationConsent.isGranted(context)) {
+                        GuardLocationHelper.getLastKnownLocation(context)
+                    } else {
+                        null
+                    }
                     GuardEventLogger.log(
                         context,
                         GuardEventLogger.Types.SHUTDOWN,
                         "Device shutting down while Guard was armed",
-                        location = GuardLocationHelper.getLastKnownLocation(context),
+                        location = location,
                     )
                 }
             } catch (e: Exception) {

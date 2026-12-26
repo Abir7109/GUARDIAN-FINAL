@@ -35,10 +35,18 @@ data class UserSessionPrefs(
     val deviceImeiEncrypted: String = "",
     val deviceImeiLast4: String = "",
     val consentLocation: Boolean = false,
+    val consentLocationOwner: String = "",
+    val consentLocationSynced: Boolean = true,
     val consentAi: Boolean = true,
     val notifySync: Boolean = true,
     val lastSyncMillis: Long = 0L,
-)
+) {
+    val hasGuardLocationConsent: Boolean
+        get() = isLoggedIn &&
+            consentLocation &&
+            consentLocationOwner.isNotBlank() &&
+            consentLocationOwner.equals(email.trim(), ignoreCase = true)
+}
 
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
@@ -55,6 +63,8 @@ class UserPreferencesRepository(private val context: Context) {
         val DEVICE_IMEI_ENC = stringPreferencesKey("device_imei_enc")
         val DEVICE_IMEI_LAST4 = stringPreferencesKey("device_imei_last4")
         val CONSENT_LOCATION = booleanPreferencesKey("consent_location")
+        val CONSENT_LOCATION_OWNER = stringPreferencesKey("consent_location_owner")
+        val CONSENT_LOCATION_SYNCED = booleanPreferencesKey("consent_location_synced")
         val CONSENT_AI = booleanPreferencesKey("consent_ai")
         val NOTIFY_SYNC = booleanPreferencesKey("notify_sync")
         val LAST_SYNC_MILLIS = longPreferencesKey("last_sync_millis")
@@ -75,6 +85,8 @@ class UserPreferencesRepository(private val context: Context) {
             deviceImeiEncrypted = p[Keys.DEVICE_IMEI_ENC] ?: "",
             deviceImeiLast4 = p[Keys.DEVICE_IMEI_LAST4] ?: "",
             consentLocation = p[Keys.CONSENT_LOCATION] ?: false,
+            consentLocationOwner = p[Keys.CONSENT_LOCATION_OWNER] ?: "",
+            consentLocationSynced = p[Keys.CONSENT_LOCATION_SYNCED] ?: true,
             consentAi = p[Keys.CONSENT_AI] ?: true,
             notifySync = p[Keys.NOTIFY_SYNC] ?: true,
             lastSyncMillis = p[Keys.LAST_SYNC_MILLIS] ?: 0L,
@@ -161,6 +173,17 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.CONSENT_AI] = aiConsent
             it[Keys.NOTIFY_SYNC] = notifySync
         }
+    }
+
+    suspend fun setLocationConsentOwner(owner: String, synced: Boolean) {
+        context.dataStore.edit {
+            it[Keys.CONSENT_LOCATION_OWNER] = owner.trim()
+            it[Keys.CONSENT_LOCATION_SYNCED] = synced
+        }
+    }
+
+    suspend fun markLocationConsentSynced(synced: Boolean) {
+        context.dataStore.edit { it[Keys.CONSENT_LOCATION_SYNCED] = synced }
     }
 
     suspend fun setLastSync(millis: Long) {

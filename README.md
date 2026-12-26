@@ -111,7 +111,7 @@ Guardian AI closes the gap:
 | **Retrieval** | Hybrid BM25 + 128-dimensional hashed embeddings + reciprocal-rank fusion over verified sources |
 | **Database** | SQLite for local development, PostgreSQL 16 + pgvector for production |
 | **Deployment** | Docker Compose, Render Blueprint, signed Android release APK |
-| **Current release** | `com.aistudio.guardianai.bdrxmk` v1.6.3 (versionCode 12) |
+| **Current release** | `com.aistudio.guardianai.bdrxmk` v1.6.4 (versionCode 13) |
 
 ---
 
@@ -584,11 +584,11 @@ Follow the OEM guidance for Xiaomi/MIUI, Oppo/ColorOS, vivo/Funtouch, and simila
 ### 4. Arm Guard
 
 1. Confirm the Guard status card says **Armed**.
-2. Keep location sharing on if you want the dashboard to receive a consent-based emergency location.
+2. Before arming, explicitly confirm the Guard location-sharing disclosure. While Guard is armed, location updates every 3 minutes (every 10 seconds for up to 5 minutes during an emergency) and cannot be disabled until Guard is disarmed.
 3. Test the alarm with the preview button before relying on it.
 4. Verify that the emergency contact can receive an alert.
 
-> Guard does not silently share your location. Location sharing is a separate, explicit consent.
+> Guard cannot be armed without explicit location-sharing acknowledgement. The server also enforces the same consent flag. Withdrawal is available in Profile only after disarming Guard, and it strips queued Guard coordinates and location-bearing retry SMS on the device.
 
 ### 5. Trigger and respond
 
@@ -1018,7 +1018,7 @@ Guardian AI is built for a hackathon evaluation and for real response work, so s
 | **Encryption at rest** | Android Keystore AES-256-GCM for IMEI, contact phones, and tokens; server-side Fernet for IMEI, contact phones, and incident coordinates; bcrypt (12 rounds) for passwords |
 | **Authentication** | JWT access tokens (60 min) and refresh tokens (14 days); Android tokens encrypted in DataStore; dashboard tokens held in `sessionStorage` and cleared when the tab closes |
 | **Authorization** | Server-side RBAC (`admin`, `reviewer`, `user`); admin-only lockdown, siren, and location-ping commands; reason required and audited |
-| **Consent gates** | Location sharing off by default; emergency contact needs explicit consent; AI processing and notifications are user-controlled |
+| **Consent gates** | Guard location requires explicit acknowledgement before arming and cannot be disabled while armed; incident GPS, emergency contact, AI processing, and notifications are user-controlled |
 | **Data minimization** | Masked contacts and IMEI last-4 in lists; AI interaction ledger stores metadata only; 24-hour photo links, 72-hour emergency links, 14-day logs |
 | **AI privacy** | IMEI, Bangladesh phone numbers, and precise coordinates are redacted before external LLM calls; sensitive payloads do not fall back to a second provider unless explicitly allowed |
 | **Application hardening** | Pydantic validation, CORS allowlist, rate limiting on auth and AI endpoints, production config validation, fail-closed encryption, secrets excluded from Git |
@@ -1181,7 +1181,7 @@ Core reporting, the Guard alarm, the first-response card, the draft GD, and the 
 
 ### Does it share my location?
 
-Only with explicit consent. Location sharing is a separate choice. The dashboard shows the latest emergency point, not a continuous movement history.
+Only with explicit acknowledgement before arming Guard. While Guard is armed, location updates every 3 minutes (every 10 seconds for up to 5 minutes during an emergency) and can only be stopped by disarming Guard. The dashboard shows the latest point, not a continuous movement history.
 
 ### Can I use it outside Bangladesh?
 
@@ -1247,7 +1247,7 @@ We may suspend or terminate access for violations, security risk, or abuse.
 
 ### 5. Location, emergency contacts, and SMS
 
-- Location sharing is opt-in. The map shows the latest consent-based point, not a continuous trail.
+- Guard location sharing requires explicit acknowledgement before arming and cannot be disabled while Guard remains armed; disarm Guard to withdraw it. Incident GPS is optional. The map shows the latest consent-based point, not a continuous trail.
 - Emergency-contact SMS is sent only when a primary contact has been saved with consent, a backend-AI draft exists, and the configured safety gates allow it. The contact receives a link to a draft case file that expires (default 72 hours).
 - SMS delivery depends on the carrier, the TextBee gateway, and network conditions. We do not guarantee delivery, timing, or receipt.
 - You are responsible for obtaining the emergency contact's consent and for removing them if they withdraw it.
@@ -1313,7 +1313,7 @@ Open an issue at [github.com/Abir7109/GUARDIAN-FINAL/issues](https://github.com/
 - **We do not sell, rent, trade, or use your data for advertising.**
 - **We do not use your personal data to train our own models.**
 - **We do not use Guardian AI for stalking, surveillance, harassment, or any unlawful purpose.**
-- Location and emergency-contact sharing are consent-based and revocable.
+- Guard location and emergency-contact sharing require consent; Guard location withdrawal requires disarming Guard first. Incident GPS remains optional.
 - We minimize what leaves the device and mask identifiers before AI calls.
 - Guardian AI is designed to help a device owner respond to a theft, not to monitor people.
 
@@ -1322,7 +1322,7 @@ Open an issue at [github.com/Abir7109/GUARDIAN-FINAL/issues](https://github.com/
 | Category | Examples | Why we need it | How it is handled |
 |---|---|---|---|
 | **Account and profile** | Email, optional phone, password hash, full name, language, district, role | Create and secure the account, localize the app, enforce roles | Passwords stored only as bcrypt hashes (12 rounds); never in plaintext |
-| **Consent and preferences** | Location capture, AI processing, push, sync alerts | Honor your choices | Editable in profile/settings; consent can be withdrawn |
+| **Consent and preferences** | Guard location consent, incident GPS, AI processing, push, sync alerts | Honor your choices | Editable in profile/settings; Guard location withdrawal requires disarming Guard first |
 | **Incidents and case files** | Category, title, description, occurred time, status, timeline events, AI summary, review notes, draft GD, missing fields | Document the incident and prepare the response dossier | Draft-only watermark; no official filing |
 | **Device vault** | Brand, model, OS, IMEI, last 4 digits, SIM operator | Identify the device and prepare GD/IMEI guidance | IMEI encrypted with Fernet server-side and Android Keystore on-device; masked in UI |
 | **Evidence** | File name, MIME type, SHA-256, notes, OCR result | Support the incident record | Photo Picker; photos stay on-device unless you explicitly sync |
@@ -1421,7 +1421,7 @@ We maintain layered controls:
 - **Token security:** JWT access tokens (60 minutes) and refresh tokens (14 days); Android tokens encrypted in DataStore; dashboard tokens in `sessionStorage`.
 - **Field encryption:** Fernet encryption for IMEI, trusted-contact phone numbers, and incident coordinates; Android Keystore AES-256-GCM for on-device IMEI, contact phones, and tokens.
 - **Access control:** server-side RBAC, admin-only lockdown/siren/location-ping commands, required reasons, masked contact numbers, and audited reveals.
-- **Consent controls:** location sharing off by default; emergency-contact consent and SMS consent; AI-processing consent; revocable contact shares.
+- **Consent controls:** Guard location requires explicit acknowledgement before arming and cannot be withdrawn while armed; incident GPS, emergency-contact consent/SMS consent, AI-processing consent, and revocable contact shares remain separate choices.
 - **AI privacy:** PII redaction before external calls, a sensitive-payload fallback guard, output safety checks, and a deterministic fallback.
 - **Minimization and expiry:** metadata-only AI ledger, 24-hour photo links, 72-hour emergency links, 14-day logs, and short-lived caches.
 - **Application hardening:** Pydantic validation, CORS allowlist, rate limiting on auth and AI endpoints, production configuration validation, fail-closed encryption, and secrets excluded from Git.
@@ -1437,7 +1437,7 @@ Depending on your jurisdiction, you may have the right to:
 - **Access and export** your data. The API exposes `GET /users/me/export` for account, device, and incident data.
 - **Correct** your profile through the app or `PATCH /users/me`.
 - **Delete** your account through `DELETE /users/me` (soft delete) or by contacting us for administrator purge.
-- **Withdraw consent** for location, AI processing, notifications, or emergency-contact sharing.
+- **Withdraw consent** for Guard location after disarming Guard, and for incident GPS, AI processing, notifications, or emergency-contact sharing.
 - **Revoke** a contact share at any time.
 - **Object to or restrict** certain processing.
 - **Port** your data using the export.

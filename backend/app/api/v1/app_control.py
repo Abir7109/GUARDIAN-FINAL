@@ -20,6 +20,7 @@ from app.schemas.dto import (
     PushTokenRequest,
 )
 from app.services.audit import record_audit
+from app.services.guard_devices import get_or_register_owned_guard_device
 
 router = APIRouter(tags=["App control"])
 
@@ -57,40 +58,6 @@ def _as_utc(value: datetime | None) -> datetime | None:
 def _iso(value: datetime | None) -> str | None:
     aware = _as_utc(value)
     return aware.isoformat() if aware else None
-
-
-def _claim_device(db: Session, user: User, fingerprint: str) -> GuardDevice:
-    device = (
-        db.query(GuardDevice)
-        .filter(GuardDevice.device_fingerprint == fingerprint)
-        .first()
-    )
-    if device is None:
-        device = GuardDevice(
-            user_id=user.id,
-            device_fingerprint=fingerprint,
-            label="Android device",
-            last_seen_at=_utcnow(),
-        )
-        db.add(device)
-        db.flush()
-        return device
-    if device.user_id != user.id:
-        prior_user_id = device.user_id
-        device.user_id = user.id
-        record_audit(
-            db,
-            actor_user_id=user.id,
-            actor_role=user.role,
-            action="guard.device_reclaimed",
-            resource_type="guard_device",
-            resource_id=device.id,
-            details={
-                "device_fingerprint": device.device_fingerprint,
-                "previous_user_id": prior_user_id,
-            },
-        )
-    return device
 
 
 def _public_config(db: Session) -> dict[str, object]:
@@ -163,7 +130,13 @@ def register_push_token(
 ):
     fingerprint = body.device_fingerprint.strip()
     token = body.fcm_token.strip()
-    device = _claim_device(db, user, fingerprint)
+    device = get_or_register_owned_guard_device(
+        db,
+        user,
+        fingerprint,
+        label="Android device",
+        last_seen_at=_utcnow(),
+    )
     db.query(GuardDevice).filter(
         GuardDevice.fcm_token == token,
         GuardDevice.id != device.id,

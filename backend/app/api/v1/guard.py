@@ -37,7 +37,12 @@ from app.schemas.dto import (
     GuardHeartbeatRequest,
     GuardLocationPingRequest,
 )
-from app.services.audit import record_audit
+from app.services.guard_devices import (
+    clear_guard_device_location,
+    get_or_register_owned_guard_device,
+    get_owned_guard_device,
+    has_location_consent,
+)
 
 router = APIRouter(prefix="/guard", tags=["Guard Device Telemetry"])
 
@@ -91,65 +96,20 @@ def _apply_location(
     device.last_location_source = source
 
 
-def _claim_device_for_user(db: Session, device: GuardDevice, user: User) -> None:
-    """Move a device fingerprint to the authenticated caller.
-
-    A re-installed app or a re-registered account presents the same hardware
-    fingerprint. Instead of permanently locking the device to whichever account
-    registered it first (409/403 for the real owner), ownership follows the
-    currently signed-in account; every transfer is audit-logged.
-    """
-    if device.user_id == user.id:
-        return
-    prior_user_id = device.user_id
-    device.user_id = user.id
-    record_audit(
-        db,
-        actor_user_id=user.id,
-        actor_role=user.role,
-        action="guard.device_reclaimed",
-        resource_type="guard_device",
-        resource_id=device.id,
-        details={
-            "device_fingerprint": device.device_fingerprint,
-            "previous_user_id": prior_user_id,
-        },
-    )
-
-
 def _device_for_user(db: Session, user: User, fingerprint: str) -> GuardDevice:
-    device = (
-        db.query(GuardDevice)
-        .filter(GuardDevice.device_fingerprint == fingerprint)
-        .first()
-    )
-    if not device:
-        raise HTTPException(status_code=404, detail="Guard device is not registered")
-    _claim_device_for_user(db, device, user)
-    return device
+    return get_owned_guard_device(db, user, fingerprint)
 
 
 def _device_for_user_or_register(db: Session, user: User, fingerprint: str) -> GuardDevice:
-    device = (
-        db.query(GuardDevice)
-        .filter(GuardDevice.device_fingerprint == fingerprint)
-        .first()
-    )
-    if device:
-        _claim_device_for_user(db, device, user)
-        return device
-
-    device = GuardDevice(
-        user_id=user.id,
-        device_fingerprint=fingerprint,
+    return get_or_register_owned_guard_device(
+        db,
+        user,
+        fingerprint,
         label="Android device",
         armed=True,
         protection_service_running=True,
         last_seen_at=_utcnow(),
     )
-    db.add(device)
-    db.flush()
-    return device
 
 
 @router.post("/devices/heartbeat")
@@ -159,21 +119,9 @@ def guard_heartbeat(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    device = (
-        db.query(GuardDevice)
-        .filter(GuardDevice.device_fingerprint == body.device_fingerprint)
-        .first()
-    )
     now = _utcnow()
-    if device:
-        _claim_device_for_user(db, device, user)
-
-    if not device:
-        device = GuardDevice(
-            user_id=user.id,
-            device_fingerprint=body.device_fingerprint,
-        )
-        db.add(device)
+    device = _device_for_user_or_register(db, user, body.device_fingerprint)
+    consent = has_location_consent(db, user.id)
 
     device.label = body.label
     device.manufacturer = body.manufacturer
@@ -193,7 +141,10 @@ def guard_heartbeat(
     device.sim_state = body.sim_state
     device.battery_percent = body.battery_percent
     device.network_type = body.network_type
-    device.location_sharing = body.location_sharing
+    if consent:
+        device.location_sharing = body.location_sharing
+    else:
+        clear_guard_device_location(device)
     device.last_ip = request.client.host if request.client else None
     device.last_seen_at = now
     device.last_heartbeat_at = now
@@ -204,7 +155,7 @@ def guard_heartbeat(
         "status": "lockdown_active" if device.lockdown_active else "online",
         "server_time": now.isoformat(),
         "monitoring_only": True,
-        "remote_privileged_actions_require_local_pin": True,
+        "remote_privileged_actions_require_local_pin": False,
         "defense": {
             "power_menu_guard": device.accessibility_enabled,
             "volume_key_shield": device.accessibility_enabled,
@@ -220,6 +171,11 @@ def upload_guard_location(
     db: Session = Depends(get_db),
 ):
     device = _device_for_user_or_register(db, user, body.device_fingerprint)
+    if not has_location_consent(db, user.id):
+        raise HTTPException(
+            status_code=403,
+            detail="Location sharing consent is required",
+        )
     if body.source == "routine" and not device.armed:
         raise HTTPException(
             status_code=409,
@@ -253,6 +209,7 @@ def ingest_guard_events(
     db: Session = Depends(get_db),
 ):
     device = _device_for_user(db, user, body.device_fingerprint)
+    consent = has_location_consent(db, user.id)
     accepted: list[str] = []
     deduplicated: list[str] = []
     latest_coords: tuple[float, float, str] | None = None
@@ -286,14 +243,14 @@ def ingest_guard_events(
                 severity=event.severity,
                 source=event.source,
                 note=event.note,
-                latitude=event.latitude,
-                longitude=event.longitude,
+                latitude=event.latitude if consent else None,
+                longitude=event.longitude if consent else None,
                 metadata_json=event.metadata,
                 occurred_at=event.occurred_at or _utcnow(),
             )
         )
         accepted.append(event.client_event_id)
-        if event.latitude is not None and event.longitude is not None:
+        if consent and event.latitude is not None and event.longitude is not None:
             latest_coords = (event.latitude, event.longitude, "event")
 
     now = _utcnow()
@@ -374,7 +331,11 @@ def acknowledge_guard_command(
     if not command or command.user_id != user.id:
         raise HTTPException(status_code=404, detail="Guard command not found")
     device = db.get(GuardDevice, command.device_id)
-    if not device or device.device_fingerprint != body.device_fingerprint:
+    if (
+        not device
+        or device.user_id != user.id
+        or device.device_fingerprint != body.device_fingerprint.strip()
+    ):
         raise HTTPException(status_code=403, detail="Command does not belong to this device")
 
     if command.status not in {"pending", "delivered"}:

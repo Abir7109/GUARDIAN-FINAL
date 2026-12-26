@@ -19,7 +19,7 @@ Client token handling:
 - Android: access/refresh tokens are encrypted with an Android Keystore AES-256-GCM key before being written to DataStore, and legacy plaintext values are migrated on startup. An OkHttp `Authenticator` transparently refreshes on `401`. If the Keystore is unavailable, token storage fails closed (no plaintext fallback).
 
 ## 3. Users, Devices & Privacy (`/api/v1/users`)
-- `GET /api/v1/users/me` / `PATCH /api/v1/users/me` — Retrieve/update profile, language (`en`/`bn`), `consent_location_capture`, `consent_ai_processing`, and sync preferences.
+- `GET /api/v1/users/me` / `PATCH /api/v1/users/me` — Retrieve/update profile, language (`en`/`bn`), `consent_location_capture`, `consent_ai_processing`, and sync preferences. Setting `consent_location_capture=false` revokes Guard location access, clears stored device/event coordinates, and cancels pending or delivered location-ping commands.
 - `GET /api/v1/users/me/export` — Export user devices (`imei_last4` only) and incidents JSON.
 - `DELETE /api/v1/users/me` — Soft-delete authenticated user account.
 - `GET /api/v1/devices` / `POST /api/v1/devices` — Manage registered devices (`imei` encrypted server-side via Fernet; responses mask raw IMEI).
@@ -53,9 +53,9 @@ All AI endpoints require `consent_ai_processing = true` on the account (or, for 
 - `POST /api/v1/ai/ml/predict-context` — Executes `LinearSVC` activity classifier (`561` features) + `OneClassSVM` anomaly detection + top permutation importance XAI signals. If `incident_id` is supplied, ownership and non-deletion are verified.
 
 ## 7. Guard Telemetry (`/api/v1/guard`)
-- `POST /api/v1/guard/devices/heartbeat` — Device telemetry upsert (armed, lockdown, capabilities, battery, network, `location_sharing`). Updates `last_seen_at`.
-- `POST /api/v1/guard/location` — Upload a single latest location ping (`latitude`, `longitude`, `accuracy_meters`, `source` in `routine`/`emergency`/`command`/`event`). Only this endpoint sets `location_sharing = true`. `source=routine` is rejected with `409` unless the device is currently armed.
-- `POST /api/v1/guard/events` — Batch Guard event ingestion (202). `client_event_id` is idempotent **per device**. Events update the device's latest location when coordinates are present, but never set `location_sharing`.
+- `POST /api/v1/guard/devices/heartbeat` — Device telemetry upsert (armed, lockdown, capabilities, battery, network, `location_sharing`). Updates `last_seen_at`. Without `consent_location_capture`, `location_sharing` is forced false and latest coordinates are cleared.
+- `POST /api/v1/guard/location` — Upload a single latest location ping (`latitude`, `longitude`, `accuracy_meters`, `source` in `routine`/`emergency`/`command`/`event`). Only this endpoint sets `location_sharing = true`. Returns `403` without `consent_location_capture`; `source=routine` is rejected with `409` unless the device is currently armed. Ownership conflicts (`409`), unknown devices (`404`), and blank fingerprints (`400`) are unchanged.
+- `POST /api/v1/guard/events` — Batch Guard event ingestion (202). `client_event_id` is idempotent **per device**. Coordinates are stored and update the device's latest location only with `consent_location_capture`; otherwise they are stripped and never set `location_sharing`.
 - `GET /api/v1/guard/commands/pending` — Device polling for pending commands by `device_fingerprint`.
 - `POST /api/v1/guard/commands/{command_id}/ack` — Acknowledge command (`acknowledged`/`failed`, optional result/error).
 
@@ -71,11 +71,11 @@ Requires `role` in `{"reviewer", "admin"}` (`admin` required for user role updat
 
 ### Guard devices and live map
 - `GET /api/v1/admin/guard/devices` — Guard device telemetry with `armed`, `lockdown_active`, capabilities, `pending_commands`, and latest location (`last_latitude`, `last_longitude`, `last_location_accuracy`, `last_location_at`, `last_location_source`, `location_sharing`, `location_age_seconds`).
-- `GET /api/v1/admin/guard/live-map` — All devices with latest location plus `emergencies`: active Guard incidents linked to a device event in the last 30 minutes, deduplicated by incident, with decrypted event/device coordinates and `case_file_status`. Latest location only; no trail.
+- `GET /api/v1/admin/guard/live-map` — All devices with latest location plus `emergencies`: active Guard incidents linked to a device event in the last 30 minutes, deduplicated by incident, with decrypted event/device coordinates and `case_file_status`. Coordinates are exposed only when owner consent and `location_sharing` remain active. Latest location only; no trail.
 - `GET /api/v1/admin/guard/events` — Guard event timeline (`device_id`, `severity`, `limit` filters).
 
 ### Guard command center
-- `POST /api/v1/admin/guard/commands` — Queue `request_checkin` (reviewer or admin) or `request_location_ping` (admin only; 403 for reviewers). Requires `reason` (3–500 chars) and `expires_in_minutes` (1–1440, default 30). Reason is stored in `payload_json`, the audit log, and command history.
+- `POST /api/v1/admin/guard/commands` — Queue `request_checkin` (reviewer or admin) or `request_location_ping` (admin only; 403 for reviewers). Requires `reason` (3–500 chars) and `expires_in_minutes` (1–1440, default 30); location pings require the owner’s active `consent_location_capture` (`409` otherwise). Reason is stored in `payload_json`, the audit log, and command history.
 - `GET /api/v1/admin/guard/commands` — Command history with `device_id`, `status`, and `command` filters; includes reason, payload, requester, delivery/ack/expiry timestamps.
 - `POST /api/v1/admin/guard/commands/{command_id}/cancel` — Cancel a `pending` or `delivered` command (409 otherwise). Audited as `admin.guard_command_cancelled`.
 

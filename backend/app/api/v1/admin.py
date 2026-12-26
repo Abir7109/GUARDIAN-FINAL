@@ -88,6 +88,7 @@ from app.services.emergency_contact import (
     provider_status,
     reveal_phone,
 )
+from app.services.guard_devices import has_location_consent
 
 router = APIRouter(prefix="/admin", tags=["Administration & Reviewer"])
 rag_pipeline = HybridRAGPipeline()
@@ -2280,6 +2281,11 @@ def create_guard_command(
         raise HTTPException(
             status_code=403,
             detail="Only an admin can queue this command",
+        )
+    if body.command == "request_location_ping" and not has_location_consent(db, device.user_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Location sharing consent is required before requesting a location ping",
         )
 
     command = GuardCommand(

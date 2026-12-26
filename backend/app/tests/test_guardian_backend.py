@@ -30,7 +30,7 @@ from app.core.rate_limit import (  # noqa: E402
 )
 from app.core.ttl_cache import sentinel_brief_cache  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models.entities import GuardDevice  # noqa: E402
+from app.models.entities import GuardCommand, GuardDevice, GuardEvent  # noqa: E402
 from app.rag.pipeline import HybridRAGPipeline  # noqa: E402
 from app.services.seed import seed_initial_data  # noqa: E402
 
@@ -75,6 +75,20 @@ def client():
 
 def _auth_header(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+def _set_guard_location_consent(
+    client: TestClient,
+    headers: dict[str, str],
+    granted: bool = True,
+) -> None:
+    response = client.patch(
+        "/api/v1/users/me",
+        headers=headers,
+        json={"consent_location_capture": granted},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["consent_location_capture"] is granted
 
 
 def test_health_and_resources(client: TestClient):
@@ -354,6 +368,7 @@ def test_incident_agent_dossier_consent_and_guard_context(client: TestClient):
     )
     assert other_reg.status_code == 201, other_reg.text
     other_token = other_reg.json()["access_token"]
+    _set_guard_location_consent(client, _auth_header(owner_token), True)
 
     inc_resp = client.post(
         "/api/v1/incidents",
@@ -655,6 +670,8 @@ def test_guard_live_map_location_and_case_file_flow(client: TestClient):
     )
     assert reg.status_code == 201
     user_token = reg.json()["access_token"]
+    user_headers = _auth_header(user_token)
+    _set_guard_location_consent(client, user_headers, True)
 
     inc_resp = client.post(
         "/api/v1/incidents",
@@ -985,6 +1002,14 @@ def test_guard_command_center_permissions_and_cancel(client: TestClient):
     assert reviewer_checkin.status_code == 201, reviewer_checkin.text
     checkin_id = reviewer_checkin.json()["id"]
 
+    owner_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "guard-owner@example.com", "password": "StrongPassword!2026"},
+    )
+    assert owner_login.status_code == 200
+    owner_headers = _auth_header(owner_login.json()["access_token"])
+    _set_guard_location_consent(client, owner_headers, True)
+
     admin_ping = client.post(
         "/api/v1/admin/guard/commands",
         headers=_auth_header(admin_token),
@@ -998,16 +1023,12 @@ def test_guard_command_center_permissions_and_cancel(client: TestClient):
 
     pending = client.get(
         f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
-        headers=_auth_header(
-            client.post(
-                "/api/v1/auth/login",
-                json={"email": "guard-owner@example.com", "password": "StrongPassword!2026"},
-            ).json()["access_token"]
-        ),
+        headers=owner_headers,
     )
     assert pending.status_code == 200
     pending_ids = {item["id"] for item in pending.json()["commands"]}
     assert checkin_id in pending_ids
+    assert admin_ping.json()["id"] in pending_ids
 
     history = client.get(
         f"/api/v1/admin/guard/commands?device_id={device_id}",
@@ -1069,6 +1090,8 @@ def test_guard_location_registers_device_and_admin_can_delete(client: TestClient
     )
     assert register.status_code == 201
     user_token = register.json()["access_token"]
+    user_headers = _auth_header(user_token)
+    _set_guard_location_consent(client, user_headers, True)
 
     fingerprint = "guard-location-first-device-0001"
     ping = client.post(
@@ -1476,7 +1499,7 @@ def test_guard_capture_media_upload_and_expiring_view(client: TestClient):
     assert expired_image.status_code == 404
 
 
-def test_guard_device_ownership_follows_current_account(client: TestClient):
+def test_guard_device_ownership_is_not_transferred_between_accounts(client: TestClient):
     first = client.post(
         "/api/v1/auth/register",
         json={
@@ -1486,16 +1509,32 @@ def test_guard_device_ownership_follows_current_account(client: TestClient):
         },
     )
     assert first.status_code == 201
+    first_user_id = first.json()["user_id"]
     first_headers = _auth_header(first.json()["access_token"])
+    _set_guard_location_consent(client, first_headers, True)
 
     fingerprint = "reinstall-same-phone-fingerprint"
     initial = client.post(
         "/api/v1/guard/devices/heartbeat",
         headers=first_headers,
-        json={"device_fingerprint": fingerprint, "label": "Old account phone"},
+        json={
+            "device_fingerprint": fingerprint,
+            "label": "Old account phone",
+            "armed": True,
+            "protection_service_running": True,
+        },
     )
     assert initial.status_code == 200, initial.text
     device_id = initial.json()["device_id"]
+
+    first_push_token = "a" * 64
+    first_push = client.post(
+        "/api/v1/guard/push-token",
+        headers=first_headers,
+        json={"device_fingerprint": fingerprint, "fcm_token": first_push_token},
+    )
+    assert first_push.status_code == 200, first_push.text
+    assert first_push.json()["device_id"] == device_id
 
     second = client.post(
         "/api/v1/auth/register",
@@ -1513,8 +1552,8 @@ def test_guard_device_ownership_follows_current_account(client: TestClient):
         headers=second_headers,
         json={"device_fingerprint": fingerprint, "label": "Reinstalled phone"},
     )
-    assert reclaimed.status_code == 200, reclaimed.text
-    assert reclaimed.json()["device_id"] == device_id
+    assert reclaimed.status_code == 409
+    assert reclaimed.json()["detail"] == "This device is already registered to another account."
 
     location = client.post(
         "/api/v1/guard/location",
@@ -1527,7 +1566,29 @@ def test_guard_device_ownership_follows_current_account(client: TestClient):
             "source": "emergency",
         },
     )
-    assert location.status_code == 200, location.text
+    assert location.status_code == 409
+
+    events = client.post(
+        "/api/v1/guard/events",
+        headers=second_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "events": [
+                {
+                    "client_event_id": "cross-account-event-0001",
+                    "event_type": "guard_armed",
+                    "note": "Attempted cross-account telemetry write",
+                }
+            ],
+        },
+    )
+    assert events.status_code == 409
+
+    pending = client.get(
+        f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
+        headers=second_headers,
+    )
+    assert pending.status_code == 409
 
     media = client.post(
         "/api/v1/guard/media/sessions",
@@ -1535,8 +1596,351 @@ def test_guard_device_ownership_follows_current_account(client: TestClient):
         data={"device_fingerprint": fingerprint},
         files={"rear": ("rear.jpg", b"\xff\xd8\xff\xe0" + b"rear" * 32, "image/jpeg")},
     )
-    assert media.status_code == 201, media.text
-    assert media.json()["media_count"] == 1
+    assert media.status_code == 409
+
+    stolen_push = client.post(
+        "/api/v1/guard/push-token",
+        headers=second_headers,
+        json={"device_fingerprint": fingerprint, "fcm_token": "b" * 64},
+    )
+    assert stolen_push.status_code == 409
+
+    cleared = client.delete(
+        f"/api/v1/guard/push-token?device_fingerprint={fingerprint}",
+        headers=second_headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["status"] == "not_registered"
+
+    db = SessionLocal()
+    try:
+        row = db.query(GuardDevice).filter(GuardDevice.id == device_id).one()
+        assert row.user_id == first_user_id
+        assert row.fcm_token == first_push_token
+        assert row.label == "Old account phone"
+    finally:
+        db.close()
+
+    still_owned = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=first_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "label": "Original account phone",
+            "armed": True,
+            "protection_service_running": True,
+        },
+    )
+    assert still_owned.status_code == 200, still_owned.text
+    assert still_owned.json()["device_id"] == device_id
+
+    location = client.post(
+        "/api/v1/guard/location",
+        headers=first_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.8103,
+            "longitude": 90.4125,
+            "accuracy_meters": 15.0,
+            "source": "emergency",
+        },
+    )
+    assert location.status_code == 200, location.text
+
+    pending = client.get(
+        f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
+        headers=first_headers,
+    )
+    assert pending.status_code == 200, pending.text
+
+
+def test_guard_location_consent_revocation_and_enforcement(client: TestClient):
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "guard-consent-enforcement@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Guard Consent Enforcement",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = _auth_header(reg.json()["access_token"])
+    fingerprint = "guard-consent-enforcement-device-0001"
+
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "label": "Consent test phone",
+            "armed": True,
+            "protection_service_running": True,
+            "location_sharing": True,
+        },
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    device_id = heartbeat.json()["device_id"]
+
+    devices = client.get("/api/v1/admin/guard/devices", headers=admin_headers)
+    assert devices.status_code == 200
+    device = next(item for item in devices.json() if item["id"] == device_id)
+    assert device["location_sharing"] is False
+    assert device["last_latitude"] is None
+    assert device["last_longitude"] is None
+
+    denied_ping = client.post(
+        "/api/v1/guard/location",
+        headers=headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.8001,
+            "longitude": 90.4001,
+            "source": "routine",
+        },
+    )
+    assert denied_ping.status_code == 403
+    assert denied_ping.json()["detail"] == "Location sharing consent is required"
+
+    denied_emergency = client.post(
+        "/api/v1/guard/location",
+        headers=headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.8002,
+            "longitude": 90.4002,
+            "source": "emergency",
+        },
+    )
+    assert denied_emergency.status_code == 403
+
+    denied_command = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=admin_headers,
+        json={
+            "device_id": device_id,
+            "command": "request_location_ping",
+            "reason": "Consent has not been granted",
+        },
+    )
+    assert denied_command.status_code == 409
+    assert denied_command.json()["detail"] == (
+        "Location sharing consent is required before requesting a location ping"
+    )
+
+    stripped_events = client.post(
+        "/api/v1/guard/events",
+        headers=headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "events": [
+                {
+                    "client_event_id": "guard-consent-event-0001",
+                    "event_type": "guard_trigger",
+                    "severity": "warning",
+                    "note": "Coordinates must not be stored without consent",
+                    "latitude": 23.8003,
+                    "longitude": 90.4003,
+                }
+            ],
+        },
+    )
+    assert stripped_events.status_code == 202, stripped_events.text
+    assert stripped_events.json()["accepted_ids"] == ["guard-consent-event-0001"]
+
+    db = SessionLocal()
+    try:
+        event_row = (
+            db.query(GuardEvent)
+            .filter(GuardEvent.client_event_id == "guard-consent-event-0001")
+            .one()
+        )
+        assert event_row.latitude is None
+        assert event_row.longitude is None
+        device_row = db.get(GuardDevice, device_id)
+        assert device_row is not None
+        assert device_row.location_sharing is False
+        assert device_row.last_latitude is None
+    finally:
+        db.close()
+
+    _set_guard_location_consent(client, headers, True)
+
+    ping = client.post(
+        "/api/v1/guard/location",
+        headers=headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.8101,
+            "longitude": 90.4101,
+            "source": "routine",
+        },
+    )
+    assert ping.status_code == 200, ping.text
+
+    event_with_coords = client.post(
+        "/api/v1/guard/events",
+        headers=headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "events": [
+                {
+                    "client_event_id": "guard-consent-event-0002",
+                    "event_type": "lockdown_engaged",
+                    "severity": "warning",
+                    "note": "Emergency coordinates with active consent",
+                    "latitude": 23.8102,
+                    "longitude": 90.4102,
+                }
+            ],
+        },
+    )
+    assert event_with_coords.status_code == 202, event_with_coords.text
+
+    live = client.get("/api/v1/admin/guard/live-map", headers=admin_headers)
+    assert live.status_code == 200
+    live_device = next(item for item in live.json()["devices"] if item["id"] == device_id)
+    assert live_device["location_sharing"] is True
+    assert live_device["latitude"] == pytest.approx(23.8102)
+    assert live_device["longitude"] == pytest.approx(90.4102)
+
+    queued_ping = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=admin_headers,
+        json={
+            "device_id": device_id,
+            "command": "request_location_ping",
+            "reason": "Consent is active",
+        },
+    )
+    assert queued_ping.status_code == 201, queued_ping.text
+    queued_command_id = queued_ping.json()["id"]
+
+    _set_guard_location_consent(client, headers, False)
+
+    db = SessionLocal()
+    try:
+        device_row = db.get(GuardDevice, device_id)
+        assert device_row is not None
+        assert device_row.location_sharing is False
+        assert device_row.last_latitude is None
+        assert device_row.last_longitude is None
+        assert device_row.last_location_at is None
+        assert device_row.last_location_source is None
+        event_rows = (
+            db.query(GuardEvent)
+            .filter(GuardEvent.device_id == device_id)
+            .all()
+        )
+        assert len(event_rows) == 2
+        assert all(row.latitude is None and row.longitude is None for row in event_rows)
+        queued_row = db.get(GuardCommand, queued_command_id)
+        assert queued_row is not None
+        assert queued_row.status == "cancelled"
+        assert queued_row.last_error == "Location sharing consent was withdrawn"
+    finally:
+        db.close()
+
+    devices = client.get("/api/v1/admin/guard/devices", headers=admin_headers)
+    assert devices.status_code == 200
+    device = next(item for item in devices.json() if item["id"] == device_id)
+    assert device["location_sharing"] is False
+    assert device["last_latitude"] is None
+    assert device["last_longitude"] is None
+
+    live = client.get("/api/v1/admin/guard/live-map", headers=admin_headers)
+    assert live.status_code == 200
+    live_device = next(item for item in live.json()["devices"] if item["id"] == device_id)
+    assert live_device["location_sharing"] is False
+    assert live_device["latitude"] is None
+    assert live_device["longitude"] is None
+
+    admin_events = client.get(
+        "/api/v1/admin/guard/events",
+        headers=admin_headers,
+        params={"device_id": device_id},
+    )
+    assert admin_events.status_code == 200
+    assert all(item["latitude"] is None and item["longitude"] is None for item in admin_events.json())
+
+    denied_after_revoke = client.post(
+        "/api/v1/guard/location",
+        headers=headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.8201,
+            "longitude": 90.4201,
+            "source": "emergency",
+        },
+    )
+    assert denied_after_revoke.status_code == 403
+
+    _set_guard_location_consent(client, headers, True)
+    devices = client.get("/api/v1/admin/guard/devices", headers=admin_headers)
+    assert devices.status_code == 200
+    device = next(item for item in devices.json() if item["id"] == device_id)
+    assert device["location_sharing"] is False
+    assert device["last_latitude"] is None
+    assert device["last_longitude"] is None
+
+    fresh_ping = client.post(
+        "/api/v1/guard/location",
+        headers=headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "latitude": 23.8301,
+            "longitude": 90.4301,
+            "source": "routine",
+        },
+    )
+    assert fresh_ping.status_code == 200, fresh_ping.text
+    devices = client.get("/api/v1/admin/guard/devices", headers=admin_headers)
+    device = next(item for item in devices.json() if item["id"] == device_id)
+    assert device["location_sharing"] is True
+    assert device["last_latitude"] == pytest.approx(23.8301)
+    assert device["last_longitude"] == pytest.approx(90.4301)
+
+
+def test_guard_device_registration_is_capped_per_account(client: TestClient):
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "device-registration-cap@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Device Cap",
+        },
+    )
+    assert reg.status_code == 201
+    headers = _auth_header(reg.json()["access_token"])
+
+    for index in range(10):
+        heartbeat = client.post(
+            "/api/v1/guard/devices/heartbeat",
+            headers=headers,
+            json={"device_fingerprint": f"device-cap-fingerprint-{index:04d}"},
+        )
+        assert heartbeat.status_code == 200, heartbeat.text
+
+    overflow = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=headers,
+        json={"device_fingerprint": "device-cap-fingerprint-overflow"},
+    )
+    assert overflow.status_code == 409
+    assert overflow.json()["detail"] == "Guard device limit reached for this account"
+
+    existing = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=headers,
+        json={"device_fingerprint": "device-cap-fingerprint-0000"},
+    )
+    assert existing.status_code == 200, existing.text
 
 
 def test_guard_capture_view_url_prefers_public_base_url(client: TestClient):
@@ -2920,6 +3324,7 @@ def test_admin_push_notifications_inbox_and_device_target(client: TestClient):
     assert reg.status_code == 201
     user_id = reg.json()["user_id"]
     user_headers = _auth_header(reg.json()["access_token"])
+    _set_guard_location_consent(client, user_headers, True)
 
     sent = client.post(
         "/api/v1/admin/notifications/send",
@@ -3022,6 +3427,7 @@ def test_push_token_app_activity_and_usage_dashboard(client: TestClient):
     assert reg.status_code == 201
     user_id = reg.json()["user_id"]
     user_headers = _auth_header(reg.json()["access_token"])
+    _set_guard_location_consent(client, user_headers, True)
 
     fingerprint = "activity-device-fingerprint-0001"
     ping = client.post(
@@ -3152,6 +3558,7 @@ def test_extended_guard_remote_commands_and_permissions(client: TestClient):
     )
     assert reg.status_code == 201
     user_headers = _auth_header(reg.json()["access_token"])
+    _set_guard_location_consent(client, user_headers, True)
 
     reviewer_reg = client.post(
         "/api/v1/auth/register",
@@ -3172,6 +3579,15 @@ def test_extended_guard_remote_commands_and_permissions(client: TestClient):
     assert role_update.status_code == 200
 
     fingerprint = "remote-command-device-0001"
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=user_headers,
+        json={"device_fingerprint": fingerprint, "armed": True},
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    assert heartbeat.json()["remote_privileged_actions_require_local_pin"] is False
+    device_id = heartbeat.json()["device_id"]
+
     ping = client.post(
         "/api/v1/guard/location",
         headers=user_headers,
@@ -3183,7 +3599,7 @@ def test_extended_guard_remote_commands_and_permissions(client: TestClient):
         },
     )
     assert ping.status_code == 200
-    device_id = ping.json()["device_id"]
+    assert ping.json()["device_id"] == device_id
 
     reviewer_sync = client.post(
         "/api/v1/admin/guard/commands",
