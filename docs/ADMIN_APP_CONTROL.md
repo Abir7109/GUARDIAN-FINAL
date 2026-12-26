@@ -401,3 +401,24 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `e99379066c0fa59b1a53fe06d8cea33472b22e7888816ec3143bb4ba2627aaf8`, hosted at
   `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.2.apk`; older
   `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.
+
+## Release 1.6.3 reliability hardening
+
+- Android `1.6.3` (`versionCode 12`) hardens Guard recovery and remote lockdown
+  controls:
+  - GD intake, media upload, and incident sync workers enforce trigger-version
+    ordering so late or retried older triggers cannot reopen handled cases or
+    overwrite current incident state.
+  - Remote siren stops are isolated from lockdown release: stopping the siren no
+    longer dismisses the lockdown PIN or decoy screen.
+  - A periodic `AlarmManager` watchdog and telemetry heartbeat restore the Guard
+    protection service when an OEM kills it while the device is idle.
+- Unit coverage: backend 46 tests; Android 73 tests across the debug suite
+  (`GuardCoreTest` 35, `GuardWatchdogTest` 4), plus `lintVitalRelease` and signed
+  release assembly.
+- Migration `015_seed_app_release_163` activates `1.6.3` with
+  `min_supported_version_code = 12`, forcing every older build to update.
+- The release APK is 51,741,909 bytes with SHA-256
+  `e434a5b71756997dacdd38bc288143576b55600389dd77630db28e2842c562ce`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.3.apk`; older
+  `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.

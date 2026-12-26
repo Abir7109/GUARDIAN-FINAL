@@ -111,7 +111,7 @@ Guardian AI closes the gap:
 | **Retrieval** | Hybrid BM25 + 128-dimensional hashed embeddings + reciprocal-rank fusion over verified sources |
 | **Database** | SQLite for local development, PostgreSQL 16 + pgvector for production |
 | **Deployment** | Docker Compose, Render Blueprint, signed Android release APK |
-| **Current release** | `com.aistudio.guardianai.bdrxmk` v1.6.2 (versionCode 11) |
+| **Current release** | `com.aistudio.guardianai.bdrxmk` v1.6.3 (versionCode 12) |
 
 ---
 
