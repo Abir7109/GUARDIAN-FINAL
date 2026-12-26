@@ -5,6 +5,7 @@ import com.example.BuildConfig
 object GuardConstants {
     const val ACTION_STOP_SIREN = "com.example.guard.action.STOP_SIREN"
     const val ACTION_ALARM_STOPPED = "com.example.guard.action.ALARM_STOPPED"
+    const val ACTION_LOCKDOWN_RELEASED = "com.example.guard.action.LOCKDOWN_RELEASED"
     const val ACTION_SMS_TRIGGER = "com.example.guard.action.SMS_TRIGGER"
     const val ACTION_SMS_SENT = "com.example.guard.action.SMS_SENT"
     const val ACTION_CAPTURE_INTRUDER = "com.example.guard.action.CAPTURE_INTRUDER"

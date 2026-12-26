@@ -17,10 +17,14 @@ object GuardAutoRestore {
         if (!resolved.armed || !resolved.autoStart) return false
         GuardController.setArmed(true)
         GuardNotificationRecovery.recover(context, "auto_restore:$source")
-        if (GuardController.value.protectionRunning) return true
+        if (GuardController.value.protectionRunning) {
+            GuardWatchdog.schedule(context)
+            return true
+        }
 
         val started = GuardServiceController.startProtection(context)
         if (started) {
+            GuardWatchdog.schedule(context)
             GuardEventLogger.logAsync(
                 context,
                 GuardEventLogger.Types.BOOT_RESTART,

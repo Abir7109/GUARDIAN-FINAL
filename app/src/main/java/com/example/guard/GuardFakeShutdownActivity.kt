@@ -1,5 +1,9 @@
 package com.example.guard
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -16,6 +20,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -23,11 +28,29 @@ import com.example.R
 
 class GuardFakeShutdownActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
+    private var alarmStoppedReceiverRegistered = false
     private val finishRunnable = Runnable { finishFakeShutdown() }
+    private val alarmStoppedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == GuardConstants.ACTION_LOCKDOWN_RELEASED) {
+                finishFakeShutdown()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         GuardFakeShutdown.markShowing()
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                alarmStoppedReceiver,
+                IntentFilter(GuardConstants.ACTION_LOCKDOWN_RELEASED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            alarmStoppedReceiverRegistered = true
+        } catch (_: Exception) {
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -68,6 +91,13 @@ class GuardFakeShutdownActivity : ComponentActivity() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        if (alarmStoppedReceiverRegistered) {
+            try {
+                unregisterReceiver(alarmStoppedReceiver)
+            } catch (_: Exception) {
+            }
+            alarmStoppedReceiverRegistered = false
+        }
         GuardFakeShutdown.markHidden()
         super.onDestroy()
     }

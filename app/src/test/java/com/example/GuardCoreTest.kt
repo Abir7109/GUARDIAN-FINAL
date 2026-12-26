@@ -546,6 +546,87 @@ class GuardCoreTest {
     }
 
     @Test
+    fun gdGateWaitsForAlertAndPhotoSettlementOfCurrentTrigger() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GuardTriggerContextStore(context)
+        val incidentId = "guard-gd-gate-${System.nanoTime()}"
+        val savedAt = System.currentTimeMillis()
+        try {
+            store.save(
+                GuardTriggerContext(
+                    incidentId = incidentId,
+                    channel = "notification",
+                    senderMasked = "Chat Sender",
+                    senderPhone = "",
+                    packageName = "com.whatsapp",
+                    notificationKey = "chat-key",
+                    hasReplyAction = true,
+                    savedAtMillis = savedAt,
+                ),
+            )
+            assertFalse(store.isGdGateOpen(incidentId, savedAt, savedAt + 50L))
+
+            store.markAlertAttempted(incidentId, savedAt)
+            assertFalse(store.isGdGateOpen(incidentId, savedAt, savedAt + 100L))
+
+            store.markPhotoLinkSettled(incidentId, savedAt)
+            assertTrue(store.isGdGateOpen(incidentId, savedAt, savedAt + 150L))
+            assertTrue(store.isGdGateOpen(incidentId, savedAt, savedAt + 30_000L))
+
+            val nextSavedAt = savedAt + 1_000L
+            store.save(
+                GuardTriggerContext(
+                    incidentId = incidentId,
+                    channel = "sms",
+                    senderMasked = "+8801712345678",
+                    senderPhone = "+8801712345678",
+                    packageName = "",
+                    notificationKey = "",
+                    hasReplyAction = false,
+                    savedAtMillis = nextSavedAt,
+                ),
+            )
+            assertFalse(store.isGdGateOpen(incidentId, nextSavedAt, nextSavedAt + 100L))
+            assertFalse(store.isGdGateOpen(incidentId, savedAt, nextSavedAt + 100L))
+
+            store.markAlertAttempted(incidentId, nextSavedAt)
+            assertEquals(nextSavedAt, store.markPhotoLinkSettledForCurrentTrigger(incidentId))
+            assertTrue(store.isGdGateOpen(incidentId, nextSavedAt, nextSavedAt + 100L))
+            assertFalse(store.isGdGateOpen(incidentId, savedAt, nextSavedAt + 100L))
+        } finally {
+            store.clear(incidentId)
+        }
+    }
+
+    @Test
+    fun gdGateTimeoutPreventsStuckIntakeWhenCaptureNeverReportsBack() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = GuardTriggerContextStore(context)
+        val incidentId = "guard-gd-gate-timeout-${System.nanoTime()}"
+        val savedAt = System.currentTimeMillis()
+        try {
+            store.save(
+                GuardTriggerContext(
+                    incidentId = incidentId,
+                    channel = "sms",
+                    senderMasked = "+8801712345678",
+                    senderPhone = "+8801712345678",
+                    packageName = "",
+                    notificationKey = "",
+                    hasReplyAction = false,
+                    savedAtMillis = savedAt,
+                ),
+            )
+            store.markAlertAttempted(incidentId, savedAt)
+
+            assertFalse(store.isGdGateOpen(incidentId, savedAt, savedAt + 29_999L))
+            assertTrue(store.isGdGateOpen(incidentId, savedAt, savedAt + 30_000L))
+        } finally {
+            store.clear(incidentId)
+        }
+    }
+
+    @Test
     fun guardMediaQueueMovesThroughUploadAndLinkStates() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(context, GuardianDatabase::class.java)

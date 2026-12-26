@@ -38,6 +38,7 @@ import com.example.guard.GuardSimMonitor
 import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardTriggerManager
 import com.example.guard.GuardTriggerSource
+import com.example.guard.GuardWatchdog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -278,14 +279,18 @@ class GuardProtectionService : Service() {
     }
 
     private fun requestIntruderCapture(incidentId: String, sender: String) {
-        if (incidentId.isBlank() || captureInProgress) return
-        if (!settings.armed || !settings.photoCaptureEnabled) return
+        if (incidentId.isBlank()) return
+        if (captureInProgress || !settings.armed || !settings.photoCaptureEnabled) {
+            settleIntruderCapture(incidentId)
+            return
+        }
         if (!GuardPermissions.hasPermission(this, Manifest.permission.CAMERA)) {
             GuardEventLogger.logAsync(
                 this,
                 GuardEventLogger.Types.PERMISSION_MISSING,
                 "Intruder photos skipped: camera permission is missing",
             )
+            settleIntruderCapture(incidentId)
             return
         }
         if (!cameraFgsActive) {
@@ -299,6 +304,7 @@ class GuardProtectionService : Service() {
                 GuardEventLogger.Types.PERMISSION_MISSING,
                 "Intruder photos skipped: camera foreground type is unavailable",
             )
+            settleIntruderCapture(incidentId)
             return
         }
         captureInProgress = true
@@ -318,9 +324,16 @@ class GuardProtectionService : Service() {
                     GuardEventLogger.Types.PERMISSION_MISSING,
                     "Intruder photo capture failed: ${e.javaClass.simpleName}",
                 )
+                settleIntruderCapture(incidentId)
             } finally {
                 captureInProgress = false
             }
+        }
+    }
+
+    private fun settleIntruderCapture(incidentId: String) {
+        if (incidentId.isNotBlank()) {
+            GuardPhotoDelivery.settlePhotoGate(this, incidentId)
         }
     }
 
@@ -396,6 +409,9 @@ class GuardProtectionService : Service() {
             "Protection service destroyed",
             mapOf("armed" to settings.armed.toString()),
         )
+        if (settings.armed && settings.autoStart && GuardController.value.armed) {
+            GuardWatchdog.schedule(this, 5_000L)
+        }
         scope.cancel()
         GuardController.setProtectionRunning(false)
         super.onDestroy()
@@ -436,6 +452,7 @@ class GuardProtectionService : Service() {
                 (usedType and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0
             lastNotifiedPhotoCapture = settings.photoCaptureEnabled
             GuardController.setProtectionRunning(true)
+            GuardWatchdog.schedule(this)
             return true
         }
         GuardEventLogger.logAsync(

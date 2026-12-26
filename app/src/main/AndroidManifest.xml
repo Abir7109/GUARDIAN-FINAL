@@ -166,6 +166,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".guard.GuardWatchdogReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".guard.GuardSmsStateReceiver"
             android:exported="false">
             <intent-filter>

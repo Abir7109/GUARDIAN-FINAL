@@ -38,6 +38,7 @@ object GuardEmergencyOrchestrator {
             ?: sender?.takeIf { it.isNotBlank() }?.let { GuardSmsSender.maskSender(it) }
             ?: ""
 
+        var triggerSavedAt = 0L
         val incidentId = store.recentIncidentId() ?: run {
             try {
                 val map = location?.let {
@@ -77,7 +78,7 @@ object GuardEmergencyOrchestrator {
             store.rememberRecentIncident(incidentId)
             val contextStore = GuardTriggerContextStore(context)
             val previousSavedAt = contextStore.get(incidentId)?.savedAtMillis ?: 0L
-            val triggerSavedAt = maxOf(System.currentTimeMillis(), previousSavedAt + 1L)
+            triggerSavedAt = maxOf(System.currentTimeMillis(), previousSavedAt + 1L)
             contextStore.save(
                 GuardTriggerContext(
                     incidentId = incidentId,
@@ -226,14 +227,33 @@ object GuardEmergencyOrchestrator {
         if ((autoReplySent || smsAccepted) && validSender != null) {
             app?.guardPreferencesRepository?.setLastTriggerSender(validSender)
         }
-        if (!incidentId.isNullOrBlank() && settings.photoCaptureEnabled &&
-            (validSender != null || replyContext != null)
-        ) {
-            GuardServiceController.requestIntruderCapture(
-                context,
-                incidentId,
-                validSender.orEmpty(),
-            )
+        if (!incidentId.isNullOrBlank() && triggerSavedAt > 0L) {
+            val contextStore = GuardTriggerContextStore(context)
+            contextStore.markAlertAttempted(incidentId, triggerSavedAt)
+            GdIntakeLinkWorker.enqueue(context, incidentId, triggerSavedAt)
+        }
+        if (!incidentId.isNullOrBlank()) {
+            val captureRequested = settings.photoCaptureEnabled &&
+                (validSender != null || replyContext != null) &&
+                GuardServiceController.requestIntruderCapture(
+                    context,
+                    incidentId,
+                    validSender.orEmpty(),
+                )
+            if (!captureRequested) {
+                val contextStore = GuardTriggerContextStore(context)
+                val savedAt = contextStore.markPhotoLinkSettledForCurrentTrigger(incidentId)
+                if (savedAt > 0L) {
+                    GdIntakeLinkWorker.enqueue(context, incidentId, savedAt)
+                    GuardTelemetryQueue(context).record(
+                        eventType = "intruder_capture",
+                        severity = "info",
+                        source = "capture",
+                        note = "Intruder photo capture skipped",
+                        incidentId = incidentId,
+                    )
+                }
+            }
         }
         if (!incidentId.isNullOrBlank()) {
             GuardServiceController.startLocationSharing(

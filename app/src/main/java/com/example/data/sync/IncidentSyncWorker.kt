@@ -14,6 +14,7 @@ import com.example.data.remote.GuardianApiService
 import com.example.data.remote.SyncBatchReq
 import com.example.data.remote.SyncOutboxItemDto
 import com.example.guard.GdIntakeLinkWorker
+import com.example.guard.GuardMediaUploadWorker
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
@@ -86,6 +87,7 @@ class IncidentSyncWorker(
                     if (cid !in pendingUpsertCids || cid in syncedUpsertCids) {
                         runCatching { db.incidentDao().markIncidentSynced(cid, serverId) }
                         GdIntakeLinkWorker.enqueue(applicationContext, cid)
+                        GuardMediaUploadWorker.enqueue(applicationContext)
                     }
                 }
                 UserPreferencesRepository(applicationContext).setLastSync(System.currentTimeMillis())

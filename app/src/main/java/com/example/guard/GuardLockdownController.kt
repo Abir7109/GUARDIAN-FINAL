@@ -1,6 +1,7 @@
 package com.example.guard
 
 import android.content.Context
+import android.content.Intent
 import android.location.Location
 import android.util.Log
 
@@ -88,6 +89,11 @@ object GuardLockdownController {
         val appContext = context.applicationContext
         runCatching { GuardRuntimeStore(appContext).clearAlarm() }
             .onFailure { Log.w(TAG, "Unable to clear alarm state", it) }
+        runCatching {
+            appContext.sendBroadcast(
+                Intent(GuardConstants.ACTION_LOCKDOWN_RELEASED).setPackage(appContext.packageName),
+            )
+        }.onFailure { Log.w(TAG, "Unable to broadcast alarm release", it) }
         runCatching { GuardServiceController.stopEverything(appContext) }
             .onFailure {
                 Log.w(TAG, "Unable to stop guard services", it)

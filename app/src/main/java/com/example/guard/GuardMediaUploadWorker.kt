@@ -45,13 +45,26 @@ class GuardMediaUploadWorker(
         for (item in due) {
             if (System.currentTimeMillis() - item.capturedAtMillis > MAX_AGE_MS) {
                 dao.markFailed(item.id, "Expired before upload")
+                settleGate(item)
                 continue
             }
             if (!item.viewUrl.isNullOrBlank()) {
                 when (sendLink(item)) {
-                    LinkResult.SENT -> dao.markLinkSent(item.id)
-                    LinkResult.RETRY -> retry = noteFailure(dao, item, "Link SMS was not accepted") || retry
-                    LinkResult.DROP -> dao.markFailed(item.id, "Link SMS could not be delivered")
+                    LinkResult.SENT -> {
+                        dao.markLinkSent(item.id)
+                        settleGate(item)
+                    }
+                    LinkResult.RETRY -> {
+                        if (noteFailure(dao, item, "Link SMS was not accepted")) {
+                            retry = true
+                        } else {
+                            settleGate(item)
+                        }
+                    }
+                    LinkResult.DROP -> {
+                        dao.markFailed(item.id, "Link SMS could not be delivered")
+                        settleGate(item)
+                    }
                 }
                 continue
             }
@@ -71,6 +84,7 @@ class GuardMediaUploadWorker(
             val front = existingFile(item.frontPath)
             if (rear == null && front == null) {
                 dao.markFailed(item.id, "Captured files are missing")
+                settleGate(item)
                 continue
             }
 
@@ -79,6 +93,8 @@ class GuardMediaUploadWorker(
             }.getOrNull().orEmpty()
             if (serverIncidentId.isBlank()) {
                 IncidentSyncWorker.enqueue(applicationContext)
+                retry = true
+                continue
             }
 
             val response = runCatching {
@@ -94,30 +110,58 @@ class GuardMediaUploadWorker(
                 )
             }.getOrElse { error ->
                 Log.w(TAG, "Intruder photo upload failed", error)
-                retry = noteFailure(dao, item, error.javaClass.simpleName) || retry
+                if (noteFailure(dao, item, error.javaClass.simpleName)) {
+                    retry = true
+                } else {
+                    settleGate(item)
+                }
                 continue
             }
 
             if (!response.isSuccessful) {
-                retry = noteFailure(dao, item, "HTTP ${response.code()}") || retry
+                if (noteFailure(dao, item, "HTTP ${response.code()}")) {
+                    retry = true
+                } else {
+                    settleGate(item)
+                }
                 continue
             }
             val viewUrl = response.body()?.viewUrl
             if (viewUrl.isNullOrBlank()) {
-                retry = noteFailure(dao, item, "Upload returned no view link") || retry
+                if (noteFailure(dao, item, "Upload returned no view link")) {
+                    retry = true
+                } else {
+                    settleGate(item)
+                }
                 continue
             }
 
             dao.markUploaded(item.id, viewUrl)
             val updated = item.copy(viewUrl = viewUrl)
             when (sendLink(updated)) {
-                LinkResult.SENT -> dao.markLinkSent(item.id)
-                LinkResult.RETRY -> retry = noteFailure(dao, updated, "Link SMS was not accepted") || retry
-                LinkResult.DROP -> dao.markFailed(item.id, "Link SMS could not be delivered")
+                LinkResult.SENT -> {
+                    dao.markLinkSent(item.id)
+                    settleGate(item)
+                }
+                LinkResult.RETRY -> {
+                    if (noteFailure(dao, updated, "Link SMS was not accepted")) {
+                        retry = true
+                    } else {
+                        settleGate(item)
+                    }
+                }
+                LinkResult.DROP -> {
+                    dao.markFailed(item.id, "Link SMS could not be delivered")
+                    settleGate(item)
+                }
             }
         }
 
         return if (retry) Result.retry() else Result.success()
+    }
+
+    private fun settleGate(item: GuardMediaQueueEntity) {
+        GuardPhotoDelivery.settlePhotoGate(applicationContext, item.incidentId)
     }
 
     private suspend fun noteFailure(
@@ -228,7 +272,7 @@ class GuardMediaUploadWorker(
                     )
                     .build()
                 WorkManager.getInstance(context)
-                    .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+                    .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
             }
         }
     }

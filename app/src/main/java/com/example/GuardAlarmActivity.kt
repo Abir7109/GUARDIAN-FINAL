@@ -1,6 +1,9 @@
 package com.example
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -14,12 +17,15 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.UserSessionPrefs
+import com.example.guard.GuardConstants
 import com.example.guard.GuardController
 import com.example.guard.GuardEmergencyLauncher
 import com.example.guard.GuardEventLogger
@@ -40,8 +46,18 @@ class GuardAlarmActivity : ComponentActivity() {
     private var lockTaskStarted = false
     private var lockTaskAttempted = false
     private var activityVisible = false
+    private var alarmStoppedReceiverRegistered = false
     private val previewMode: Boolean by lazy {
         BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_PREVIEW, false)
+    }
+
+    private val alarmStoppedReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == GuardConstants.ACTION_LOCKDOWN_RELEASED) {
+                logLifecycle("Lockdown release broadcast received")
+                finishAlarmUi()
+            }
+        }
     }
 
     private val reassertRunnable = object : Runnable {
@@ -81,20 +97,24 @@ class GuardAlarmActivity : ComponentActivity() {
             },
         )
 
+        guardAgainstReleaseBroadcast()
         val app = application as? GuardianApplication
 
         setContent {
             GuardianAITheme {
+                val runtimeState by GuardController.state.collectAsStateWithLifecycle()
+                LaunchedEffect(runtimeState.lockdownActive) {
+                    if (!runtimeState.lockdownActive) {
+                        finishAlarmUi()
+                    }
+                }
                 val prefsState = app?.preferencesRepository?.prefsFlow
                     ?.collectAsStateWithLifecycle(initialValue = UserSessionPrefs())
                 val language = prefsState?.value?.language ?: "en"
                 GuardAlarmScreen(
                     viewModel = viewModel,
                     bn = language == "bn",
-                    onStopped = {
-                        GuardNotificationReplyStore.clear()
-                        finish()
-                    },
+                    onStopped = { finishAlarmUi() },
                 )
             }
         }
@@ -113,7 +133,7 @@ class GuardAlarmActivity : ComponentActivity() {
         super.onResume()
         if (!previewMode) {
             if (!runtime().isLockdownActive) {
-                finish()
+                finishAlarmUi()
                 return
             }
             ensureSirenRunning()
@@ -161,6 +181,13 @@ class GuardAlarmActivity : ComponentActivity() {
         logLifecycle("Alarm activity destroyed")
         isScreenActive = false
         handler.removeCallbacksAndMessages(null)
+        if (alarmStoppedReceiverRegistered) {
+            try {
+                unregisterReceiver(alarmStoppedReceiver)
+            } catch (_: Exception) {
+            }
+            alarmStoppedReceiverRegistered = false
+        }
         if (lockTaskStarted) {
             try {
                 stopLockTask()
@@ -169,6 +196,25 @@ class GuardAlarmActivity : ComponentActivity() {
             lockTaskStarted = false
         }
         super.onDestroy()
+    }
+
+    private fun guardAgainstReleaseBroadcast() {
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                alarmStoppedReceiver,
+                IntentFilter(GuardConstants.ACTION_LOCKDOWN_RELEASED),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            alarmStoppedReceiverRegistered = true
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun finishAlarmUi() {
+        if (previewMode || isFinishing || isDestroyed) return
+        GuardNotificationReplyStore.clear()
+        finish()
     }
 
     private fun runtime(): GuardRuntimeStore = GuardRuntimeStore(this)

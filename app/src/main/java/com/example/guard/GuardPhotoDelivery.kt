@@ -33,6 +33,7 @@ object GuardPhotoDelivery {
         }
 
         if (saved == 0) {
+            settlePhotoGate(context, incidentId)
             GuardEventLogger.logAsync(
                 context,
                 GuardEventLogger.Types.PERMISSION_MISSING,
@@ -53,7 +54,10 @@ object GuardPhotoDelivery {
                 ),
             )
             GuardMediaUploadWorker.enqueue(context)
-        }.onFailure { Log.w(TAG, "Unable to queue intruder photo delivery", it) }
+        }.onFailure {
+            Log.w(TAG, "Unable to queue intruder photo delivery", it)
+            settlePhotoGate(context, incidentId)
+        }
 
         GuardEventLogger.logAsync(
             context,
@@ -68,5 +72,14 @@ object GuardPhotoDelivery {
             incidentId = incidentId,
             metadata = mapOf("photos" to saved.toString()),
         )
+    }
+
+    internal fun settlePhotoGate(context: Context, incidentId: String) {
+        if (incidentId.isBlank()) return
+        val store = GuardTriggerContextStore(context)
+        val savedAt = store.markPhotoLinkSettledForCurrentTrigger(incidentId)
+        if (savedAt > 0L) {
+            GdIntakeLinkWorker.enqueue(context, incidentId, savedAt)
+        }
     }
 }

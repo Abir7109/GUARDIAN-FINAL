@@ -36,6 +36,8 @@ class GdIntakeLinkWorker(
         }
         val triggerSavedAt = trigger.savedAtMillis
         if (store.wasGdRequested(incidentId, triggerSavedAt)) return Result.success()
+        waitForAlertAndPhotoGate(store, incidentId, triggerSavedAt)
+        if (store.get(incidentId)?.savedAtMillis != triggerSavedAt) return Result.success()
 
         val db = GuardianDatabase.getInstance(applicationContext)
         val incident = db.incidentDao().getIncidentById(incidentId) ?: return Result.success()
@@ -131,6 +133,19 @@ class GdIntakeLinkWorker(
         return Result.success()
     }
 
+    private suspend fun waitForAlertAndPhotoGate(
+        store: GuardTriggerContextStore,
+        incidentId: String,
+        triggerSavedAt: Long,
+    ) {
+        val startedAt = android.os.SystemClock.elapsedRealtime()
+        while (!store.isGdGateOpen(incidentId, triggerSavedAt)) {
+            if (store.get(incidentId)?.savedAtMillis != triggerSavedAt) return
+            if (android.os.SystemClock.elapsedRealtime() - startedAt >= GATE_MAX_WAIT_MS) return
+            kotlinx.coroutines.delay(GATE_POLL_MS)
+        }
+    }
+
     private fun retryOrGiveUp(): Result =
         if (runAttemptCount < 5) Result.retry() else Result.success()
 
@@ -149,6 +164,8 @@ class GdIntakeLinkWorker(
         private const val KEY_INCIDENT_ID = "incident_id"
         private const val KEY_TRIGGER_SAVED_AT = "trigger_saved_at"
         private const val WORK_PREFIX = "gd_intake_link_"
+        private const val GATE_POLL_MS = 500L
+        private const val GATE_MAX_WAIT_MS = 35_000L
 
         fun enqueue(context: Context, incidentId: String, triggerSavedAtMillis: Long? = null) {
             if (incidentId.isBlank()) return
@@ -181,7 +198,7 @@ class GdIntakeLinkWorker(
                 WorkManager.getInstance(context)
                     .enqueueUniqueWork(
                         uniqueName,
-                        ExistingWorkPolicy.KEEP,
+                        ExistingWorkPolicy.REPLACE,
                         request,
                     )
             }

@@ -31,6 +31,12 @@ class GuardTelemetryWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        val settings = GuardPreferencesRepository(applicationContext).settingsFlow.first()
+        if (settings.armed && settings.autoStart && !GuardController.value.protectionRunning) {
+            runCatching {
+                GuardAutoRestore.restoreIfArmed(applicationContext, "telemetry", settings)
+            }
+        }
         val prefs = UserPreferencesRepository(applicationContext).prefsFlow.first()
         if (prefs.accessToken.isBlank()) return Result.success()
 
@@ -38,7 +44,6 @@ class GuardTelemetryWorker(
         val fingerprint = queue.deviceFingerprint()
         val api = GuardianApiService.create(applicationContext)
         val bearer = "Bearer ${prefs.accessToken}"
-        val settings = GuardPreferencesRepository(applicationContext).settingsFlow.first()
         val permissions = GuardPermissions.snapshot(applicationContext)
 
         runCatching {
@@ -69,7 +74,7 @@ class GuardTelemetryWorker(
                     notificationListener = permissions.notificationListener,
                     armed = settings.armed,
                     lockdownActive = GuardRuntimeStore(applicationContext).isLockdownActive,
-                    protectionServiceRunning = settings.armed,
+                    protectionServiceRunning = GuardController.value.protectionRunning,
                     simState = simState(),
                     batteryPercent = batteryPercent(),
                     networkType = networkType(),

@@ -22,6 +22,7 @@ import com.example.guard.GuardServiceController
 import com.example.guard.GuardSettings
 import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardTriggerManager
+import com.example.guard.GuardWatchdog
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -300,6 +301,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
             if (!started) {
                 repository.setArmed(false)
                 GuardController.setArmed(false)
+                GuardWatchdog.cancel(app)
                 GuardEventLogger.log(
                     app,
                     GuardEventLogger.Types.PERMISSION_MISSING,
@@ -311,6 +313,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             GuardEventLogger.log(app, GuardEventLogger.Types.ARMED, "Guard armed", actorRole = "owner")
+            GuardWatchdog.schedule(app)
             GuardTelemetryWorker.enqueue(app)
             _message.value = "Guardian Guard armed"
             onResult(GuardArmResult.ARMED)
@@ -323,6 +326,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
             if (ok) {
                 repository.setArmed(false)
                 GuardController.setArmed(false)
+                GuardWatchdog.cancel(app)
                 GuardServiceController.stopProtection(app)
                 GuardLockdownController.release(app)
                 GuardTriggerManager.clearCooldown()
@@ -383,7 +387,15 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAutoStart(enabled: Boolean) {
-        viewModelScope.launch { repository.setAutoStart(enabled) }
+        viewModelScope.launch {
+            repository.setAutoStart(enabled)
+            val current = repository.snapshot()
+            if (current.armed && current.autoStart) {
+                GuardWatchdog.schedule(app)
+            } else {
+                GuardWatchdog.cancel(app)
+            }
+        }
     }
 
     fun setLocationReplyEnabled(enabled: Boolean) {
