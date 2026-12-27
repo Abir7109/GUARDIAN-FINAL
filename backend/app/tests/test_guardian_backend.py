@@ -5315,3 +5315,141 @@ def test_lockdown_sms_and_contact_change_sms(client: TestClient):
         )
     finally:
         db.close()
+
+def test_admin_alerts_record_sms_failures(client: TestClient):
+    from app.services.emergency_contact import ProviderResult
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200, admin_login.text
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "alerts-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Alerts Owner",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    owner_headers = _auth_header(reg.json()["access_token"])
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=owner_headers,
+        json={"device_fingerprint": "alerts-device-0001", "armed": True},
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    device_id = heartbeat.json()["device_id"]
+
+    baseline = client.get("/api/v1/admin/alerts", headers=admin_headers)
+    assert baseline.status_code == 200, baseline.text
+    base_unread = baseline.json()["unread"]
+
+    no_contact = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=admin_headers,
+        json={
+            "device_id": device_id,
+            "command": "engage_lockdown",
+            "reason": "No contact alert test",
+        },
+    )
+    assert no_contact.status_code == 201, no_contact.text
+    alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
+    assert alerts["unread"] == base_unread + 1
+    latest = alerts["items"][0]
+    assert latest["title"] == "Lockdown SMS not sent"
+    assert latest["category"] == "sms"
+    assert latest["severity"] == "warning"
+    assert latest["is_read"] is False
+    assert latest["resource_id"] == device_id
+    assert "no consented emergency contact" in latest["message"].lower()
+
+    async def out_of_credit(phone: str, body: str) -> ProviderResult:
+        return ProviderResult(
+            error_code="textbee_http_error",
+            error_detail="Insufficient credits: top up your SMS balance",
+        )
+
+    with patch(
+        "app.services.emergency_contact.send_plain_sms", new=out_of_credit
+    ):
+        added = client.post(
+            "/api/v1/contacts",
+            headers=owner_headers,
+            json={
+                "name": "Alert Amma",
+                "relationship_label": "Mother",
+                "phone": "01712345678",
+                "notify_sms_consent": True,
+            },
+        )
+    assert added.status_code == 201, added.text
+    assert added.json()["sms_notified"] is False
+    alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
+    assert alerts["unread"] == base_unread + 2
+    latest = alerts["items"][0]
+    assert latest["title"] == "Emergency contact SMS failed: Alert Amma"
+    assert latest["severity"] == "error"
+    assert latest["category"] == "sms"
+    assert latest["resource_type"] == "trusted_contact"
+    assert "Insufficient credits" in latest["message"]
+    assert "balance or quota may be exhausted" in latest["message"]
+
+    with patch(
+        "app.services.emergency_contact.send_plain_sms", new=out_of_credit
+    ):
+        lockdown = client.post(
+            "/api/v1/admin/guard/commands",
+            headers=admin_headers,
+            json={
+                "device_id": device_id,
+                "command": "engage_lockdown",
+                "reason": "Out of credit test",
+            },
+        )
+    assert lockdown.status_code == 201, lockdown.text
+    payload = lockdown.json()
+    assert payload["sms_notifications"]["contacts"] == 1
+    assert payload["sms_notifications"]["sent"] == 0
+    assert payload["sms_notifications"]["failed"] == 1
+    assert "sent to 0 of 1 emergency contact(s)" in payload["note"]
+    assert "balance or quota" in payload["note"]
+    alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
+    assert alerts["unread"] == base_unread + 3
+    latest = alerts["items"][0]
+    assert latest["title"] == "Lockdown SMS failed: Alert Amma"
+    assert "Insufficient credits" in latest["message"]
+    assert (
+        latest["details"]["error_detail"]
+        == "Insufficient credits: top up your SMS balance"
+    )
+    assert latest["details"]["device_id"] == device_id
+
+    read = client.post(
+        f"/api/v1/admin/alerts/{latest['id']}/read", headers=admin_headers
+    )
+    assert read.status_code == 200, read.text
+    assert read.json()["is_read"] is True
+    assert read.json()["read_by_user_id"] is not None
+
+    missing = client.post("/api/v1/admin/alerts/not-a-real-alert/read", headers=admin_headers)
+    assert missing.status_code == 404
+
+    unread_only = client.get(
+        "/api/v1/admin/alerts?unread_only=true", headers=admin_headers
+    ).json()
+    assert all(item["is_read"] is False for item in unread_only["items"])
+    assert unread_only["unread"] == base_unread + 2
+
+    read_all = client.post("/api/v1/admin/alerts/read-all", headers=admin_headers)
+    assert read_all.status_code == 200, read_all.text
+    assert read_all.json()["unread"] == 0
+    assert read_all.json()["marked_read"] >= 3
+    assert all(item["is_read"] for item in read_all.json()["items"])
+
+    assert client.get("/api/v1/admin/alerts").status_code == 401
+    assert client.post("/api/v1/admin/alerts/read-all").status_code == 401

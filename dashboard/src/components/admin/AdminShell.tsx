@@ -37,6 +37,7 @@ import {
 } from "@/lib/navigation";
 import type { CriticalItem } from "@/lib/admin-ui";
 import { classNames, elapsedLabel } from "@/lib/admin-ui";
+import AlertBox from "@/components/admin/AlertBox";
 
 const NAV_ICONS: Record<NavIcon, LucideIcon> = {
   activity: Activity,
@@ -160,6 +161,7 @@ function Sidebar({
 }
 
 export default function AdminShell({
+  token,
   role,
   name,
   email,
@@ -167,6 +169,8 @@ export default function AdminShell({
   onNavigate,
   onOpenEmergency,
   criticalItems,
+  alertRefreshSignal,
+  onOpenGuard,
   theme,
   onToggleTheme,
   onRefresh,
@@ -178,6 +182,7 @@ export default function AdminShell({
   autopilotArmed,
   children,
 }: {
+  token: string;
   role: string;
   name?: string;
   email?: string;
@@ -185,6 +190,8 @@ export default function AdminShell({
   onNavigate: (tab: TabId) => void;
   onOpenEmergency: () => void;
   criticalItems: CriticalItem[];
+  alertRefreshSignal?: number;
+  onOpenGuard?: (deviceId: string) => void;
   theme: "light" | "dark";
   onToggleTheme: () => void;
   onRefresh: () => void;
@@ -313,6 +320,11 @@ export default function AdminShell({
                   Ctrl K
                 </kbd>
               </button>
+              <AlertBox
+                token={token}
+                refreshSignal={alertRefreshSignal}
+                onOpenGuard={onOpenGuard}
+              />
               <button
                 type="button"
                 onClick={onToggleTheme}

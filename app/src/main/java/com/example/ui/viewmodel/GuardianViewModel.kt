@@ -417,7 +417,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { repo.updateChecklistNotes(item, notes) }
     }
 
-    fun addTrustedContact(name: String, relation: String, phone: String, consent: Boolean) {
+    fun addTrustedContact(name: String, relation: String, phone: String, consent: Boolean = true) {
         if (name.isBlank() || phone.isBlank()) return
         viewModelScope.launch {
             try {

@@ -822,7 +822,7 @@ fun GuardSetupScreen(
     var contactRelation by rememberSaveable { mutableStateOf("") }
     var contactPhone by rememberSaveable { mutableStateOf("") }
     var contactLanguage by rememberSaveable { mutableStateOf("en") }
-    var contactConsent by rememberSaveable { mutableStateOf(false) }
+    var contactConsent by rememberSaveable { mutableStateOf(true) }
     var contactEditing by rememberSaveable { mutableStateOf(false) }
     var contactSaved by remember { mutableStateOf(false) }
     var contactError by remember { mutableStateOf<String?>(null) }

@@ -500,7 +500,7 @@ class GuardianRepository(
         name: String,
         relation: String,
         rawPhone: String,
-        smsConsent: Boolean,
+        smsConsent: Boolean = true,
     ): String {
         val cleanName = name.trim()
         val cleanRelation = relation.trim().ifBlank { "Family" }

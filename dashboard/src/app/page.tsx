@@ -919,6 +919,7 @@ export default function AdminDashboardPage() {
   return (
     <>
       <AdminShell
+        token={token}
         role={role}
         name={displayName}
         email={accountEmail || email}
@@ -926,6 +927,8 @@ export default function AdminDashboardPage() {
         onNavigate={navigate}
         onOpenEmergency={() => openAlert()}
         criticalItems={criticalItems}
+        alertRefreshSignal={lastUpdated?.getTime() ?? 0}
+        onOpenGuard={openGuard}
         theme={theme}
         onToggleTheme={toggleTheme}
         onRefresh={() => void refreshAll()}

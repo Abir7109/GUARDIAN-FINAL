@@ -829,3 +829,23 @@ class AppActivityEvent(Base):
         Index("ix_app_activity_user_occurred", "user_id", "occurred_at"),
         Index("ix_app_activity_type_occurred", "event_type", "occurred_at"),
     )
+
+
+class AdminAlert(Base):
+    """Failure or warning notice shown in the admin notification box."""
+
+    __tablename__ = "admin_alerts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(16), default="error", nullable=False)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    message: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    resource_type: Mapped[Optional[str]] = mapped_column(String(48))
+    resource_id: Mapped[Optional[str]] = mapped_column(String(64))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    read_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))

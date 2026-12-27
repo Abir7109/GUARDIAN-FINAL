@@ -802,7 +802,7 @@ fun TrustedContactsScreen(
     var emergencyRelation by remember { mutableStateOf("") }
     var emergencyPhone by remember { mutableStateOf("") }
     var emergencyLanguage by remember { mutableStateOf("en") }
-    var emergencyConsent by remember { mutableStateOf(false) }
+    var emergencyConsent by remember { mutableStateOf(true) }
     var emergencyError by remember { mutableStateOf<String?>(null) }
     var editorAutoOpened by remember { mutableStateOf(false) }
     val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
@@ -894,7 +894,7 @@ fun TrustedContactsScreen(
                             emergencyRelation = ""
                             emergencyPhone = ""
                             emergencyLanguage = "en"
-                            emergencyConsent = false
+                            emergencyConsent = true
                             emergencyError = null
                             showEmergencyDialog = true
                         },
@@ -1024,7 +1024,7 @@ fun TrustedContactsScreen(
         var name by remember { mutableStateOf("") }
         var relation by remember { mutableStateOf("") }
         var phone by remember { mutableStateOf("") }
-        var consent by remember { mutableStateOf(false) }
+        var consent by remember { mutableStateOf(true) }
         val fieldColors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = SoftCharcoal,
             unfocusedBorderColor = SoftOutline,

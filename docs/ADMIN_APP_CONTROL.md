@@ -514,3 +514,30 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `v1.2.*` through `v1.6.5` website APK paths 301-redirect to it.
 - Unit coverage: backend 54 tests; Android 76 tests plus signed release
   assembly.
+
+## 1.6.7 — SMS consent ticked by default and admin notification box
+
+- Android: the emergency-contact SMS consent checkbox is ticked by default in
+  the trusted-contact add dialog, the primary emergency contact editor, and the
+  Guard setup contact form, so new contacts sync and receive SMS alerts without
+  extra taps.
+- Backend: every SMS failure is recorded in a persistent admin alert feed
+  (`admin_alerts`: lockdown SMS failures/skips/no-contact, contact add/update
+  SMS failures, emergency case-file SMS failures) with the provider error
+  detail, e.g. "SMS balance or quota may be exhausted (Insufficient credits)".
+  Update-push and admin notification push failures are recorded too. Lockdown
+  command notes now include the first failure reason.
+- Admin dashboard: header notification bell with unread badge opens a
+  notification box listing failures/warnings, with per-item Mark read, Mark
+  all read, refresh, time, category, and an Open device link for device alerts.
+  Endpoints: `GET /api/v1/admin/alerts`, `POST /api/v1/admin/alerts/{id}/read`,
+  `POST /api/v1/admin/alerts/read-all` (reviewer/admin).
+- Migrations: `020_admin_alerts` creates the `admin_alerts` table;
+  `021_seed_app_release_167` activates `1.6.7` with
+  `min_supported_version_code = 16` (force update) and `push_pending = true`.
+- Release APK: version code 16 / `1.6.7`, 51,774,673 bytes, SHA-256
+  `df6f3d7aff876ebacb2e4c77ec585f0e7bd8dc7e26a90af51974f6f730d67970`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.7.apk`; older
+  `v1.2.*` through `v1.6.6` website APK paths 301-redirect to it.
+- Unit coverage: backend 55 tests; Android 76 tests plus signed release
+  assembly.

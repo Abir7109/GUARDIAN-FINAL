@@ -26,6 +26,7 @@ from app.models.entities import (
     TrustedContact,
     User,
 )
+from app.services.admin_alerts import record_admin_alert
 from app.services.audit import record_audit
 from app.services.case_file import build_structured_payload, latest_case_file
 from app.services.case_file_pdf import render_case_file_pdf
@@ -503,6 +504,61 @@ def contact_saved_sms_body(
     )
 
 
+_BALANCE_HINTS = (
+    "insufficient",
+    "balance",
+    "credit",
+    "quota",
+    "out of sms",
+    "no sms left",
+    "limit exceeded",
+    "exhaust",
+    "top up",
+    "top-up",
+    "recharge",
+)
+
+
+def sms_failure_reason(
+    error_code: Optional[str], error_detail: Optional[str] = None
+) -> str:
+    """Turn a provider error code/detail into a readable admin-facing reason."""
+    code = (error_code or "").strip()
+    detail = (error_detail or "").strip()
+    lowered = f"{code} {detail}".lower()
+    if any(hint in lowered for hint in _BALANCE_HINTS):
+        if detail:
+            return f"SMS balance or quota may be exhausted ({detail})."
+        return "SMS balance or quota may be exhausted."
+    friendly = {
+        "textbee_not_configured": "SMS provider is not configured (TEXTBEE_API_KEY is missing).",
+        "twilio_not_configured": "Twilio credentials are not configured.",
+        "twilio_sms_sender_missing": "Twilio SMS sender is not configured.",
+        "textbee_network_error": "Could not reach TextBee (network error).",
+        "twilio_network_error": "Could not reach Twilio (network error).",
+        "textbee_invalid_response": "TextBee returned an unreadable response.",
+        "textbee_send_rejected": "TextBee rejected the SMS send.",
+        "twilio_invalid_response": "Twilio returned an unreadable response.",
+        "invalid_phone": "The contact phone number is invalid.",
+    }
+    if code.startswith("send_error:"):
+        kind = code.split(":", 1)[1] or "exception"
+        return f"SMS send raised {kind}" + (f" ({detail})." if detail else ".")
+    if code in friendly:
+        if detail and code in {
+            "textbee_network_error",
+            "twilio_network_error",
+            "textbee_send_rejected",
+            "textbee_invalid_response",
+            "twilio_invalid_response",
+        }:
+            return f"{friendly[code]} ({detail})"
+        return friendly[code]
+    if detail:
+        return detail if detail.endswith((".", "!")) else f"{detail}."
+    return code or "Unknown SMS provider error."
+
+
 async def _send_contact_sms(
     contact: TrustedContact, phone: str, body: str
 ) -> dict[str, Any]:
@@ -512,6 +568,7 @@ async def _send_contact_sms(
         result = await send_plain_sms(phone, body)
     except Exception as exc:  # noqa: BLE001 - notifications must never break callers
         logger.warning("Contact SMS to %s failed: %s", masked, type(exc).__name__)
+        code = f"send_error:{type(exc).__name__}"
         return {
             "contact_id": contact.id,
             "name": contact.name,
@@ -519,7 +576,9 @@ async def _send_contact_sms(
             "ok": False,
             "provider": provider,
             "message_id": None,
-            "error": f"send_error:{type(exc).__name__}",
+            "error": code,
+            "error_code": code,
+            "error_detail": str(exc)[:300] or None,
         }
     return {
         "contact_id": contact.id,
@@ -529,6 +588,8 @@ async def _send_contact_sms(
         "provider": provider,
         "message_id": result.sid,
         "error": result.error_code or result.error_detail,
+        "error_code": result.error_code,
+        "error_detail": result.error_detail,
     }
 
 
@@ -575,6 +636,71 @@ async def notify_contacts_about_lockdown(
         "results": results,
         "skipped_contacts": skipped,
     }
+    if not contacts:
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="warning",
+            title="Lockdown SMS not sent",
+            message=(
+                "Lockdown was engaged but no consented emergency contact is saved "
+                "for SMS alerts on this device."
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "device_id": device.id,
+                "user_id": device.user_id,
+                "reason_code": "no_consented_contacts",
+                "admin_reason": (reason or "")[:200],
+            },
+        )
+    for item in results:
+        if item["ok"]:
+            continue
+        why = sms_failure_reason(item.get("error_code"), item.get("error_detail"))
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="error",
+            title=f"Lockdown SMS failed: {item['name']}",
+            message=(
+                f"Could not send the lockdown SMS to {item['name']} "
+                f"({item['to_masked']}) via {item['provider']}. {why}"
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "device_id": device.id,
+                "user_id": device.user_id,
+                "contact_id": item["contact_id"],
+                "to_masked": item["to_masked"],
+                "provider": item["provider"],
+                "error_code": item.get("error_code"),
+                "error_detail": item.get("error_detail"),
+                "admin_reason": (reason or "")[:200],
+            },
+        )
+    for item in skipped:
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="warning",
+            title=f"Lockdown SMS skipped: {item['name']}",
+            message=(
+                f"Lockdown SMS was not sent to {item['name']} because the saved "
+                "phone number is invalid."
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "device_id": device.id,
+                "user_id": device.user_id,
+                "contact_id": item["contact_id"],
+                "reason_code": item.get("reason"),
+                "admin_reason": (reason or "")[:200],
+            },
+        )
     record_audit(
         db,
         actor_user_id=admin.id if admin else None,
@@ -598,6 +724,7 @@ async def notify_contacts_about_lockdown(
                     "to_masked": item["to_masked"],
                     "ok": item["ok"],
                     "error": item["error"],
+                    "error_detail": item.get("error_detail"),
                 }
                 for item in results
             ],
@@ -639,6 +766,26 @@ async def notify_contact_saved(
     phone = contact_phone(contact)
     if phone is None:
         outcome["error"] = "invalid_phone"
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="warning",
+            title=f"Emergency contact SMS skipped: {contact.name}",
+            message=(
+                f"The contact notice SMS was not sent to {contact.name} "
+                "because the saved phone number is invalid."
+            ),
+            resource_type="trusted_contact",
+            resource_id=contact.id,
+            details={
+                "owner_user_id": owner.id,
+                "contact_id": contact.id,
+                "created": created,
+                "to_masked": outcome["to_masked"],
+                "reason_code": "invalid_phone",
+            },
+        )
+        db.commit()
         return outcome
     outcome["to_masked"] = mask_phone(phone)
     body = contact_saved_sms_body(contact, owner_display_name(owner), created=created)
@@ -649,6 +796,29 @@ async def notify_contact_saved(
         message_id=result["message_id"],
         error=result["error"],
     )
+    if not result["ok"]:
+        why = sms_failure_reason(result.get("error_code"), result.get("error_detail"))
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="error",
+            title=f"Emergency contact SMS failed: {contact.name}",
+            message=(
+                f"Could not send the contact notice SMS to {contact.name} "
+                f"({outcome['to_masked']}) via {outcome['provider']}. {why}"
+            ),
+            resource_type="trusted_contact",
+            resource_id=contact.id,
+            details={
+                "owner_user_id": owner.id,
+                "contact_id": contact.id,
+                "created": created,
+                "to_masked": outcome["to_masked"],
+                "provider": outcome["provider"],
+                "error_code": result.get("error_code"),
+                "error_detail": result.get("error_detail"),
+            },
+        )
     record_audit(
         db,
         actor_user_id=owner.id,
@@ -811,6 +981,27 @@ async def dispatch_emergency_contact(
         alert.error_code = sms_result.error_code
         alert.error_detail = sms_result.error_detail
         alert.status = "sms_failed" if call_result.ok else "failed"
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="error",
+            title=f"Emergency SMS failed: {contact.name}",
+            message=(
+                f"Emergency draft case-file SMS to {contact.name} "
+                f"({alert.to_masked}) via {alert.provider} failed. "
+                f"{sms_failure_reason(sms_result.error_code, sms_result.error_detail)}"
+            ),
+            resource_type="emergency_contact_alert",
+            resource_id=alert.id,
+            details={
+                "incident_id": incident.id,
+                "contact_id": contact.id,
+                "to_masked": alert.to_masked,
+                "provider": alert.provider,
+                "error_code": sms_result.error_code,
+                "error_detail": sms_result.error_detail,
+            },
+        )
     elif call_result.ok:
         alert.status = "ready"
     else:

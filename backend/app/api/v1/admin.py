@@ -69,6 +69,7 @@ from app.schemas.dto import (
     KnowledgeDocCreate,
     RoleUpdateRequest,
 )
+from app.services import admin_alerts as admin_alerts_service
 from app.services import autopilot as autopilot_service
 from app.services import push as push_service
 from app.services import update_push as update_push_service
@@ -89,6 +90,7 @@ from app.services.emergency_contact import (
     primary_contact,
     provider_status,
     reveal_phone,
+    sms_failure_reason,
 )
 from app.services.guard_devices import has_location_consent
 
@@ -2362,6 +2364,19 @@ async def create_guard_command(
                 f" Lockdown SMS sent to {sent} of {contacts} emergency contact(s); "
                 f"{not_reached} could not be reached."
             )
+            failed_items = [
+                item for item in sms_notifications.get("results", []) if not item.get("ok")
+            ]
+            if failed_items:
+                note += " " + sms_failure_reason(
+                    failed_items[0].get("error_code"),
+                    failed_items[0].get("error_detail"),
+                )
+            elif sms_notifications.get("skipped"):
+                note += (
+                    f" {sms_notifications['skipped']} contact(s) have an invalid "
+                    "saved phone number."
+                )
     return {
         "id": command.id,
         "status": command.status,
@@ -2696,6 +2711,40 @@ def update_app_config(
     return {"values": _app_config_values(db)}
 
 
+@router.get("/alerts")
+def list_admin_alerts_endpoint(
+    unread_only: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    _: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    return admin_alerts_service.list_alerts(
+        db, limit=limit, unread_only=unread_only
+    )
+
+
+@router.post("/alerts/read-all")
+def mark_all_admin_alerts_read_endpoint(
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    updated = admin_alerts_service.mark_all_read(db, admin)
+    payload = admin_alerts_service.list_alerts(db, limit=50)
+    return {"marked_read": updated, **payload}
+
+
+@router.post("/alerts/{alert_id}/read")
+def mark_admin_alert_read_endpoint(
+    alert_id: str,
+    admin: User = Depends(require_roles("reviewer", "admin")),
+    db: Session = Depends(get_db),
+):
+    alert = admin_alerts_service.mark_read(db, alert_id, admin)
+    if alert is None:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return admin_alerts_service.serialize_alert(alert)
+
+
 @router.get("/notifications")
 def list_admin_notifications(
     limit: int = Query(default=50, ge=1, le=200),
@@ -2844,6 +2893,31 @@ def send_admin_notification(
         )
     if invalid_tokens:
         db.commit()
+
+    if push_enabled and (
+        push_totals["failed"] > 0
+        or (push_totals["skipped"] > 0 and not push_service.is_configured())
+    ):
+        admin_alerts_service.record_admin_alert(
+            db,
+            category="push",
+            severity="warning",
+            title="Admin notification push failed",
+            message=(
+                f"Notification \"{body.title.strip()[:80]}\" was saved in-app for "
+                f"{len(notifications)} recipient(s), but push delivery failed "
+                f"({push_totals['failed']} failed, {push_totals['skipped']} skipped). "
+                "Check FCM configuration."
+            ),
+            resource_type="notification",
+            details={
+                "target_type": body.target_type,
+                "target_id": body.target_id,
+                "recipients": len(notifications),
+                "push": push_totals,
+                "fcm_configured": push_service.is_configured(),
+            },
+        )
 
     record_audit(
         db,

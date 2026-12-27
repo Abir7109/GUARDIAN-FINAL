@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.entities import AppRelease, GuardDevice
 from app.services import push as push_service
+from app.services.admin_alerts import record_admin_alert
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,30 @@ def send_release_update_push(db: Session, release: AppRelease) -> dict[str, Any]
     }
     if result.get("reason"):
         stats["reason"] = result.get("reason")
+    if stats["failed"] > 0 or stats.get("reason") == "fcm_credentials_error":
+        reason_text = (
+            "FCM service account credentials are invalid or unavailable."
+            if stats.get("reason") == "fcm_credentials_error"
+            else f"{stats['failed']} of {stats['devices']} device token(s) rejected the push."
+        )
+        record_admin_alert(
+            db,
+            category="push",
+            severity="warning" if stats["sent"] > 0 else "error",
+            title=f"Update push failed: Guardian AI {release.version_name}",
+            message=(
+                f"Could not deliver the update push announcement for "
+                f"Guardian AI {release.version_name}: {reason_text}"
+            ),
+            resource_type="app_release",
+            resource_id=release.id,
+            details={
+                **stats,
+                "version_code": release.version_code,
+                "version_name": release.version_name,
+            },
+        )
+        db.commit()
     logger.info(
         "Release %s (code %s) update push across %s device token(s): "
         "sent=%s failed=%s skipped=%s invalid=%s",

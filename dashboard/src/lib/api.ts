@@ -228,6 +228,26 @@ export interface AdminNotificationRow {
   created_at?: string | null;
 }
 
+export interface AdminAlert {
+  id: string;
+  category: string;
+  severity: "error" | "warning" | "info" | string;
+  title: string;
+  message: string;
+  resource_type?: string | null;
+  resource_id?: string | null;
+  details?: Record<string, unknown>;
+  created_at?: string | null;
+  read_at?: string | null;
+  read_by_user_id?: string | null;
+  is_read: boolean;
+}
+
+export interface AdminAlertListResponse {
+  items: AdminAlert[];
+  unread: number;
+}
+
 export interface NotificationUnsendResult {
   batch_id: string;
   revoked: number;
