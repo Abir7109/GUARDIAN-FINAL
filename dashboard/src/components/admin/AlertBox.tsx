@@ -47,9 +47,11 @@ export default function AlertBox({
         setUnread(Number(data.unread) || 0);
         setError("");
       } catch (err) {
-        if (!silent) {
-          setError(err instanceof Error ? err.message : "Could not load notifications");
-        }
+        setError(
+          err instanceof Error
+            ? `Notification check failed: ${err.message}`
+            : "Could not load notifications"
+        );
       } finally {
         if (!silent) setLoading(false);
       }
@@ -207,7 +209,8 @@ export default function AlertBox({
                 <CheckCircle2 className="mb-2 h-6 w-6 text-success-fg" />
                 <p className="text-sm font-medium text-ink">All clear</p>
                 <p className="mt-1 text-xs leading-5 text-muted">
-                  SMS, push, and admin failures will appear here automatically.
+                  SMS, push, Guard, AI, sync, and autopilot failures will appear
+                  here automatically.
                 </p>
               </div>
             ) : (

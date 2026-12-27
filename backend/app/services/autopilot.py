@@ -25,6 +25,7 @@ from app.models.entities import (
     User,
     UserProfile,
 )
+from app.services.admin_alerts import record_admin_alert, record_ai_fallback_alert
 from app.services.audit import record_audit
 from app.services.case_file import enhance_case_file, latest_case_file
 from app.services.emergency_contact import (
@@ -54,9 +55,9 @@ AUTOPILOT_SYSTEM_PROMPT = (
     + """
 
 ADMIN AUTOPILOT RULES:
-7. You are assisting human admins while they are away; you can never approve, close, reject, or delete anything, and you never file an official GD.
-8. Use only the facts in the provided digest. Never invent events, identities, or outcomes.
-9. Output strict JSON when asked. Keep summaries short, factual, and actionable."""
+8. You are assisting human admins while they are away; you can never approve, close, reject, or delete anything, and you never file an official GD.
+9. Use only the facts in the provided digest. Never invent events, identities, or outcomes.
+10. Output strict JSON when asked. Keep summaries short, factual, and actionable."""
 )
 
 
@@ -126,6 +127,29 @@ def _activity(
         tokens_used=tokens_used,
     )
     db.add(entry)
+    if status in {"warning", "error"} and kind not in {"triage"}:
+        resource_type = (
+            "guard_device" if device_id else "incident" if incident_id else "autopilot"
+        )
+        resource_id = device_id or incident_id or "autopilot"
+        alert = record_admin_alert(
+            db,
+            category="autopilot",
+            severity="error" if status == "error" else "warning",
+            title=title,
+            message=detail or f"Autopilot {kind} needs attention.",
+            resource_type=resource_type,
+            resource_id=resource_id,
+            details={
+                "kind": kind,
+                "incident_id": incident_id,
+                "device_id": device_id,
+                "autopilot_activity": True,
+            },
+            dedupe_minutes=60,
+        )
+        if device_id and "device_id" not in (alert.details or {}):
+            alert.details = {**(alert.details or {}), "device_id": device_id}
     return entry
 
 
@@ -432,6 +456,16 @@ async def _triage_events(
     )
     triage = _parse_triage(result.text, result.parsed_json, fallback)
     tokens = result.prompt_tokens + result.completion_tokens
+    record_ai_fallback_alert(
+        db,
+        feature="autopilot_triage",
+        provider=result.provider,
+        model=result.model,
+        error=result.error,
+        resource_type="autopilot",
+        resource_id="1",
+        dedupe_minutes=15,
+    )
     _record_interaction(
         db,
         cfg,
@@ -785,9 +819,21 @@ async def _handle_critical_events(
         return
     try:
         triage, _ = await _triage_events(db, cfg, events, now)
-    except Exception:  # noqa: BLE001 - a failed triage must not block the action ladder
+    except Exception as exc:  # noqa: BLE001 - a failed triage must not block the action ladder
         logger.exception("Autopilot triage failed; using deterministic summary")
         db.rollback()
+        record_admin_alert(
+            db,
+            category="autopilot",
+            severity="error",
+            title="Autopilot triage failed",
+            message=f"Critical event triage crashed; using a deterministic summary. {type(exc).__name__}: {str(exc)[:200]}",
+            resource_type="autopilot",
+            resource_id="1",
+            details={"event_count": len(events)},
+            dedupe_minutes=15,
+        )
+        db.commit()
         triage = _deterministic_triage(events)
     db.refresh(cfg)
     if not cfg.enabled:
@@ -802,9 +848,20 @@ async def _handle_critical_events(
             now=now,
             incident_id=events[0].incident_id if events else None,
         )
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         logger.exception("Autopilot notification failed")
         db.rollback()
+        record_admin_alert(
+            db,
+            category="autopilot",
+            severity="error",
+            title="Autopilot admin notification failed",
+            message=f"Could not save the admin alert for critical guard activity. {type(exc).__name__}: {str(exc)[:200]}",
+            resource_type="autopilot",
+            resource_id="1",
+            dedupe_minutes=15,
+            commit=True,
+        )
 
     handled_devices: set[str] = set()
     drafted_incidents: set[str] = set()
@@ -816,9 +873,21 @@ async def _handle_critical_events(
             reason = f"Autopilot response to {event.event_type}"
             try:
                 _queue_checkin(db, cfg, device, reason, now)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 logger.exception("Autopilot check-in queueing failed")
                 db.rollback()
+                record_admin_alert(
+                    db,
+                    category="autopilot",
+                    severity="error",
+                    title="Autopilot check-in queueing failed",
+                    message=f"Could not queue a welfare check-in for {device.label}. {type(exc).__name__}: {str(exc)[:200]}",
+                    resource_type="guard_device",
+                    resource_id=device.id,
+                    details={"device_id": device.id},
+                    dedupe_minutes=15,
+                    commit=True,
+                )
         incident = _find_incident(db, event)
         if incident is not None and incident.id not in drafted_incidents:
             drafted_incidents.add(incident.id)
@@ -842,9 +911,21 @@ async def _handle_critical_events(
                         now,
                         f"Emergency escalation after {event.event_type}",
                     )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
                 logger.exception("Autopilot GD draft or emergency contact escalation failed")
                 db.rollback()
+                record_admin_alert(
+                    db,
+                    category="autopilot",
+                    severity="error",
+                    title="Autopilot emergency draft failed",
+                    message=f"GD draft or emergency contact escalation crashed for incident {incident.id}. {type(exc).__name__}: {str(exc)[:200]}",
+                    resource_type="incident",
+                    resource_id=incident.id,
+                    details={"incident_id": incident.id},
+                    dedupe_minutes=15,
+                    commit=True,
+                )
 
 
 async def _scan_active_incidents(db: Session, cfg: AutopilotConfig, now: datetime) -> None:
@@ -947,15 +1028,37 @@ async def run_tick(db: Session) -> None:
         try:
             if cfg.enabled:
                 await _scan_active_incidents(db, cfg, now)
-        except Exception:  # noqa: BLE001 - scans are best-effort
+        except Exception as exc:  # noqa: BLE001 - scans are best-effort
             logger.exception("Autopilot active-incident scan failed")
             db.rollback()
+            record_admin_alert(
+                db,
+                category="autopilot",
+                severity="error",
+                title="Autopilot active-incident scan failed",
+                message=f"The proactive incident scan crashed. {type(exc).__name__}: {str(exc)[:200]}",
+                resource_type="autopilot",
+                resource_id="1",
+                dedupe_minutes=15,
+                commit=True,
+            )
         try:
             if cfg.enabled:
                 _scan_offline_devices(db, cfg, now)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             logger.exception("Autopilot offline-device scan failed")
             db.rollback()
+            record_admin_alert(
+                db,
+                category="autopilot",
+                severity="error",
+                title="Autopilot offline-device scan failed",
+                message=f"The offline-device scan crashed. {type(exc).__name__}: {str(exc)[:200]}",
+                resource_type="autopilot",
+                resource_id="1",
+                dedupe_minutes=15,
+                commit=True,
+            )
         cfg.incident_scan_at = now
 
     cfg.last_tick_at = now
@@ -1014,6 +1117,16 @@ async def build_handover(db: Session, cfg: AutopilotConfig, now: datetime) -> st
             temperature=0.2,
             max_tokens=250,
         )
+        record_ai_fallback_alert(
+            db,
+            feature="autopilot_handover",
+            provider=result.provider,
+            model=result.model,
+            error=result.error,
+            resource_type="autopilot",
+            resource_id="1",
+            dedupe_minutes=15,
+        )
         _record_interaction(
             db,
             cfg,
@@ -1070,9 +1183,19 @@ async def disengage(db: Session, admin: User) -> AutopilotConfig:
     _, _, _, deterministic = _handover_context(db, cfg, now)
     try:
         handover = await asyncio.wait_for(build_handover(db, cfg, now), timeout=8.0)
-    except Exception:  # noqa: BLE001 - handover must never block disarm
+    except Exception as exc:  # noqa: BLE001 - handover must never block disarm
         logger.exception("Autopilot handover generation failed; using deterministic note")
         db.rollback()
+        record_admin_alert(
+            db,
+            category="autopilot",
+            severity="warning",
+            title="Autopilot handover generation failed",
+            message=f"Used the deterministic handover note instead. {type(exc).__name__}: {str(exc)[:200]}",
+            resource_type="autopilot",
+            resource_id="1",
+            dedupe_minutes=15,
+        )
         handover = deterministic
     _activity(
         db,

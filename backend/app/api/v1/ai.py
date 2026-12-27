@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.ai.provider import LLMRouter, redact_sensitive_fields
+from app.ai.provider import LLMRouter, plain_chat_text, redact_sensitive_fields
 from app.ai.safety import agent_output_is_safe as _agent_output_is_safe
 from app.ai.trust import ClaimVerifier
 from app.core.database import get_db
@@ -50,6 +50,7 @@ from app.schemas.dto import (
     ReportDraftRequest,
     ReportDraftResponse,
 )
+from app.services.admin_alerts import record_ai_fallback_alert
 from app.services.audit import record_audit
 from app.services.case_file import (
     _next_version,
@@ -73,6 +74,25 @@ def _require_ai_consent(db: Session, user_id: str) -> None:
             status_code=403,
             detail="AI processing consent is disabled for this account. Update privacy settings to enable AI features.",
         )
+
+
+def _alert_ai_fallback(
+    db: Session,
+    res: Any,
+    feature: str,
+    *,
+    resource_type: Optional[str] = None,
+    resource_id: Optional[str] = None,
+) -> None:
+    record_ai_fallback_alert(
+        db,
+        feature=feature,
+        provider=res.provider,
+        model=res.model,
+        error=res.error,
+        resource_type=resource_type,
+        resource_id=resource_id,
+    )
 
 
 def _dedupe_citations(citations: list[CitationItem]) -> list[CitationItem]:
@@ -525,6 +545,13 @@ async def ai_action_plan(
         contains_sensitive_incident_data=payload is not None,
         preferred_provider="gemini",
     )
+    _alert_ai_fallback(
+        db,
+        result,
+        "action_plan",
+        resource_type="incident",
+        resource_id=incident.id if incident else None,
+    )
     parsed = _extract_json_object(result.text)
     provider_used = result.provider
     model_used = result.model
@@ -765,6 +792,9 @@ async def incident_agent(
         json_mode=True,
         contains_sensitive_incident_data=True,
         preferred_provider="gemini",
+    )
+    _alert_ai_fallback(
+        db, result, "incident_agent", resource_type="incident", resource_id=incident.id
     )
     parsed = _extract_json_object(result.text)
     summary = fallback_summary
@@ -1051,7 +1081,9 @@ async def ai_chat(
         f"Verified Knowledge Context:\n{evidence_block or 'NONE RETRIEVED'}\n"
         "If verified context is NONE, do not invent official facts, numbers, or URLs; "
         "answer only from the confirmed incident record and universal safety steps, and state uncertainty. "
-        "Cite source titles and verification dates when evidence is provided."
+        "Cite source titles and verification dates when evidence is provided. "
+        "Formatting: reply as clean conversational plain text. Never use Markdown symbols "
+        "such as **, *, #, or backticks. Use short paragraphs and start list lines with '1.' or '•'."
     )
 
     res = await llm_router.generate(
@@ -1059,6 +1091,13 @@ async def ai_chat(
         deterministic_fallback_text=fallback_text,
         contains_sensitive_incident_data=contains_sensitive,
         preferred_provider="groq",
+    )
+    _alert_ai_fallback(
+        db,
+        res,
+        "assistant_chat",
+        resource_type="incident" if body.incident_id else None,
+        resource_id=body.incident_id,
     )
     _log_ai(
         db,
@@ -1084,7 +1123,7 @@ async def ai_chat(
     db.commit()
 
     return AIChatResponse(
-        answer=res.text,
+        answer=plain_chat_text(res.text),
         language=lang,
         provider_used=res.provider,
         model_used=res.model,
@@ -1209,6 +1248,9 @@ async def summarise_incident(
         contains_sensitive_incident_data=True,
         preferred_provider="groq",
     )
+    _alert_ai_fallback(
+        db, res, "summarise", resource_type="incident", resource_id=inc.id
+    )
     inc.ai_summary = res.text
     _log_ai(
         db,
@@ -1265,6 +1307,9 @@ async def generate_report_draft(
         deterministic_fallback_text=deterministic_draft,
         contains_sensitive_incident_data=True,
         preferred_provider="gemini",
+    )
+    _alert_ai_fallback(
+        db, res, "report_draft", resource_type="incident", resource_id=inc.id
     )
 
     draft = ReportDraft(

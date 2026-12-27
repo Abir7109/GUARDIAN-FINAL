@@ -425,7 +425,7 @@ fun AssistantScreen(
                                             IconButton(
                                                 onClick = {
                                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                    cm.setPrimaryClip(ClipData.newPlainText("Guardian AI", msg.text))
+                                                    cm.setPrimaryClip(ClipData.newPlainText("Guardian AI", cleanAssistantMarkdown(msg.text)))
                                                     viewModel.showMessage("Response copied.")
                                                 },
                                                 modifier = Modifier.size(28.dp),
@@ -444,7 +444,9 @@ fun AssistantScreen(
                                     }
                                 }
                                 Text(
-                                    text = msg.text,
+                                    text = remember(msg.text) {
+                                        if (isUser) androidx.compose.ui.text.AnnotatedString(msg.text) else assistantAnnotatedText(msg.text)
+                                    },
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = if (isUser) OnCharcoal else TextPrimary,
                                 )

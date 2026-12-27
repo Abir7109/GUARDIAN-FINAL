@@ -13,7 +13,7 @@ from app.ai.provider import LLMRouter
 from app.ai.safety import agent_output_is_safe
 from app.api.v1.app_control import DEFAULT_APP_CONFIG, PUBLIC_CONFIG_KEYS
 from app.core.config import get_settings
-from app.core.database import get_db
+from app.core.database import SessionLocal, get_db
 from app.core.rate_limit import ai_rate_limiter, rate_limit_by_user
 from app.core.security import require_roles
 from app.core.ttl_cache import sentinel_brief_cache
@@ -98,6 +98,87 @@ router = APIRouter(prefix="/admin", tags=["Administration & Reviewer"])
 rag_pipeline = HybridRAGPipeline()
 ml_service = MLInferenceService()
 llm_router = LLMRouter()
+
+
+def _push_guard_command(
+    command_id: str,
+    device_id: str,
+    command_name: str,
+    token: str,
+    data: dict[str, Any],
+) -> None:
+    """Send the FCM wake-up for a Guard command and alert on any delivery failure."""
+    session = SessionLocal()
+    try:
+        try:
+            result = push_service.send_to_tokens(
+                [token], data=data, high_priority=True
+            )
+        except Exception as exc:  # noqa: BLE001 - background task must never crash
+            admin_alerts_service.record_admin_alert(
+                session,
+                category="push",
+                severity="error",
+                title=f"Guard command push failed: {command_name}",
+                message=(
+                    f"The FCM wake-up for the {command_name} command crashed. "
+                    f"The command will wait for the next device telemetry sync. "
+                    f"{type(exc).__name__}: {str(exc)[:200]}"
+                ),
+                resource_type="guard_device",
+                resource_id=device_id,
+                details={
+                    "device_id": device_id,
+                    "command_id": command_id,
+                    "command": command_name,
+                    "reason": "send_error",
+                },
+                commit=True,
+            )
+            return
+        if result.sent > 0:
+            return
+        reason = str(result.get("reason") or "")
+        if reason == "fcm_credentials_error":
+            detail = (
+                "FCM service account credentials are invalid or unavailable, so the "
+                "push wake-up could not be sent."
+            )
+        elif reason == "fcm_not_configured":
+            detail = (
+                "FCM is not configured, so the push wake-up could not be sent."
+            )
+        else:
+            detail = (
+                f"FCM rejected the push wake-up ({result.failed} failed, "
+                f"{int(result.get('skipped', 0))} skipped)."
+            )
+        admin_alerts_service.record_admin_alert(
+            session,
+            category="push",
+            severity="error" if result.failed > 0 or reason == "fcm_credentials_error" else "warning",
+            title=f"Guard command push failed: {command_name}",
+            message=(
+                f"{detail} The command will wait for the next device telemetry sync "
+                "(up to 15 minutes)."
+            ),
+            resource_type="guard_device",
+            resource_id=device_id,
+            details={
+                "device_id": device_id,
+                "command_id": command_id,
+                "command": command_name,
+                "sent": result.sent,
+                "failed": result.failed,
+                "skipped": int(result.get("skipped", 0)),
+                "invalid_tokens": len(result.invalid_tokens),
+                "reason": reason or None,
+                "fcm_configured": push_service.is_configured(),
+            },
+            commit=True,
+        )
+    finally:
+        session.close()
 
 # Reviewer decisions are a subset of the incident state machine. Reviewers may
 # close an incident straight from the queue, but cannot resurrect closed or
@@ -1134,6 +1215,14 @@ async def get_ai_briefing(
         contains_sensitive_incident_data=False,
         preferred_provider="groq",
     )
+    admin_alerts_service.record_ai_fallback_alert(
+        db,
+        feature="admin_briefing",
+        provider=res.provider,
+        model=res.model,
+        error=res.error,
+        resource_type="admin_briefing",
+    )
     db.add(
         AIInteraction(
             user_id=admin.id,
@@ -1612,6 +1701,18 @@ async def get_emergency_brief(
             provider_used = "deterministic_fallback"
             model_used = "sentinel-brief-v1"
             used_fallback = True
+        admin_alerts_service.record_ai_fallback_alert(
+            db,
+            feature="sentinel_brief",
+            provider=provider_used,
+            model=model_used,
+            error=(
+                result.error
+                or ("Model answer rejected by output safety guard" if output_guard_status == "rejected" else None)
+            ),
+            resource_type="incident",
+            resource_id=incident.id,
+        )
 
         sentinel_brief_cache.set(
             cache_key,
@@ -2335,16 +2436,39 @@ async def create_guard_command(
         )
     if device.fcm_token:
         background_tasks.add_task(
-            push_service.send_to_tokens,
-            [device.fcm_token],
-            data={
+            _push_guard_command,
+            command.id,
+            device.id,
+            command.command,
+            device.fcm_token,
+            {
                 "type": "guard_command",
                 "action": "sync",
                 "command_id": command.id,
                 "command": command.command,
             },
-            high_priority=True,
         )
+    else:
+        admin_alerts_service.record_admin_alert(
+            db,
+            category="push",
+            severity="warning",
+            title=f"Guard command push skipped: {command.command}",
+            message=(
+                "This device has no FCM push token, so no wake-up notification was "
+                "sent. The command will be delivered on the next device telemetry "
+                "sync (up to 15 minutes), or may expire first if the device stays offline."
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "device_id": device.id,
+                "command_id": command.id,
+                "command": command.command,
+                "reason": "no_push_token",
+            },
+        )
+        db.commit()
     note = (
         "Command queued for the next device telemetry sync (up to 15 minutes). "
         "An FCM wake-up is sent when the device has a push token. Location pings "
@@ -3005,6 +3129,25 @@ def unsend_admin_notification_batch(
             push_totals["failed"] += result.failed
             push_totals["skipped"] += int(result.get("skipped", 0))
             push_totals["invalid_tokens"] += len(result.invalid_tokens)
+
+    if push_totals["failed"] > 0 or (
+        push_totals["skipped"] > 0 and not push_service.is_configured()
+    ):
+        admin_alerts_service.record_admin_alert(
+            db,
+            category="push",
+            severity="warning",
+            title="Notification revoke push failed",
+            message=(
+                "The notification was revoked in-app, but the removal push to "
+                f"devices failed ({push_totals['failed']} failed, "
+                f"{push_totals['skipped']} skipped). Revoked notifications may "
+                "remain visible on devices until the app next syncs."
+            ),
+            resource_type="notification",
+            resource_id=batch_id,
+            details={"batch_id": batch_id, "push": push_totals},
+        )
 
     record_audit(
         db,

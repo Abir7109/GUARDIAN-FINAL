@@ -30,6 +30,7 @@ from app.schemas.dto import (
     SyncOutboxItem,
     VALID_INCIDENT_TRANSITIONS,
 )
+from app.services.admin_alerts import record_admin_alert
 from app.services.audit import record_audit
 from app.services.case_file import enhance_case_file, handle_incident_case_file_sync
 from app.services.gd_intake import mask_sender
@@ -644,6 +645,27 @@ def sync_offline_outbox(
             processed.append(item.client_event_id)
         except Exception as exc:
             failed.append({"client_event_id": item.client_event_id, "error": str(exc)})
+
+    if failed:
+        record_admin_alert(
+            db,
+            category="sync",
+            severity="warning",
+            title="Offline sync items failed",
+            message=(
+                f"{len(failed)} of {len(body.items)} offline sync item(s) failed "
+                f"for a device. First error: {failed[0]['error'][:200]}"
+            ),
+            resource_type="user",
+            resource_id=user.id,
+            details={
+                "user_id": user.id,
+                "failed": len(failed),
+                "total": len(body.items),
+                "errors": [item["error"][:200] for item in failed[:5]],
+            },
+            dedupe_minutes=60,
+        )
 
     record_audit(
         db,

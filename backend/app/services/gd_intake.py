@@ -29,6 +29,7 @@ from app.models.entities import (
     User,
     UserProfile,
 )
+from app.services.admin_alerts import record_admin_alert, record_ai_fallback_alert
 from app.services.audit import record_audit
 from app.services.case_file import (
     DRAFT_DISCLAIMER,
@@ -41,6 +42,7 @@ from app.services.emergency_contact import (
     _provider_name,
     normalize_phone,
     send_plain_sms,
+    sms_failure_reason,
 )
 
 logger = logging.getLogger(__name__)
@@ -534,6 +536,7 @@ async def deliver_link_sms(
 ) -> dict[str, Any]:
     incident = _assert_link_usable(db, link)
     kind = "final" if submission is not None else "intake"
+    label = "Final GD" if kind == "final" else "GD intake"
     target = decrypt_sensitive(link.recipient_phone_encrypted)
     if not target and link.recipient_kind == "trigger_sender":
         contact = primary_emergency_contact(db, incident.user_id)
@@ -553,6 +556,19 @@ async def deliver_link_sms(
             error="no_recipient_phone",
             submission_id=submission.id if submission else None,
         )
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="warning",
+            title=f"{label} SMS not sent",
+            message=(
+                f"No recipient phone number is available for the {label} report "
+                f"link of incident {incident.id[:8]}."
+            ),
+            resource_type="gd_intake_link",
+            resource_id=link.id,
+            details={"incident_id": incident.id, "kind": kind, "error_code": "no_recipient_phone"},
+        )
         db.commit()
         return {"ok": False, "error": "no_recipient_phone", "provider": _provider_name()}
     try:
@@ -567,6 +583,19 @@ async def deliver_link_sms(
             provider=_provider_name(),
             error=exc.code,
             submission_id=submission.id if submission else None,
+        )
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="warning",
+            title=f"{label} SMS skipped: invalid phone",
+            message=(
+                f"{label} report link SMS for incident {incident.id[:8]} was not sent. "
+                f"{sms_failure_reason(exc.code, exc.detail)}"
+            ),
+            resource_type="gd_intake_link",
+            resource_id=link.id,
+            details={"incident_id": incident.id, "kind": kind, "error_code": exc.code},
         )
         db.commit()
         return {"ok": False, "error": exc.code, "provider": _provider_name()}
@@ -601,6 +630,28 @@ async def deliver_link_sms(
     link.delivery_via = "sms"
     if submission is None:
         link.status = "sms_sent" if result.ok else "failed"
+    if not result.ok:
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="error",
+            title=f"{label} SMS failed",
+            message=(
+                f"{label} report link SMS to {_mask_phone(normalized)} via "
+                f"{_provider_name()} failed. "
+                f"{sms_failure_reason(result.error_code, result.error_detail)}"
+            ),
+            resource_type="gd_intake_link",
+            resource_id=link.id,
+            details={
+                "incident_id": incident.id,
+                "kind": kind,
+                "submission_id": submission.id if submission else None,
+                "provider": _provider_name(),
+                "error_code": result.error_code,
+                "error_detail": result.error_detail,
+            },
+        )
     record_audit(
         db,
         actor_user_id=None,
@@ -652,6 +703,25 @@ async def report_chat_delivery(
     link.status = "chat_failed"
     db.commit()
     fallback = await deliver_link_sms(db, link, base_url=base_url)
+    fallback_ok = bool(isinstance(fallback, dict) and fallback.get("ok"))
+    record_admin_alert(
+        db,
+        category="gd",
+        severity="warning",
+        title="GD report chat delivery failed",
+        message=(
+            f"Chat delivery of the GD report link failed ({error or 'unknown error'}). "
+            + ("SMS fallback succeeded." if fallback_ok else "SMS fallback also failed.")
+        ),
+        resource_type="gd_intake_link",
+        resource_id=link.id,
+        details={
+            "error": error,
+            "sms_fallback_ok": fallback_ok,
+            "sms_fallback_error": fallback.get("error") if isinstance(fallback, dict) else None,
+        },
+    )
+    db.commit()
     return {"status": link.status, "sms_fallback": fallback}
 
 
@@ -962,7 +1032,25 @@ async def finalize_submission(
         if failed is not None:
             failed.status = "failed"
             failed.processing_error = "finalize_failed"
-            db.commit()
+        record_admin_alert(
+            db,
+            category="gd",
+            severity="error",
+            title="GD intake finalization failed",
+            message=(
+                f"Finalizing GD submission {submission.id[:8]} crashed and was marked "
+                f"failed; an admin can retry it. {type(exc).__name__}: {str(exc)[:200]}"
+            ),
+            resource_type="gd_submission",
+            resource_id=submission.id,
+            details={
+                "incident_id": submission.incident_id,
+                "error_type": type(exc).__name__,
+                "processing_error": "finalize_failed",
+            },
+            dedupe_minutes=15,
+        )
+        db.commit()
         raise GdIntakeError(
             "finalize_failed", "Finalization failed. An admin can retry it."
         ) from exc
@@ -1033,6 +1121,15 @@ async def _finalize_submission(
                 contains_sensitive_incident_data=True,
                 preferred_provider="gemini",
             )
+            record_ai_fallback_alert(
+                db,
+                feature="gd_intake_finalize",
+                provider=result.provider,
+                model=result.model,
+                error=result.error,
+                resource_type="gd_submission",
+                resource_id=submission.id,
+            )
             if result.text and len(result.text.strip()) >= 80:
                 ai_text = result.text.strip()
                 used_ai = not result.used_fallback
@@ -1055,8 +1152,23 @@ async def _finalize_submission(
                     status="success" if not result.error else "fallback",
                 )
             )
-        except Exception:  # noqa: BLE001 - deterministic draft must still complete
+        except Exception as exc:  # noqa: BLE001 - deterministic draft must still complete
             logger.exception("GD intake AI finalization failed for submission %s", submission.id)
+            record_admin_alert(
+                db,
+                category="ai",
+                severity="warning",
+                title="GD intake AI finalization failed",
+                message=(
+                    f"AI narrative finalization for GD submission {submission.id[:8]} "
+                    f"failed; the deterministic draft is used instead. "
+                    f"{type(exc).__name__}: {str(exc)[:200]}"
+                ),
+                resource_type="gd_submission",
+                resource_id=submission.id,
+                details={"incident_id": incident.id, "error_type": type(exc).__name__},
+                dedupe_minutes=15,
+            )
             used_ai = False
             provider_name = "deterministic"
             model_name = "rules"
@@ -1154,9 +1266,27 @@ async def _finalize_submission(
         if not sms_result.get("ok"):
             submission.processing_error = "final_sms_failed"
             db.commit()
-    except Exception:  # noqa: BLE001 - SMS failure must not undo finalization
+    except Exception as exc:  # noqa: BLE001 - SMS failure must not undo finalization
         logger.exception("Final GD SMS failed for submission %s", submission.id)
         submission.processing_error = "final_sms_failed"
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="error",
+            title="Final GD SMS failed",
+            message=(
+                f"Sending the final GD report link SMS for submission "
+                f"{submission.id[:8]} crashed. {type(exc).__name__}: {str(exc)[:200]}"
+            ),
+            resource_type="gd_submission",
+            resource_id=submission.id,
+            details={
+                "incident_id": submission.incident_id,
+                "link_id": link.id,
+                "error_type": type(exc).__name__,
+            },
+            dedupe_minutes=15,
+        )
         db.commit()
     return submission
 

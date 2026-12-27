@@ -5359,14 +5359,18 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
     )
     assert no_contact.status_code == 201, no_contact.text
     alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
-    assert alerts["unread"] == base_unread + 1
+    assert alerts["unread"] == base_unread + 2
     latest = alerts["items"][0]
-    assert latest["title"] == "Lockdown SMS not sent"
-    assert latest["category"] == "sms"
+    assert latest["title"] == "Guard command push skipped: engage_lockdown"
+    assert latest["category"] == "push"
     assert latest["severity"] == "warning"
-    assert latest["is_read"] is False
-    assert latest["resource_id"] == device_id
-    assert "no consented emergency contact" in latest["message"].lower()
+    assert latest["resource_type"] == "guard_device"
+    sms_alert = next(i for i in alerts["items"] if i["title"] == "Lockdown SMS not sent")
+    assert sms_alert["category"] == "sms"
+    assert sms_alert["severity"] == "warning"
+    assert sms_alert["is_read"] is False
+    assert sms_alert["resource_id"] == device_id
+    assert "no consented emergency contact" in sms_alert["message"].lower()
 
     async def out_of_credit(phone: str, body: str) -> ProviderResult:
         return ProviderResult(
@@ -5390,7 +5394,7 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
     assert added.status_code == 201, added.text
     assert added.json()["sms_notified"] is False
     alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
-    assert alerts["unread"] == base_unread + 2
+    assert alerts["unread"] == base_unread + 3
     latest = alerts["items"][0]
     assert latest["title"] == "Emergency contact SMS failed: Alert Amma"
     assert latest["severity"] == "error"
@@ -5419,18 +5423,21 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
     assert "sent to 0 of 1 emergency contact(s)" in payload["note"]
     assert "balance or quota" in payload["note"]
     alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
-    assert alerts["unread"] == base_unread + 3
+    assert alerts["unread"] == base_unread + 5
     latest = alerts["items"][0]
-    assert latest["title"] == "Lockdown SMS failed: Alert Amma"
-    assert "Insufficient credits" in latest["message"]
+    assert latest["title"] == "Guard command push skipped: engage_lockdown"
+    sms_failure = next(
+        i for i in alerts["items"] if i["title"] == "Lockdown SMS failed: Alert Amma"
+    )
+    assert "Insufficient credits" in sms_failure["message"]
     assert (
-        latest["details"]["error_detail"]
+        sms_failure["details"]["error_detail"]
         == "Insufficient credits: top up your SMS balance"
     )
-    assert latest["details"]["device_id"] == device_id
+    assert sms_failure["details"]["device_id"] == device_id
 
     read = client.post(
-        f"/api/v1/admin/alerts/{latest['id']}/read", headers=admin_headers
+        f"/api/v1/admin/alerts/{sms_failure['id']}/read", headers=admin_headers
     )
     assert read.status_code == 200, read.text
     assert read.json()["is_read"] is True
@@ -5443,13 +5450,266 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
         "/api/v1/admin/alerts?unread_only=true", headers=admin_headers
     ).json()
     assert all(item["is_read"] is False for item in unread_only["items"])
-    assert unread_only["unread"] == base_unread + 2
+    assert unread_only["unread"] == base_unread + 4
 
     read_all = client.post("/api/v1/admin/alerts/read-all", headers=admin_headers)
     assert read_all.status_code == 200, read_all.text
     assert read_all.json()["unread"] == 0
-    assert read_all.json()["marked_read"] >= 3
+    assert read_all.json()["marked_read"] >= 5
     assert all(item["is_read"] for item in read_all.json()["items"])
 
     assert client.get("/api/v1/admin/alerts").status_code == 401
     assert client.post("/api/v1/admin/alerts/read-all").status_code == 401
+
+
+def test_admin_alerts_cover_all_failure_kinds(client: TestClient):
+    from app.ai.provider import LLMResult, plain_chat_text
+    from app.models.entities import GuardCommand
+    from app.services import autopilot as autopilot_service
+    from app.services.emergency_contact import ProviderResult
+
+    clean = plain_chat_text(
+        "**Step 1:** Call 999.\n\n### What to do\n* Block SIM via `121`\n"
+        "1. File GD at [gd.police.gov.bd](https://gd.police.gov.bd)\n\n"
+        "Use *carefully* __details__."
+    )
+    assert "**" not in clean and "`" not in clean and "#" not in clean
+    assert "Step 1: Call 999." in clean
+    assert "• Block SIM via 121" in clean
+    assert "gd.police.gov.bd (https://gd.police.gov.bd)" in clean
+    assert "Use carefully details." in clean
+    assert "\n\n\n" not in clean
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200, admin_login.text
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "all-alerts-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "All Alerts Owner",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    owner_headers = _auth_header(reg.json()["access_token"])
+    fingerprint = "all-alerts-device-0001"
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=owner_headers,
+        json={"device_fingerprint": fingerprint, "armed": True},
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    device_id = heartbeat.json()["device_id"]
+    push_token = client.post(
+        "/api/v1/guard/push-token",
+        headers=owner_headers,
+        json={"device_fingerprint": fingerprint, "fcm_token": "c" * 64},
+    )
+    assert push_token.status_code == 200, push_token.text
+
+    def alerts_by_title(title: str) -> list[dict]:
+        items = client.get(
+            "/api/v1/admin/alerts?limit=100", headers=admin_headers
+        ).json()["items"]
+        return [item for item in items if item["title"] == title]
+
+    with patch(
+        "app.api.v1.admin.push_service.send_to_tokens",
+        return_value=PushResult(
+            sent=0, failed=1, invalid_tokens=[], skipped=0, reason="fcm_error"
+        ),
+    ):
+        push_fail = client.post(
+            "/api/v1/admin/guard/commands",
+            headers=admin_headers,
+            json={
+                "device_id": device_id,
+                "command": "sync_now",
+                "reason": "Push failure coverage",
+            },
+        )
+    assert push_fail.status_code == 201, push_fail.text
+    alert = alerts_by_title("Guard command push failed: sync_now")[0]
+    assert alert["category"] == "push"
+    assert alert["severity"] == "error"
+    assert alert["resource_type"] == "guard_device"
+    assert alert["details"]["device_id"] == device_id
+    client.post(
+        f"/api/v1/admin/guard/commands/{push_fail.json()['id']}/cancel",
+        headers=admin_headers,
+    )
+
+    expired = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=admin_headers,
+        json={
+            "device_id": device_id,
+            "command": "request_checkin",
+            "reason": "Expiry coverage",
+        },
+    )
+    assert expired.status_code == 201, expired.text
+    db = SessionLocal()
+    try:
+        row = db.get(GuardCommand, expired.json()["id"])
+        assert row is not None
+        row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+        db.commit()
+    finally:
+        db.close()
+    pending = client.get(
+        f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
+        headers=owner_headers,
+    )
+    assert pending.status_code == 200, pending.text
+    alert = alerts_by_title("Guard command expired: request_checkin")[0]
+    assert alert["category"] == "guard"
+    assert alert["severity"] == "warning"
+    assert alert["details"]["device_id"] == device_id
+
+    ack_cmd = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=admin_headers,
+        json={
+            "device_id": device_id,
+            "command": "request_checkin",
+            "reason": "Failed ack coverage",
+        },
+    )
+    assert ack_cmd.status_code == 201, ack_cmd.text
+    pending = client.get(
+        f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
+        headers=owner_headers,
+    )
+    assert pending.status_code == 200, pending.text
+    delivered_ids = [item["id"] for item in pending.json()["commands"]]
+    assert ack_cmd.json()["id"] in delivered_ids
+    ack = client.post(
+        f"/api/v1/guard/commands/{ack_cmd.json()['id']}/ack",
+        headers=owner_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "status": "failed",
+            "error": "Monthly SMS quota exhausted",
+        },
+    )
+    assert ack.status_code == 200, ack.text
+    alert = alerts_by_title("Guard command failed: request_checkin")[0]
+    assert alert["category"] == "guard"
+    assert alert["severity"] == "error"
+    assert "Monthly SMS quota exhausted" in alert["message"]
+
+    db = SessionLocal()
+    try:
+        autopilot_service._activity(
+            db,
+            kind="sla",
+            title="Autopilot SLA warning",
+            detail="No admin response within target window.",
+            status="error",
+            device_id=device_id,
+        )
+        db.commit()
+    finally:
+        db.close()
+    alert = alerts_by_title("Autopilot SLA warning")[0]
+    assert alert["category"] == "autopilot"
+    assert alert["severity"] == "error"
+    assert alert["resource_type"] == "guard_device"
+    assert alert["details"]["device_id"] == device_id
+
+    fake_result = LLMResult(
+        text="**Call 999.**\n* Keep the IMEI box safe.",
+        provider="deterministic_fallback",
+        model="clean-chat-test",
+        used_fallback=True,
+        error="primary provider unavailable",
+    )
+    with patch(
+        "app.api.v1.ai.llm_router.generate", new=AsyncMock(return_value=fake_result)
+    ):
+        chat = client.post(
+            "/api/v1/ai/chat",
+            headers=owner_headers,
+            json={
+                "query": "How do I file an Online GD in Bangladesh?",
+                "language": "en",
+            },
+        )
+    assert chat.status_code == 200, chat.text
+    assert chat.json()["answer"] == "Call 999.\n• Keep the IMEI box safe."
+    alert = alerts_by_title("AI fallback used: assistant_chat")[0]
+    assert alert["category"] == "ai"
+    assert alert["severity"] == "warning"
+    assert "primary provider unavailable" in alert["message"]
+
+    sync = client.post(
+        "/api/v1/sync/outbox",
+        headers=owner_headers,
+        json={
+            "items": [
+                {
+                    "client_event_id": "bad-sync-item-001",
+                    "entity_type": "incident_event",
+                    "payload": {
+                        "client_incident_id": "missing-offline-incident-001",
+                        "event_type": "observation",
+                        "note": "Target incident does not exist",
+                    },
+                    "original_timestamp": "2026-12-28T10:00:00Z",
+                }
+            ]
+        },
+    )
+    assert sync.status_code == 200, sync.text
+    assert len(sync.json()["failed"]) == 1
+    alert = alerts_by_title("Offline sync items failed")[0]
+    assert alert["category"] == "sync"
+    assert alert["severity"] == "warning"
+    assert alert["details"]["failed"] == 1
+
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=owner_headers,
+        json={
+            "client_incident_id": "gd-sms-alert-incident-001",
+            "category": "lost_phone",
+            "status": "active",
+            "title": "Phone lost for GD SMS alert test",
+            "description": "The phone was lost near Mirpur 10 while travelling by bus.",
+            "device_brand": "Samsung",
+            "device_model": "Galaxy A15",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+
+    async def gd_sms_down(phone: str, body: str) -> ProviderResult:
+        return ProviderResult(
+            error_code="textbee_http_error",
+            error_detail="SMS gateway temporarily unreachable",
+        )
+
+    with patch("app.services.gd_intake.send_plain_sms", new=gd_sms_down):
+        link = client.post(
+            "/api/v1/guard/gd-intake/links",
+            headers=owner_headers,
+            json={
+                "incident_id": incident.json()["id"],
+                "trigger_channel": "sms",
+                "trigger_sender_masked": "+8801712345678",
+                "trigger_sender_phone": "01712345678",
+                "chat_available": False,
+            },
+        )
+    assert link.status_code == 200, link.text
+    assert link.json()["sms"]["ok"] is False
+    alert = alerts_by_title("GD intake SMS failed")[0]
+    assert alert["category"] == "sms"
+    assert alert["severity"] == "error"
+    assert alert["resource_type"] == "gd_intake_link"
+    assert "SMS gateway temporarily unreachable" in alert["message"]

@@ -18,7 +18,8 @@ STRICT RULES:
 3. Never declare that a phone is stolen based solely on AI or sensor scores, and never identify or accuse suspects.
 4. Never claim Guardian AI directly files an Online GD, blocks a SIM, or contacts 999 automatically.
 5. Clearly distinguish user-reported facts from AI suggestions.
-6. Reply in the requested language (English or Bangla / বাংলা) using clear, calm, actionable steps."""
+6. Reply in the requested language (English or Bangla / বাংলা) using clear, calm, actionable steps.
+7. Write clean conversational plain text. Never use Markdown symbols such as **, *, #, or backticks. Use short paragraphs; when listing steps, start each line with "1." or "•"."""
 
 # Informational pay-as-you-go prices in USD per million tokens (input, output).
 # Free-tier calls still cost $0; these entries only keep monitoring estimates
@@ -95,6 +96,73 @@ def redact_sensitive_fields(text: str) -> str:
     )
     masked = re.sub(r"(-?\d{1,2}\.\d{3})\d+", r"\1***", masked)
     return masked
+
+
+_MD_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]*)\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([^)\s]*)\)")
+_MD_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+_MD_BOLD_STAR_RE = re.compile(r"\*\*(.+?)\*\*")
+_MD_BOLD_UNDER_RE = re.compile(r"__(.+?)__")
+_MD_ITALIC_STAR_RE = re.compile(r"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)")
+_MD_ITALIC_UNDER_RE = re.compile(r"(?<![A-Za-z0-9])_(?!\s)(.+?)(?<!\s)_(?![A-Za-z0-9])")
+_MD_STRIKE_RE = re.compile(r"~~(.+?)~~")
+_MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s*")
+_MD_HR_RE = re.compile(r"^\s*([-*_]\s*){3,}$")
+_MD_BULLET_RE = re.compile(r"^(\s*)[-*+•]\s+(.*)$")
+_MD_QUOTE_RE = re.compile(r"^\s*>\s?")
+_MD_NUMBERED_RE = re.compile(r"^(\s*\d+[.)])\s+(.*)$")
+
+
+def _clean_inline_markdown(text: str) -> str:
+    cleaned = _MD_IMAGE_RE.sub(r"\1", text)
+    cleaned = _MD_LINK_RE.sub(
+        lambda m: f"{m.group(1)} ({m.group(2)})" if m.group(2) else m.group(1),
+        cleaned,
+    )
+    cleaned = _MD_INLINE_CODE_RE.sub(r"\1", cleaned)
+    cleaned = _MD_BOLD_STAR_RE.sub(r"\1", cleaned)
+    cleaned = _MD_BOLD_UNDER_RE.sub(r"\1", cleaned)
+    cleaned = _MD_ITALIC_STAR_RE.sub(r"\1", cleaned)
+    cleaned = _MD_ITALIC_UNDER_RE.sub(r"\1", cleaned)
+    cleaned = _MD_STRIKE_RE.sub(r"\1", cleaned)
+    cleaned = cleaned.replace("**", "").replace("`", "")
+    cleaned = re.sub(r"[ \t]*\*[ \t]*", " ", cleaned)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    return cleaned.strip()
+
+
+def plain_chat_text(text: str) -> str:
+    """Turn Markdown-style model output into clean conversational text."""
+    if not text:
+        return ""
+    source = text.replace("\r\n", "\n").replace("\r", "\n")
+    source = re.sub(r"```[A-Za-z0-9_+-]*\n?", "", source)
+    source = re.sub(r"<br\s*/?>", "\n", source, flags=re.IGNORECASE)
+    lines: list[str] = []
+    for raw_line in source.split("\n"):
+        line = raw_line.rstrip()
+        if not line.strip():
+            lines.append("")
+            continue
+        if _MD_HR_RE.match(line):
+            continue
+        line = _MD_HEADING_RE.sub("", line).strip()
+        line = re.sub(r"\s+#+\s*$", "", line)
+        line = _MD_QUOTE_RE.sub("", line)
+        bullet = _MD_BULLET_RE.match(line)
+        if bullet:
+            content = _clean_inline_markdown(bullet.group(2))
+            lines.append(f"{bullet.group(1)}• {content}".rstrip())
+            continue
+        numbered = _MD_NUMBERED_RE.match(line)
+        if numbered:
+            content = _clean_inline_markdown(numbered.group(2))
+            lines.append(f"{numbered.group(1)} {content}".rstrip())
+            continue
+        lines.append(_clean_inline_markdown(line))
+    result = "\n".join(lines)
+    result = re.sub(r"\n{3,}", "\n\n", result)
+    return result.strip()
 
 
 @dataclass

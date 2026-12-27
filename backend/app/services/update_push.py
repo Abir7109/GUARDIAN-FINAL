@@ -142,6 +142,27 @@ def broadcast_pending_update_pushes(db: Session) -> list[dict[str, Any]]:
                 release.version_name,
                 release.version_code,
             )
+            record_admin_alert(
+                db,
+                category="push",
+                severity="warning",
+                title=f"Update push pending: Guardian AI {release.version_name}",
+                message=(
+                    f"The update push announcement for Guardian AI "
+                    f"{release.version_name} (code {release.version_code}) is queued "
+                    "but FCM is not configured. Configure FCM credentials so devices "
+                    "receive the update notification."
+                ),
+                resource_type="app_release",
+                resource_id=release.id,
+                details={
+                    "version_code": release.version_code,
+                    "version_name": release.version_name,
+                    "reason": "fcm_not_configured",
+                },
+                dedupe_minutes=60,
+                commit=True,
+            )
             continue
         release.push_pending = False
         release.push_announced_at = datetime.now(timezone.utc)
@@ -149,12 +170,32 @@ def broadcast_pending_update_pushes(db: Session) -> list[dict[str, Any]]:
         db.refresh(release)
         try:
             stats = send_release_update_push(db, release)
-        except Exception:  # noqa: BLE001 - one failed release must not block others
+        except Exception as exc:  # noqa: BLE001 - one failed release must not block others
             logger.warning(
                 "Update push for release %s (code %s) failed",
                 release.version_name,
                 release.version_code,
                 exc_info=True,
+            )
+            record_admin_alert(
+                db,
+                category="push",
+                severity="error",
+                title=f"Update push failed: Guardian AI {release.version_name}",
+                message=(
+                    f"The update push announcement for Guardian AI "
+                    f"{release.version_name} (code {release.version_code}) crashed. "
+                    f"{type(exc).__name__}: {str(exc)[:200]}"
+                ),
+                resource_type="app_release",
+                resource_id=release.id,
+                details={
+                    "version_code": release.version_code,
+                    "version_name": release.version_name,
+                    "reason": "send_error",
+                    "error_type": type(exc).__name__,
+                },
+                commit=True,
             )
             stats = {
                 "devices": 0,

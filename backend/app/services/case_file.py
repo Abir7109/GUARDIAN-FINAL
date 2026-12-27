@@ -22,6 +22,7 @@ from app.models.entities import (
     User,
     UserProfile,
 )
+from app.services.admin_alerts import record_admin_alert, record_ai_fallback_alert
 from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
@@ -295,6 +296,15 @@ async def enhance_case_file(
             preferred_provider=preferred_provider,
             model_overrides=model_overrides,
         )
+        record_ai_fallback_alert(
+            db,
+            feature=feature,
+            provider=result.provider,
+            model=result.model,
+            error=result.error,
+            resource_type="incident",
+            resource_id=incident.id,
+        )
 
         payload_with_ai = dict(payload)
         payload_with_ai["ai_provider"] = result.provider
@@ -348,9 +358,28 @@ async def enhance_case_file(
         )
         db.commit()
         return draft.id
-    except Exception:  # noqa: BLE001 - background task must never crash the API
+    except Exception as exc:  # noqa: BLE001 - background task must never crash the API
         logger.exception("Case-file AI enhancement failed for incident %s", incident_id)
         db.rollback()
+        try:
+            record_admin_alert(
+                db,
+                category="ai",
+                severity="error",
+                title="Case-file AI enhancement failed",
+                message=(
+                    f"The AI case-file draft could not be generated for incident "
+                    f"{incident_id}. {type(exc).__name__}: {str(exc)[:200]}"
+                ),
+                resource_type="incident",
+                resource_id=incident_id,
+                details={"feature": feature, "error_type": type(exc).__name__},
+                dedupe_minutes=15,
+                commit=True,
+            )
+        except Exception:  # noqa: BLE001 - alerting must never crash the background task
+            db.rollback()
+            logger.exception("Could not record case-file failure alert")
         return None
     finally:
         db.close()

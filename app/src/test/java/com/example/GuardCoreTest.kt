@@ -12,6 +12,7 @@ import android.telephony.SmsManager
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.view.KeyEvent
+import androidx.compose.ui.text.font.FontWeight
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.GuardEventEntity
@@ -40,6 +41,8 @@ import com.example.guard.GuardRemoteCommandPolicy
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardSafeZone
 import com.example.guard.GuardSettings
+import com.example.ui.screens.assistantAnnotatedText
+import com.example.ui.screens.cleanAssistantMarkdown
 import com.example.guard.GuardSmsQueue
 import com.example.guard.GuardSmsSender
 import com.example.guard.GuardSmsStatus
@@ -1238,5 +1241,27 @@ class GuardCoreTest {
         } finally {
             queue.pending().forEach { queue.remove(it.id) }
         }
+    }
+
+    @Test
+    fun assistantMarkdownIsRenderedAsCleanChatText() {
+        val raw =
+            "**Step 1:** Call 999.\n\n### What to do\n* Block your SIM via 121\n" +
+                "* File an online GD at [gd.police.gov.bd](https://gd.police.gov.bd)\n\n" +
+                "Use `121` or *carefully* check __details__."
+        val clean = cleanAssistantMarkdown(raw)
+        assertFalse(clean.contains("**"))
+        assertFalse(clean.contains("`"))
+        assertFalse(clean.contains("#"))
+        assertFalse(clean.contains("*"))
+        assertFalse(clean.contains("\n\n\n"))
+        assertTrue(clean.contains("Step 1: Call 999."))
+        assertTrue(clean.contains("What to do"))
+        assertTrue(clean.contains("• Block your SIM via 121"))
+        assertTrue(clean.contains("gd.police.gov.bd (https://gd.police.gov.bd)"))
+        assertTrue(clean.contains("Use 121 or carefully check details."))
+        val styled = assistantAnnotatedText(raw)
+        assertEquals(clean, styled.text)
+        assertTrue(styled.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
     }
 }

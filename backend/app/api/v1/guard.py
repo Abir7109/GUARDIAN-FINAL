@@ -37,6 +37,7 @@ from app.schemas.dto import (
     GuardHeartbeatRequest,
     GuardLocationPingRequest,
 )
+from app.services.admin_alerts import record_admin_alert
 from app.services.guard_devices import (
     clear_guard_device_location,
     get_or_register_owned_guard_device,
@@ -293,6 +294,25 @@ def pending_guard_commands(
     for command in expired:
         command.status = "expired"
         command.last_error = "Command expired before device poll"
+        record_admin_alert(
+            db,
+            category="guard",
+            severity="error" if command.command == "engage_lockdown" else "warning",
+            title=f"Guard command expired: {command.command}",
+            message=(
+                f"The device did not poll this {command.command} command before it "
+                "expired, so it was never executed. The device may be offline or "
+                "missing a push token."
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "device_id": device.id,
+                "command_id": command.id,
+                "command": command.command,
+                "expires_at": command.expires_at.isoformat() if command.expires_at else None,
+            },
+        )
 
     commands = (
         db.query(GuardCommand)
@@ -349,6 +369,26 @@ def acknowledge_guard_command(
     command.acknowledged_at = now
     if body.status == "acknowledged" and command.delivered_at is None:
         command.delivered_at = now
+    if body.status in {"failed", "rejected"}:
+        record_admin_alert(
+            db,
+            category="guard",
+            severity="error" if body.status == "failed" else "warning",
+            title=f"Guard command {body.status}: {command.command}",
+            message=(
+                f"The device {body.status} the {command.command} command "
+                + (f"with error: {body.error}" if body.error else "without an error message.")
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "device_id": device.id,
+                "command_id": command.id,
+                "command": command.command,
+                "status": body.status,
+                "error": body.error,
+            },
+        )
     db.commit()
     return {"command_id": command.id, "status": command.status}
 

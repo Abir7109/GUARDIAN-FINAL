@@ -541,3 +541,42 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `v1.2.*` through `v1.6.6` website APK paths 301-redirect to it.
 - Unit coverage: backend 55 tests; Android 76 tests plus signed release
   assembly.
+
+## 1.6.8 — clean assistant replies and complete failure notifications
+
+- Android: assistant chat replies are rendered as clean conversational text
+  instead of raw Markdown. `AssistantFormatting.kt` converts Markdown bold,
+  italic, inline code, links, headings, and list bullets into styled chat text
+  and a clean copyable string; copy-to-clipboard strips formatting too.
+- Backend AI chat: the system prompt now forbids Markdown symbols and asks for
+  clean conversational text, and `plain_chat_text()` sanitizes assistant replies
+  server-side so older app builds benefit as well.
+- Admin notification box now records and displays failures across all major
+  flows:
+  - Guard commands: FCM wake-up failures/rejections/crashes and missing push
+    tokens, expired commands, and device `failed`/`rejected` acknowledgements.
+  - AI: every deterministic fallback (`assistant_chat`, action plan, incident
+    agent, summarise, report draft, case-file enhancement, autopilot triage and
+    handover, admin briefing, sentinel brief) plus case-file enhancement and GD
+    AI finalization errors.
+  - Autopilot: warning/error activities are mirrored to the alert feed, plus
+    triage, notification, check-in queueing, emergency draft, handover, and
+    active-incident/offline-device scan failures.
+  - GD intake: intake/final link SMS not sent, invalid phone, provider failure,
+    chat delivery failure, finalization failure, and final SMS failure.
+  - Sync, push, and update delivery: offline outbox item failures, notification
+    revoke push failures, and pending/failed update push announcements.
+  - Identical alerts are deduplicated for a short window to avoid flooding the
+    feed; every alert includes resource and detail metadata for debugging.
+- Dashboard: the notification bell now shows API/connection failures even during
+  silent polling, so errors are never hidden; category styling supports the new
+  alert categories.
+- Migration `022_seed_app_release_168` activates `1.6.8` with
+  `min_supported_version_code = 17` (force update from 1.6.7 and older) and
+  `push_pending = true`.
+- Release APK: version code 17 / `1.6.8`, 51,791,057 bytes, SHA-256
+  `89592f3fb41f4c10ab94ecdae6bde45fda4d0459b427e395f716d78ca781cc0a`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.8.apk`; older
+  `v1.2.*` through `v1.6.7` website APK paths 301-redirect to it.
+- Unit coverage: backend 56 tests; Android 77 tests plus signed release
+  assembly.
