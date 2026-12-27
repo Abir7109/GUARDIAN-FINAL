@@ -127,6 +127,7 @@ data class EmergencyContactUpsertReq(
     @Json(name = "preferred_language") val preferredLanguage: String = "en",
     @Json(name = "emergency_consent") val emergencyConsent: Boolean,
     @Json(name = "notify_sms_consent") val notifySmsConsent: Boolean = true,
+    @Json(name = "is_primary_emergency") val isPrimaryEmergency: Boolean = true,
 )
 
 @JsonClass(generateAdapter = true)
@@ -143,6 +144,7 @@ data class EmergencyContactRes(
     @Json(name = "is_verified") val isVerified: Boolean = false,
     @Json(name = "notify_sms_consent") val notifySmsConsent: Boolean = false,
     @Json(name = "created_at") val createdAt: String? = null,
+    @Json(name = "sms_notified") val smsNotified: Boolean? = null,
 )
 
 @JsonClass(generateAdapter = true)

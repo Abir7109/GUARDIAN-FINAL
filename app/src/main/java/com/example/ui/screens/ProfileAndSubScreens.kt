@@ -1045,7 +1045,7 @@ fun TrustedContactsScreen(
                     OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone (+8801...)", color = TextMuted) }, shape = RoundedCornerShape(20.dp), colors = fieldColors, singleLine = true)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = consent, onCheckedChange = { consent = it }, colors = CheckboxDefaults.colors(checkedColor = SoftCharcoal, checkmarkColor = OnCharcoal))
-                        Text("I consent to manually send emergency summaries to this contact.", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text("I consent to send emergency SMS alerts (including device lockdown alerts) to this contact.", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                     }
                 }
             },

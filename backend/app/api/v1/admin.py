@@ -85,6 +85,7 @@ from app.services.emergency_contact import (
     alert_for_incident,
     contact_summary,
     incident_contact_summary,
+    notify_contacts_about_lockdown,
     primary_contact,
     provider_status,
     reveal_phone,
@@ -2266,7 +2267,7 @@ def regenerate_case_file(
 
 
 @router.post("/guard/commands", status_code=201)
-def create_guard_command(
+async def create_guard_command(
     body: AdminGuardCommandCreate,
     background_tasks: BackgroundTasks,
     admin: User = Depends(require_roles("reviewer", "admin")),
@@ -2325,6 +2326,11 @@ def create_guard_command(
     )
     db.commit()
     db.refresh(command)
+    sms_notifications = None
+    if body.command == "engage_lockdown":
+        sms_notifications = await notify_contacts_about_lockdown(
+            db, device, admin=admin, reason=body.reason or ""
+        )
     if device.fcm_token:
         background_tasks.add_task(
             push_service.send_to_tokens,
@@ -2337,18 +2343,33 @@ def create_guard_command(
             },
             high_priority=True,
         )
+    note = (
+        "Command queued for the next device telemetry sync (up to 15 minutes). "
+        "An FCM wake-up is sent when the device has a push token. Location pings "
+        "are accepted while Guard is armed; remote sync, lockdown, and siren controls "
+        "are admin-only and audited."
+    )
+    if sms_notifications is not None:
+        contacts = int(sms_notifications["contacts"])
+        sent = int(sms_notifications["sent"])
+        not_reached = int(sms_notifications["failed"]) + int(sms_notifications["skipped"])
+        if contacts == 0:
+            note += " No consented emergency contact is saved for SMS alerts on this device."
+        elif not_reached == 0:
+            note += f" Lockdown SMS sent immediately to {sent} emergency contact(s)."
+        else:
+            note += (
+                f" Lockdown SMS sent to {sent} of {contacts} emergency contact(s); "
+                f"{not_reached} could not be reached."
+            )
     return {
         "id": command.id,
         "status": command.status,
         "command": command.command,
         "reason": body.reason,
         "expires_at": command.expires_at.isoformat() if command.expires_at else None,
-        "note": (
-            "Command queued for the next device telemetry sync (up to 15 minutes). "
-            "An FCM wake-up is sent when the device has a push token. Location pings "
-            "are accepted while Guard is armed; remote sync, lockdown, and siren controls "
-            "are admin-only and audited."
-        ),
+        "sms_notifications": sms_notifications,
+        "note": note,
     }
 
 

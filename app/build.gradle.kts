@@ -47,8 +47,8 @@ android {
     applicationId = "com.aistudio.guardianai.bdrxmk"
     minSdk = 24
     targetSdk = 36
-    versionCode = 14
-    versionName = "1.6.5"
+    versionCode = 15
+    versionName = "1.6.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

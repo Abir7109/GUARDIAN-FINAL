@@ -421,8 +421,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         if (name.isBlank() || phone.isBlank()) return
         viewModelScope.launch {
             try {
-                repo.addTrustedContact(name, relation, phone, consent)
-                _statusBanner.value = "Trusted contact saved securely."
+                _statusBanner.value = repo.addTrustedContact(name, relation, phone, consent)
             } catch (e: KeystoreCryptoManager.SecureStorageException) {
                 _statusBanner.value = e.message ?: "Secure storage unavailable — contact was not saved."
             }

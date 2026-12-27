@@ -28,7 +28,9 @@ from app.services.audit import record_audit
 from app.services.emergency_contact import (
     EmergencyContactError,
     contact_by_client_id,
+    contact_phone,
     normalize_phone,
+    notify_contact_saved,
 )
 from app.services.seed import ensure_default_checklist_for_user
 
@@ -136,7 +138,7 @@ def list_contacts(user: User = Depends(get_current_user), db: Session = Depends(
 
 
 @router.post("/contacts", response_model=TrustedContactResponse, status_code=status.HTTP_201_CREATED)
-def add_contact(
+async def add_contact(
     body: TrustedContactCreate,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -163,6 +165,9 @@ def add_contact(
     )
     db.commit()
     db.refresh(c)
+    sms_notice = None
+    if c.notify_sms_consent:
+        sms_notice = await notify_contact_saved(db, c, user, created=True)
     return TrustedContactResponse(
         id=c.id,
         name=c.name,
@@ -175,6 +180,11 @@ def add_contact(
         is_verified=c.is_verified,
         notify_sms_consent=c.notify_sms_consent,
         created_at=c.created_at,
+        sms_notified=(
+            bool(sms_notice["ok"])
+            if sms_notice is not None and sms_notice["attempted"]
+            else None
+        ),
     )
 
 
@@ -199,7 +209,7 @@ def _upsert_response(c: TrustedContact) -> TrustedContactResponse:
     response_model=TrustedContactResponse,
     status_code=status.HTTP_200_OK,
 )
-def upsert_emergency_contact(
+async def upsert_emergency_contact(
     client_contact_id: str,
     body: EmergencyContactUpsert,
     user: User = Depends(get_current_user),
@@ -217,21 +227,49 @@ def upsert_emergency_contact(
     except EmergencyContactError as exc:
         raise HTTPException(status_code=422, detail=exc.detail) from exc
     c = contact_by_client_id(db, user.id, client_contact_id)
+    created = c is None
+    before: Optional[tuple[object, ...]] = None
     if c is None:
         c = TrustedContact(user_id=user.id, client_contact_id=client_contact_id)
         db.add(c)
-    db.query(TrustedContact).filter(
-        TrustedContact.user_id == user.id,
-        TrustedContact.is_primary_emergency.is_(True),
-    ).update({TrustedContact.is_primary_emergency: False}, synchronize_session=False)
-    c.name = body.name.strip()
-    c.relationship_label = body.relationship_label.strip() or "Family"
+    else:
+        before = (
+            c.name,
+            c.relationship_label,
+            contact_phone(c),
+            c.preferred_language,
+            bool(c.is_primary_emergency),
+            bool(c.emergency_consent),
+            bool(c.notify_sms_consent),
+        )
+    requested_primary = bool(body.is_primary_emergency)
+    if requested_primary:
+        db.query(TrustedContact).filter(
+            TrustedContact.user_id == user.id,
+            TrustedContact.is_primary_emergency.is_(True),
+        ).update({TrustedContact.is_primary_emergency: False}, synchronize_session=False)
+        c.is_primary_emergency = True
+    elif created:
+        c.is_primary_emergency = False
+    clean_name = body.name.strip()
+    clean_relation = body.relationship_label.strip() or "Family"
+    c.name = clean_name
+    c.relationship_label = clean_relation
     c.phone_masked = f"{'*' * max(0, len(phone) - 4)}{phone[-4:]}"
     c.phone_encrypted = encrypt_sensitive(phone) or ""
-    c.is_primary_emergency = True
     c.emergency_consent = True
     c.preferred_language = body.preferred_language
     c.notify_sms_consent = True
+    after = (
+        clean_name,
+        clean_relation,
+        phone,
+        body.preferred_language,
+        bool(c.is_primary_emergency),
+        True,
+        True,
+    )
+    changed = created or after != before
     record_audit(
         db,
         actor_user_id=user.id,
@@ -242,11 +280,19 @@ def upsert_emergency_contact(
         details={
             "client_contact_id": client_contact_id,
             "preferred_language": body.preferred_language,
+            "is_primary_emergency": bool(c.is_primary_emergency),
+            "created": created,
+            "changed": changed,
         },
     )
     db.commit()
     db.refresh(c)
-    return _upsert_response(c)
+    response = _upsert_response(c)
+    if changed:
+        sms_notice = await notify_contact_saved(db, c, user, created=created)
+        if sms_notice["attempted"]:
+            response.sms_notified = bool(sms_notice["ok"])
+    return response
 
 
 @router.delete("/contacts/client/{client_contact_id}")

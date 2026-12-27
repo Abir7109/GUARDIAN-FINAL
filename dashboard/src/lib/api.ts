@@ -812,12 +812,29 @@ export interface GuardCommand {
   expires_at?: string;
 }
 
+export interface GuardCommandSmsNotification {
+  contacts: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  provider: string;
+  results?: Array<{
+    contact_id: string;
+    name: string;
+    to_masked?: string;
+    ok: boolean;
+    error?: string | null;
+  }>;
+  skipped_contacts?: Array<{ contact_id: string; name: string; reason: string }>;
+}
+
 export interface GuardCommandCreateResponse {
   id: string;
   status: string;
   command: string;
   reason: string;
   expires_at?: string;
+  sms_notifications?: GuardCommandSmsNotification | null;
   note: string;
 }
 

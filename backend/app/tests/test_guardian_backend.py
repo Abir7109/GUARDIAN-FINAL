@@ -5108,3 +5108,210 @@ def test_sensitive_access_log_filter_redacts_gd_tokens():
     )
     assert SensitiveAccessLogFilter().filter(final_record) is True
     assert "another-secret" not in final_record.args[2]
+
+
+def test_lockdown_sms_and_contact_change_sms(client: TestClient):
+    from app.models.entities import AuditLog, User
+    from app.services.emergency_contact import ProviderResult
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "lockdown-sms-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Lockdown Sms Owner",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    owner_headers = _auth_header(reg.json()["access_token"])
+
+    sent: list[dict[str, str]] = []
+
+    async def fake_send(phone: str, body: str) -> ProviderResult:
+        sent.append({"phone": phone, "body": body})
+        return ProviderResult(sid=f"TESTSMS{len(sent)}")
+
+    primary_payload = {
+        "client_contact_id": "lockdown-sms-primary-001",
+        "name": "Primary Amma",
+        "relationship_label": "Mother",
+        "phone": "01712345678",
+        "preferred_language": "bn",
+        "emergency_consent": True,
+        "notify_sms_consent": True,
+    }
+
+    with patch("app.services.emergency_contact.send_plain_sms", new=fake_send):
+        primary = client.put(
+            "/api/v1/contacts/lockdown-sms-primary-001",
+            headers=owner_headers,
+            json=primary_payload,
+        )
+        assert primary.status_code == 200, primary.text
+        assert primary.json()["is_primary_emergency"] is True
+        assert primary.json()["sms_notified"] is True
+        assert len(sent) == 1
+        assert sent[0]["phone"] == "+8801712345678"
+        assert "ইমার্জেন্সি পরিচিতি" in sent[0]["body"]
+
+        replay = client.put(
+            "/api/v1/contacts/lockdown-sms-primary-001",
+            headers=owner_headers,
+            json=primary_payload,
+        )
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["sms_notified"] is None
+        assert len(sent) == 1
+
+        updated = client.put(
+            "/api/v1/contacts/lockdown-sms-primary-001",
+            headers=owner_headers,
+            json={**primary_payload, "name": "Primary Amma Updated"},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["sms_notified"] is True
+        assert len(sent) == 2
+        assert "আপডেট" in sent[1]["body"]
+
+        additional = client.put(
+            "/api/v1/contacts/lockdown-sms-extra-001",
+            headers=owner_headers,
+            json={
+                "client_contact_id": "lockdown-sms-extra-001",
+                "name": "Brother Rahim",
+                "relationship_label": "Brother",
+                "phone": "01812345678",
+                "preferred_language": "en",
+                "emergency_consent": True,
+                "notify_sms_consent": True,
+                "is_primary_emergency": False,
+            },
+        )
+        assert additional.status_code == 200, additional.text
+        assert additional.json()["is_primary_emergency"] is False
+        assert additional.json()["sms_notified"] is True
+        assert len(sent) == 3
+        assert sent[2]["phone"] == "+8801812345678"
+        assert "added as an emergency contact" in sent[2]["body"]
+
+        contacts = client.get("/api/v1/contacts", headers=owner_headers)
+        assert contacts.status_code == 200
+        by_name = {item["name"]: item for item in contacts.json()}
+        assert by_name["Primary Amma Updated"]["is_primary_emergency"] is True
+        assert by_name["Brother Rahim"]["is_primary_emergency"] is False
+        assert by_name["Brother Rahim"]["phone"] is None
+
+        heartbeat = client.post(
+            "/api/v1/guard/devices/heartbeat",
+            headers=owner_headers,
+            json={"device_fingerprint": "lockdown-sms-device-0001", "armed": True},
+        )
+        assert heartbeat.status_code == 200, heartbeat.text
+        device_id = heartbeat.json()["device_id"]
+
+        sync_cmd = client.post(
+            "/api/v1/admin/guard/commands",
+            headers=admin_headers,
+            json={"device_id": device_id, "command": "sync_now", "reason": "no sms"},
+        )
+        assert sync_cmd.status_code == 201, sync_cmd.text
+        assert sync_cmd.json()["sms_notifications"] is None
+        assert len(sent) == 3
+
+        lockdown = client.post(
+            "/api/v1/admin/guard/commands",
+            headers=admin_headers,
+            json={
+                "device_id": device_id,
+                "command": "engage_lockdown",
+                "reason": "Stolen phone lockdown",
+            },
+        )
+        assert lockdown.status_code == 201, lockdown.text
+        payload = lockdown.json()
+        sms = payload["sms_notifications"]
+        assert sms["contacts"] == 2
+        assert sms["sent"] == 2
+        assert sms["failed"] == 0
+        assert sms["skipped"] == 0
+        assert "Lockdown SMS sent immediately to 2 emergency contact(s)." in payload["note"]
+        assert len(sent) == 5
+        lockdown_by_phone = {item["phone"]: item for item in sent[3:]}
+        assert set(lockdown_by_phone) == {"+8801712345678", "+8801812345678"}
+        assert "লকডাউন" in lockdown_by_phone["+8801712345678"]["body"]
+        assert "locked down" in lockdown_by_phone["+8801812345678"]["body"]
+
+        async def failing_send(phone: str, body: str) -> ProviderResult:
+            return ProviderResult(
+                error_code="textbee_http_error",
+                error_detail="gateway down",
+            )
+
+        with patch("app.services.emergency_contact.send_plain_sms", new=failing_send):
+            retry = client.post(
+                "/api/v1/admin/guard/commands",
+                headers=admin_headers,
+                json={
+                    "device_id": device_id,
+                    "command": "engage_lockdown",
+                    "reason": "Gateway failure must not block lockdown",
+                },
+            )
+        assert retry.status_code == 201, retry.text
+        retry_sms = retry.json()["sms_notifications"]
+        assert retry_sms["contacts"] == 2
+        assert retry_sms["sent"] == 0
+        assert retry_sms["failed"] == 2
+        assert "sent to 0 of 2 emergency contact(s)" in retry.json()["note"]
+
+        post_contact = client.post(
+            "/api/v1/contacts",
+            headers=owner_headers,
+            json={
+                "name": "Friend Karim",
+                "relationship_label": "Friend",
+                "phone": "01912345678",
+                "notify_sms_consent": True,
+            },
+        )
+        assert post_contact.status_code == 201, post_contact.text
+        assert post_contact.json()["sms_notified"] is True
+        assert len(sent) == 6
+        assert sent[-1]["phone"] == "+8801912345678"
+
+    db = SessionLocal()
+    try:
+        owner = db.query(User).filter(User.email == "lockdown-sms-owner@example.com").first()
+        assert owner is not None
+        lockdown_audits = (
+            db.query(AuditLog)
+            .filter(
+                AuditLog.action == "guard.lockdown_emergency_sms",
+                AuditLog.resource_id == device_id,
+            )
+            .order_by(AuditLog.created_at.asc())
+            .all()
+        )
+        assert len(lockdown_audits) == 2
+        assert lockdown_audits[0].details["contacts"] == 2
+        assert lockdown_audits[0].details["sent"] == 2
+        assert lockdown_audits[1].details["sent"] == 0
+        assert lockdown_audits[1].details["failed"] == 2
+        assert (
+            db.query(AuditLog)
+            .filter(
+                AuditLog.action == "contact.change_sms_notified",
+                AuditLog.actor_user_id == owner.id,
+            )
+            .count()
+            == 4
+        )
+    finally:
+        db.close()

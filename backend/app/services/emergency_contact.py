@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -19,6 +20,7 @@ from app.core.config import get_settings
 from app.core.security import decrypt_sensitive
 from app.models.entities import (
     EmergencyContactAlert,
+    GuardDevice,
     Incident,
     ReportDraft,
     TrustedContact,
@@ -420,6 +422,251 @@ async def send_plain_sms(phone: str, body: str) -> ProviderResult:
     """Send an SMS without trusted-contact/emergency-alert context."""
     provider = _provider()
     return await provider.sms(None, None, phone, body)  # type: ignore[arg-type]
+
+
+def owner_display_name(user: Optional[User]) -> str:
+    if user is not None:
+        profile = getattr(user, "profile", None)
+        full_name = (getattr(profile, "full_name", "") or "").strip() if profile else ""
+        if full_name:
+            return full_name
+    return ""
+
+
+def sms_consenting_contacts(db: Session, user_id: str) -> list[TrustedContact]:
+    """Every trusted contact of the user who agreed to receive SMS alerts."""
+    return (
+        db.query(TrustedContact)
+        .filter(
+            TrustedContact.user_id == user_id,
+            TrustedContact.notify_sms_consent.is_(True),
+        )
+        .order_by(
+            TrustedContact.is_primary_emergency.desc(),
+            TrustedContact.created_at.asc(),
+        )
+        .all()
+    )
+
+
+def lockdown_sms_body(contact: TrustedContact, owner_name: str) -> str:
+    name = (owner_name or "").strip()
+    if contact.preferred_language == "bn":
+        subject = f"{name}-এর ডিভাইস" if name else "আপনার ইমার্জেন্সি পরিচিতির ডিভাইস"
+        return (
+            f"গার্ডিয়ান এআই: {subject} অ্যাডমিন প্যানেল থেকে লকডাউন করা হয়েছে। "
+            "অনুগ্রহ করে এখনই তাদের সাথে যোগাযোগ করুন। জরুরি হলে ৯৯৯-এ কল করুন। স্বয়ংক্রিয় বার্তা।"
+        )
+    subject = f"{name}'s device" if name else "Your emergency contact's device"
+    return (
+        f"Guardian AI: {subject} was locked down by an administrator after a security alert. "
+        "Please contact them now. Call 999 if it is an emergency. Automated alert."
+    )
+
+
+def contact_saved_sms_body(
+    contact: TrustedContact, owner_name: str, *, created: bool
+) -> str:
+    name = (owner_name or "").strip()
+    if contact.preferred_language == "bn":
+        if created:
+            lead = (
+                f"আপনাকে {name}-এর ইমার্জেন্সি পরিচিতি হিসেবে যোগ করা হয়েছে।"
+                if name
+                else "আপনাকে একজন ইমার্জেন্সি পরিচিতি হিসেবে যোগ করা হয়েছে।"
+            )
+        else:
+            lead = (
+                f"{name}-এর ইমার্জেন্সি পরিচিতির তথ্য আপডেট করা হয়েছে।"
+                if name
+                else "আপনার ইমার্জেন্সি পরিচিতির তথ্য আপডেট করা হয়েছে।"
+            )
+        return (
+            f"গার্ডিয়ান এআই: {lead} "
+            "ডিভাইস লকডাউন বা জরুরি অবস্থায় আপনি এসএমএস সতর্কতা পাবেন। স্বয়ংক্রিয় বার্তা।"
+        )
+    if created:
+        lead = (
+            f"You were added as an emergency contact for {name}."
+            if name
+            else "You were added as an emergency contact."
+        )
+    else:
+        lead = (
+            f"Your emergency contact details for {name} were updated."
+            if name
+            else "Your emergency contact details were updated."
+        )
+    return (
+        f"Guardian AI: {lead} You may receive SMS alerts if their device is locked down "
+        "or an emergency is reported. Automated message."
+    )
+
+
+async def _send_contact_sms(
+    contact: TrustedContact, phone: str, body: str
+) -> dict[str, Any]:
+    provider = _provider_name()
+    masked = mask_phone(phone)
+    try:
+        result = await send_plain_sms(phone, body)
+    except Exception as exc:  # noqa: BLE001 - notifications must never break callers
+        logger.warning("Contact SMS to %s failed: %s", masked, type(exc).__name__)
+        return {
+            "contact_id": contact.id,
+            "name": contact.name,
+            "to_masked": masked,
+            "ok": False,
+            "provider": provider,
+            "message_id": None,
+            "error": f"send_error:{type(exc).__name__}",
+        }
+    return {
+        "contact_id": contact.id,
+        "name": contact.name,
+        "to_masked": masked,
+        "ok": result.ok,
+        "provider": provider,
+        "message_id": result.sid,
+        "error": result.error_code or result.error_detail,
+    }
+
+
+async def notify_contacts_about_lockdown(
+    db: Session,
+    device: GuardDevice,
+    *,
+    admin: Optional[User] = None,
+    reason: str = "",
+) -> dict[str, Any]:
+    """Immediately SMS every consented emergency contact of the device owner."""
+    owner = db.get(User, device.user_id)
+    owner_name = owner_display_name(owner)
+    contacts = sms_consenting_contacts(db, device.user_id)
+    targets: list[tuple[TrustedContact, str]] = []
+    skipped: list[dict[str, Any]] = []
+    for contact in contacts:
+        phone = contact_phone(contact)
+        if phone is None:
+            skipped.append(
+                {"contact_id": contact.id, "name": contact.name, "reason": "invalid_phone"}
+            )
+            continue
+        targets.append((contact, phone))
+    results: list[dict[str, Any]] = []
+    if targets:
+        results = list(
+            await asyncio.gather(
+                *(
+                    _send_contact_sms(
+                        contact, phone, lockdown_sms_body(contact, owner_name)
+                    )
+                    for contact, phone in targets
+                )
+            )
+        )
+    sent = sum(1 for item in results if item["ok"])
+    summary: dict[str, Any] = {
+        "contacts": len(contacts),
+        "sent": sent,
+        "failed": len(results) - sent,
+        "skipped": len(skipped),
+        "provider": _provider_name(),
+        "results": results,
+        "skipped_contacts": skipped,
+    }
+    record_audit(
+        db,
+        actor_user_id=admin.id if admin else None,
+        actor_role=admin.role if admin else "system",
+        action="guard.lockdown_emergency_sms",
+        resource_type="guard_device",
+        resource_id=device.id,
+        details={
+            "device_id": device.id,
+            "user_id": device.user_id,
+            "requested_by": admin.id if admin else None,
+            "reason": (reason or "")[:200],
+            "contacts": summary["contacts"],
+            "sent": summary["sent"],
+            "failed": summary["failed"],
+            "skipped": summary["skipped"],
+            "provider": summary["provider"],
+            "results": [
+                {
+                    "contact_id": item["contact_id"],
+                    "to_masked": item["to_masked"],
+                    "ok": item["ok"],
+                    "error": item["error"],
+                }
+                for item in results
+            ],
+        },
+    )
+    db.commit()
+    logger.info(
+        "Lockdown SMS for device %s: contacts=%s sent=%s failed=%s skipped=%s",
+        device.id,
+        summary["contacts"],
+        summary["sent"],
+        summary["failed"],
+        summary["skipped"],
+    )
+    return summary
+
+
+async def notify_contact_saved(
+    db: Session,
+    contact: TrustedContact,
+    owner: User,
+    *,
+    created: bool,
+) -> dict[str, Any]:
+    """Tell a newly added or updated emergency contact by SMS."""
+    outcome: dict[str, Any] = {
+        "contact_id": contact.id,
+        "created": created,
+        "attempted": False,
+        "ok": False,
+        "provider": _provider_name(),
+        "to_masked": contact.phone_masked,
+        "message_id": None,
+        "error": None,
+    }
+    if not contact.notify_sms_consent:
+        outcome["error"] = "sms_consent_missing"
+        return outcome
+    phone = contact_phone(contact)
+    if phone is None:
+        outcome["error"] = "invalid_phone"
+        return outcome
+    outcome["to_masked"] = mask_phone(phone)
+    body = contact_saved_sms_body(contact, owner_display_name(owner), created=created)
+    result = await _send_contact_sms(contact, phone, body)
+    outcome.update(
+        attempted=True,
+        ok=result["ok"],
+        message_id=result["message_id"],
+        error=result["error"],
+    )
+    record_audit(
+        db,
+        actor_user_id=owner.id,
+        actor_role=owner.role,
+        action="contact.change_sms_notified",
+        resource_type="trusted_contact",
+        resource_id=contact.id,
+        details={
+            "created": created,
+            "contact_id": contact.id,
+            "to_masked": outcome["to_masked"],
+            "provider": outcome["provider"],
+            "sms_ok": outcome["ok"],
+            "error": outcome["error"],
+        },
+    )
+    db.commit()
+    return outcome
 
 
 def _alert_payload(alert: EmergencyContactAlert) -> dict[str, Any]:

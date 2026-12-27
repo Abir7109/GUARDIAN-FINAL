@@ -496,25 +496,42 @@ class GuardianRepository(
         db.checklistDao().updateItem(item.copy(notes = notes))
     }
 
-    suspend fun addTrustedContact(name: String, relation: String, rawPhone: String, smsConsent: Boolean) {
-        val clean = rawPhone.trim()
-        val masked = "*".repeat((clean.length - 4).coerceAtLeast(0)) + clean.takeLast(4)
-        val encryptedPhone = runCatching { KeystoreCryptoManager.encrypt(clean) }.getOrElse {
+    suspend fun addTrustedContact(
+        name: String,
+        relation: String,
+        rawPhone: String,
+        smsConsent: Boolean,
+    ): String {
+        val cleanName = name.trim()
+        val cleanRelation = relation.trim().ifBlank { "Family" }
+        val phone = normalizeLocalPhone(rawPhone)
+            ?: return "Use a Bangladesh number like 01712345678 or full E.164."
+        val encryptedPhone = runCatching { KeystoreCryptoManager.encrypt(phone) }.getOrElse {
             throw KeystoreCryptoManager.SecureStorageException(
                 "Secure storage is unavailable; trusted contact was not saved",
                 it,
             )
         }
-        db.trustedContactDao().insertContact(
-            TrustedContactEntity(
-                name = name.trim(),
-                relationshipLabel = relation.trim(),
-                phoneEncrypted = encryptedPhone,
-                phoneMasked = masked,
-                notifySmsConsent = smsConsent,
-                syncStatus = "local_only",
-            )
+        val preferredLanguage = runCatching { prefsFlow.first().language }
+            .getOrDefault("en")
+            .let { if (it == "bn") "bn" else "en" }
+        val contact = TrustedContactEntity(
+            name = cleanName,
+            relationshipLabel = cleanRelation,
+            phoneEncrypted = encryptedPhone,
+            phoneMasked = maskLocalPhone(phone),
+            notifySmsConsent = smsConsent,
+            clientContactId = UUID.randomUUID().toString(),
+            isPrimaryEmergency = false,
+            emergencyConsent = smsConsent,
+            preferredLanguage = preferredLanguage,
+            syncStatus = if (smsConsent) "pending" else "local_only",
         )
+        db.trustedContactDao().insertContact(contact)
+        if (!smsConsent) {
+            return "Trusted contact saved on device. Enable SMS consent so they can be synced and alerted."
+        }
+        return syncEmergencyContact(contact).message
     }
 
     suspend fun getPrimaryEmergencyContact(): TrustedContactEntity? =
@@ -597,7 +614,7 @@ class GuardianRepository(
                         synced += 1
                     }
                 }
-            } else if (contact.isPrimaryEmergency && contact.emergencyConsent &&
+            } else if ((contact.emergencyConsent || contact.notifySmsConsent) &&
                 contact.clientContactId.isNotBlank()
             ) {
                 if (syncEmergencyContact(contact).synced) synced += 1
@@ -706,13 +723,19 @@ class GuardianRepository(
                     preferredLanguage = contact.preferredLanguage,
                     emergencyConsent = contact.emergencyConsent,
                     notifySmsConsent = contact.notifySmsConsent,
+                    isPrimaryEmergency = contact.isPrimaryEmergency,
                 ),
             )
             if (resp.isSuccessful) {
                 db.trustedContactDao().updateSyncStatus(contact.id, "synced")
+                val smsNotified = resp.body()?.smsNotified
                 EmergencyContactSaveResult(
                     EmergencyContactSyncState.SYNCED,
-                    "Emergency contact saved and synced to the admin dashboard.",
+                    if (smsNotified == true) {
+                        "Emergency contact saved, synced, and an SMS notice was sent to the contact."
+                    } else {
+                        "Emergency contact saved and synced to the admin dashboard."
+                    },
                 )
             } else {
                 db.trustedContactDao().updateSyncStatus(contact.id, "failed")

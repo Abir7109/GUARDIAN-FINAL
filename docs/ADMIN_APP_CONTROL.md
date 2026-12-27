@@ -127,8 +127,10 @@ Commands (extend `AdminGuardCommandCreate` literal):
 
 - `request_checkin` (reviewer or admin), `request_location_ping` (admin-only).
 - `sync_now` — enqueue incident/telemetry sync now; admin-only.
-- `engage_lockdown` — alarm + siren + lockdown state + telemetry; **no**
-  emergency call/contact flows; admin-only.
+- `engage_lockdown` — alarm + siren + lockdown state + telemetry; immediately
+  SMSes every consented emergency contact of the device owner (preferred
+  language per contact) from the command request and returns
+  `sms_notifications` stats; admin-only.
 - `end_lockdown` — admin unlock: clear alarm, stop siren/location sharing,
   reset lockdown; protection service keeps running; admin-only.
 - `stop_siren` — stop siren only; admin-only.
@@ -484,3 +486,31 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.
 - Unit coverage: backend 53 tests; Android 76 tests plus `lintVitalRelease` and
   signed release assembly.
+
+## 1.6.6 — emergency contact SMS alerts
+
+- Backend: admin `engage_lockdown` now SMSes every consented emergency contact
+  of the device owner immediately from the command request, in each contact's
+  preferred language, using the configured `EMERGENCY_PROVIDER`. The command
+  response returns `sms_notifications` stats (plus `note` text for the dashboard
+  toast); SMS failures never block the lockdown command and are audited
+  (`guard.lockdown_emergency_sms`).
+- Backend: adding or updating a contact (`PUT /api/v1/contacts/{client_contact_id}`
+  or `POST /api/v1/contacts` with `notify_sms_consent`) immediately SMSes the
+  contact a notice; unchanged re-syncs do not re-send. `PUT` accepts
+  `is_primary_emergency` (default `true`) so additional emergency contacts sync
+  without demoting the primary contact; lockdown SMS reaches primary and
+  additional consented contacts. Contact responses include `sms_notified` and
+  notices are audited (`contact.change_sms_notified`).
+- Android: additional trusted contacts with SMS consent now sync to the admin
+  backend and receive the same add/update SMS notices; contact saves report
+  whether the SMS notice was sent; retry sync covers additional contacts.
+- Migration `019_seed_app_release_166` activates `1.6.6` with
+  `min_supported_version_code = 15` (force update) and `push_pending = true` so
+  the startup worker pushes the update announcement to every registered device.
+- Release APK: version code 15 / `1.6.6`, 51,774,673 bytes, SHA-256
+  `37396c09f4704e0fee8f21ad038cc729418be4486d7644f217ce7c26f3dc5485`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.6.apk`; older
+  `v1.2.*` through `v1.6.5` website APK paths 301-redirect to it.
+- Unit coverage: backend 54 tests; Android 76 tests plus signed release
+  assembly.

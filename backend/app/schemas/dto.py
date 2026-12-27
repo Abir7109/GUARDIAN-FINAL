@@ -297,6 +297,7 @@ class TrustedContactResponse(BaseModel):
     is_verified: bool
     notify_sms_consent: bool
     created_at: datetime
+    sms_notified: Optional[bool] = None
 
 
 class EmergencyContactUpsert(BaseModel):
@@ -307,6 +308,7 @@ class EmergencyContactUpsert(BaseModel):
     preferred_language: Literal["en", "bn"] = "en"
     emergency_consent: bool
     notify_sms_consent: bool = True
+    is_primary_emergency: bool = True
 
 
 class EmergencyContactAlertResponse(BaseModel):
