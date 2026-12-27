@@ -245,6 +245,8 @@ export function commandTone(status: string): string {
     case "failed":
     case "expired":
       return "border-danger/25 bg-danger-soft text-danger-fg";
+    case "rejected":
+      return "border-warning/25 bg-warning-soft text-warning-fg";
     case "cancelled":
       return "border-line bg-subtle text-muted";
     default:
@@ -432,7 +434,7 @@ export function buildAttentionItems(args: {
   }
 
   for (const command of commands) {
-    if (!["failed", "expired"].includes(command.status)) continue;
+    if (!["failed", "expired", "rejected"].includes(command.status)) continue;
     items.push({
       id: `command:${command.id}`,
       severity: "medium",

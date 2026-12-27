@@ -302,6 +302,7 @@ def pending_guard_commands(
         .all()
     )
     for command in commands:
+        command.status = "delivered"
         command.delivered_at = now
     db.commit()
 

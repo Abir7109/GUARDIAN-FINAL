@@ -294,7 +294,7 @@ export default function GuardWorkspace({
                         <span className="truncate text-sm font-medium text-ink">{deviceName(device)}</span>
                         {device.lockdown_active && <Badge className={severityTone("critical")}>Lockdown</Badge>}
                         {!device.online && <Badge>Offline</Badge>}
-                        {device.pending_commands > 0 && <Badge className={severityTone("warning")}>{device.pending_commands} pending</Badge>}
+                        {device.pending_commands > 0 && <Badge className={severityTone("warning")}>{device.pending_commands} awaiting ack</Badge>}
                       </span>
                       <span className="mt-0.5 block truncate text-xs text-muted">
                         {ownerLabel(device)} · {device.online ? `seen ${deviceSeenLabel(device)}` : `last seen ${deviceSeenLabel(device)}`}
@@ -499,7 +499,7 @@ export default function GuardWorkspace({
         <section className="panel overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3">
             <div className="flex flex-wrap gap-1">
-              {["all", "pending", "delivered", "acknowledged", "failed", "expired", "cancelled"].map((status) => (
+              {["all", "pending", "delivered", "acknowledged", "failed", "rejected", "expired", "cancelled"].map((status) => (
                 <button
                   key={status}
                   type="button"

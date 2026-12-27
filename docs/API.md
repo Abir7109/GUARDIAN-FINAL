@@ -56,11 +56,11 @@ All AI endpoints require `consent_ai_processing = true` on the account (or, for 
 - `POST /api/v1/guard/devices/heartbeat` — Device telemetry upsert (armed, lockdown, capabilities, battery, network, `location_sharing`). Updates `last_seen_at`. Without `consent_location_capture`, `location_sharing` is forced false and latest coordinates are cleared.
 - `POST /api/v1/guard/location` — Upload a single latest location ping (`latitude`, `longitude`, `accuracy_meters`, `source` in `routine`/`emergency`/`command`/`event`). Only this endpoint sets `location_sharing = true`. Returns `403` without `consent_location_capture`; `source=routine` is rejected with `409` unless the device is currently armed. Ownership conflicts (`409`), unknown devices (`404`), and blank fingerprints (`400`) are unchanged.
 - `POST /api/v1/guard/events` — Batch Guard event ingestion (202). `client_event_id` is idempotent **per device**. Coordinates are stored and update the device's latest location only with `consent_location_capture`; otherwise they are stripped and never set `location_sharing`.
-- `GET /api/v1/guard/commands/pending` — Device polling for pending commands by `device_fingerprint`.
-- `POST /api/v1/guard/commands/{command_id}/ack` — Acknowledge command (`acknowledged`/`failed`, optional result/error).
+- `GET /api/v1/guard/commands/pending` — Device polling for pending commands by `device_fingerprint`; returned commands become `delivered` until acknowledged.
+- `POST /api/v1/guard/commands/{command_id}/ack` — Acknowledge command (`acknowledged`/`failed`/`rejected`, optional result/error).
 
 ## 8. Admin & Reviewer Console (`/api/v1/admin`)
-Requires `role` in `{"reviewer", "admin"}` (`admin` required for user role updates, knowledge management, location pings, and case-file regeneration):
+Requires `role` in `{"reviewer", "admin"}` (`admin` required for user role updates, knowledge management, remote sync/lockdown/siren controls, location pings, command cancellation, and case-file regeneration):
 - `GET /api/v1/admin/dashboard` — Incident totals, active incidents, review queue depth, ML readiness metadata.
 - `GET /api/v1/admin/incidents` — Cross-user incident review queue (`status` filter, `imei_masked` only). Each row now includes `device_name`, `case_file_status`, and `has_case_file` so reviewers can immediately see whether a prefilled GD draft is ready for police filing.
 - `POST /api/v1/admin/incidents/{id}/review` — Set review decision. Allowed transitions: `submitted_for_review → {under_review, additional_info_requested, closed}`, `under_review → {additional_info_requested, approved, closed}`, `additional_info_requested → {under_review, closed}`, `approved → {closed}`. Invalid transitions return `400`.
@@ -70,14 +70,14 @@ Requires `role` in `{"reviewer", "admin"}` (`admin` required for user role updat
 - `GET /api/v1/admin/audit-logs` — Chronological security & administrative audit stream.
 
 ### Guard devices and live map
-- `GET /api/v1/admin/guard/devices` — Guard device telemetry with `armed`, `lockdown_active`, capabilities, `pending_commands`, and latest location (`last_latitude`, `last_longitude`, `last_location_accuracy`, `last_location_at`, `last_location_source`, `location_sharing`, `location_age_seconds`).
+- `GET /api/v1/admin/guard/devices` — Guard device telemetry with `armed`, `lockdown_active`, capabilities, `pending_commands` (pending or delivered awaiting ACK), and latest location (`last_latitude`, `last_longitude`, `last_location_accuracy`, `last_location_at`, `last_location_source`, `location_sharing`, `location_age_seconds`).
 - `GET /api/v1/admin/guard/live-map` — All devices with latest location plus `emergencies`: active Guard incidents linked to a device event in the last 30 minutes, deduplicated by incident, with decrypted event/device coordinates and `case_file_status`. Coordinates are exposed only when owner consent and `location_sharing` remain active. Latest location only; no trail.
 - `GET /api/v1/admin/guard/events` — Guard event timeline (`device_id`, `severity`, `limit` filters).
 
 ### Guard command center
-- `POST /api/v1/admin/guard/commands` — Queue `request_checkin` (reviewer or admin) or `request_location_ping` (admin only; 403 for reviewers). Requires `reason` (3–500 chars) and `expires_in_minutes` (1–1440, default 30); location pings require the owner’s active `consent_location_capture` (`409` otherwise). Reason is stored in `payload_json`, the audit log, and command history.
+- `POST /api/v1/admin/guard/commands` — Queue `request_checkin` (reviewer or admin) or `request_location_ping`, `sync_now`, `engage_lockdown`, `end_lockdown`, `stop_siren` (admin only; 403 for reviewers). Requires `reason` (3–500 chars) and `expires_in_minutes` (1–1440, default 30); location pings require the owner’s active `consent_location_capture` (`409` otherwise). Reason is stored in `payload_json`, the audit log, and command history.
 - `GET /api/v1/admin/guard/commands` — Command history with `device_id`, `status`, and `command` filters; includes reason, payload, requester, delivery/ack/expiry timestamps.
-- `POST /api/v1/admin/guard/commands/{command_id}/cancel` — Cancel a `pending` or `delivered` command (409 otherwise). Audited as `admin.guard_command_cancelled`.
+- `POST /api/v1/admin/guard/commands/{command_id}/cancel` — Admin-only cancellation of a `pending` or `delivered` command (`403` for reviewers, `409` otherwise). Audited as `admin.guard_command_cancelled`.
 
 ### Case files
 - `GET /api/v1/admin/case-files` — Latest report draft per incident (highest version) with `source`, `case_file_status`, `device_name`, `imei_masked`, `is_official_gd`, `draft_preview`, `missing_information`, owner, and timestamps. Filters: `source`, `status` (incident status), `limit`.

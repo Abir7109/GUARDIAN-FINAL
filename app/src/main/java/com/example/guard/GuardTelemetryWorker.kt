@@ -23,14 +23,55 @@ import com.example.data.remote.GuardHeartbeatReq
 import com.example.data.remote.GuardianApiService
 import com.example.data.sync.IncidentSyncWorker
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
+
+internal class GuardTelemetryWakeGate {
+    private var runningCount = 0
+    private var rerunRequested = false
+
+    @Synchronized
+    fun markRunning() {
+        runningCount += 1
+    }
+
+    @Synchronized
+    fun requestEnqueue(): Boolean {
+        if (runningCount > 0) {
+            rerunRequested = true
+            return false
+        }
+        return true
+    }
+
+    @Synchronized
+    fun markFinished(): Boolean {
+        if (runningCount > 0) runningCount -= 1
+        if (runningCount > 0) return false
+        val rerun = rerunRequested
+        rerunRequested = false
+        return rerun
+    }
+}
 
 class GuardTelemetryWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = runMutex.withLock {
+        wakeGate.markRunning()
+        try {
+            runSync()
+        } finally {
+            if (wakeGate.markFinished()) {
+                scheduleOneTime(applicationContext, ExistingWorkPolicy.APPEND_OR_REPLACE)
+            }
+        }
+    }
+
+    private suspend fun runSync(): Result {
         val settings = GuardPreferencesRepository(applicationContext).settingsFlow.first()
         if (settings.armed && settings.autoStart && !GuardController.value.protectionRunning) {
             runCatching {
@@ -90,6 +131,7 @@ class GuardTelemetryWorker(
             )
             if (heartbeat.code() == 403) {
                 runCatching { GuardPushTokenRegistrar.unregister(applicationContext) }
+                GuardCommandAckOutbox(applicationContext).clear()
                 runCatching {
                     UserPreferencesRepository(applicationContext).signOut()
                     GuardActivityReporter.clear(applicationContext)
@@ -103,6 +145,9 @@ class GuardTelemetryWorker(
             if (!heartbeat.isSuccessful) {
                 return if (heartbeat.code() in 400..499) Result.success() else Result.retry()
             }
+
+            val ackOutbox = GuardCommandAckOutbox(applicationContext)
+            flushPendingAcks(api, bearer, ackOutbox)
 
             runCatching {
                 val inbox = api.getNotifications(bearer, unreadOnly = false, limit = 200)
@@ -162,6 +207,7 @@ class GuardTelemetryWorker(
                             acknowledge(
                                 api,
                                 bearer,
+                                ackOutbox,
                                 command.id,
                                 GuardCommandAckReq(
                                     deviceFingerprint = fingerprint,
@@ -179,6 +225,7 @@ class GuardTelemetryWorker(
                             acknowledge(
                                 api,
                                 bearer,
+                                ackOutbox,
                                 command.id,
                                 GuardCommandAckReq(
                                     deviceFingerprint = fingerprint,
@@ -193,6 +240,7 @@ class GuardTelemetryWorker(
                             acknowledge(
                                 api,
                                 bearer,
+                                ackOutbox,
                                 command.id,
                                 GuardCommandAckReq(
                                     deviceFingerprint = fingerprint,
@@ -214,6 +262,7 @@ class GuardTelemetryWorker(
                             acknowledge(
                                 api,
                                 bearer,
+                                ackOutbox,
                                 command.id,
                                 GuardCommandAckReq(
                                     deviceFingerprint = fingerprint,
@@ -233,6 +282,7 @@ class GuardTelemetryWorker(
                             acknowledge(
                                 api,
                                 bearer,
+                                ackOutbox,
                                 command.id,
                                 GuardCommandAckReq(
                                     deviceFingerprint = fingerprint,
@@ -249,6 +299,7 @@ class GuardTelemetryWorker(
                             acknowledge(
                                 api,
                                 bearer,
+                                ackOutbox,
                                 command.id,
                                 GuardCommandAckReq(
                                     deviceFingerprint = fingerprint,
@@ -261,6 +312,7 @@ class GuardTelemetryWorker(
                         GuardRemoteCommandPolicy.Action.REJECT -> acknowledge(
                             api,
                             bearer,
+                            ackOutbox,
                             command.id,
                             GuardCommandAckReq(
                                 deviceFingerprint = fingerprint,
@@ -282,11 +334,43 @@ class GuardTelemetryWorker(
     private suspend fun acknowledge(
         api: GuardianApiService,
         bearer: String,
+        outbox: GuardCommandAckOutbox,
         commandId: String,
         body: GuardCommandAckReq,
     ) {
-        runCatching { api.acknowledgeGuardCommand(bearer, commandId, body) }
+        outbox.add(commandId, body)
+        if (!submitAck(api, bearer, outbox, commandId, body)) {
+            enqueue(applicationContext)
+        }
     }
+
+    private suspend fun flushPendingAcks(
+        api: GuardianApiService,
+        bearer: String,
+        outbox: GuardCommandAckOutbox,
+    ) {
+        outbox.pending().forEach { pending ->
+            submitAck(api, bearer, outbox, pending.commandId, pending.request)
+        }
+    }
+
+    private suspend fun submitAck(
+        api: GuardianApiService,
+        bearer: String,
+        outbox: GuardCommandAckOutbox,
+        commandId: String,
+        body: GuardCommandAckReq,
+    ): Boolean {
+        val settled = runCatching {
+            val response = api.acknowledgeGuardCommand(bearer, commandId, body)
+            response.isSuccessful || isTerminalAckFailure(response.code())
+        }.getOrDefault(false)
+        if (settled) outbox.remove(commandId)
+        return settled
+    }
+
+    private fun isTerminalAckFailure(code: Int): Boolean =
+        code in 400..499 && code !in setOf(401, 408, 429)
 
     private fun simState(): String? {
         return try {
@@ -336,8 +420,16 @@ class GuardTelemetryWorker(
     companion object {
         private const val WORK_NAME = "guard_telemetry_sync"
         private const val PERIODIC_WORK_NAME = "guard_telemetry_periodic"
+        private val runMutex = Mutex()
+        private val wakeGate = GuardTelemetryWakeGate()
 
         fun enqueue(context: Context) {
+            val appContext = context.applicationContext
+            if (!wakeGate.requestEnqueue()) return
+            scheduleOneTime(appContext, ExistingWorkPolicy.REPLACE)
+        }
+
+        private fun scheduleOneTime(context: Context, policy: ExistingWorkPolicy) {
             runCatching {
                 val constraints = Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -346,7 +438,7 @@ class GuardTelemetryWorker(
                     .setConstraints(constraints)
                     .build()
                 WorkManager.getInstance(context)
-                    .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+                    .enqueueUniqueWork(WORK_NAME, policy, request)
             }
         }
 

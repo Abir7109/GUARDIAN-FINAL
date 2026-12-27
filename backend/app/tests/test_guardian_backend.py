@@ -1028,7 +1028,15 @@ def test_guard_command_center_permissions_and_cancel(client: TestClient):
     assert pending.status_code == 200
     pending_ids = {item["id"] for item in pending.json()["commands"]}
     assert checkin_id in pending_ids
-    assert admin_ping.json()["id"] in pending_ids
+    admin_ping_id = admin_ping.json()["id"]
+    assert admin_ping_id in pending_ids
+
+    second_pending = client.get(
+        f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
+        headers=owner_headers,
+    )
+    assert second_pending.status_code == 200
+    assert admin_ping_id not in {item["id"] for item in second_pending.json()["commands"]}
 
     history = client.get(
         f"/api/v1/admin/guard/commands?device_id={device_id}",
@@ -1037,18 +1045,30 @@ def test_guard_command_center_permissions_and_cancel(client: TestClient):
     assert history.status_code == 200
     checkin_entry = next(item for item in history.json() if item["id"] == checkin_id)
     assert checkin_entry["reason"] == "Confirm the owner is safe after the guard alarm"
-    assert checkin_entry["status"] == "pending"
+    assert checkin_entry["status"] == "delivered"
+
+    reviewer_cancel_checkin = client.post(
+        f"/api/v1/admin/guard/commands/{checkin_id}/cancel",
+        headers=_auth_header(reviewer_token),
+    )
+    assert reviewer_cancel_checkin.status_code == 403
+
+    reviewer_cancel_ping = client.post(
+        f"/api/v1/admin/guard/commands/{admin_ping_id}/cancel",
+        headers=_auth_header(reviewer_token),
+    )
+    assert reviewer_cancel_ping.status_code == 403
 
     cancelled = client.post(
         f"/api/v1/admin/guard/commands/{checkin_id}/cancel",
-        headers=_auth_header(reviewer_token),
+        headers=_auth_header(admin_token),
     )
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
 
     cancel_again = client.post(
         f"/api/v1/admin/guard/commands/{checkin_id}/cancel",
-        headers=_auth_header(reviewer_token),
+        headers=_auth_header(admin_token),
     )
     assert cancel_again.status_code == 409
 
@@ -3601,29 +3621,26 @@ def test_extended_guard_remote_commands_and_permissions(client: TestClient):
     assert ping.status_code == 200
     assert ping.json()["device_id"] == device_id
 
-    reviewer_sync = client.post(
-        "/api/v1/admin/guard/commands",
-        headers=reviewer_headers,
-        json={
-            "device_id": device_id,
-            "command": "sync_now",
-            "reason": "Reviewer requested a fresh telemetry sync",
-        },
-    )
-    assert reviewer_sync.status_code == 201, reviewer_sync.text
+    for command in (
+        "sync_now",
+        "request_location_ping",
+        "engage_lockdown",
+        "end_lockdown",
+        "stop_siren",
+    ):
+        denied = client.post(
+            "/api/v1/admin/guard/commands",
+            headers=reviewer_headers,
+            json={
+                "device_id": device_id,
+                "command": command,
+                "reason": f"Reviewer should not be allowed to queue {command}",
+            },
+        )
+        assert denied.status_code == 403
 
-    reviewer_lockdown = client.post(
-        "/api/v1/admin/guard/commands",
-        headers=reviewer_headers,
-        json={
-            "device_id": device_id,
-            "command": "engage_lockdown",
-            "reason": "Reviewer should not be allowed to lock a device",
-        },
-    )
-    assert reviewer_lockdown.status_code == 403
-
-    for command in ("engage_lockdown", "end_lockdown", "stop_siren"):
+    queued_commands = ("sync_now", "engage_lockdown", "end_lockdown", "stop_siren")
+    for command in queued_commands:
         response = client.post(
             "/api/v1/admin/guard/commands",
             headers=admin_headers,
@@ -3635,18 +3652,32 @@ def test_extended_guard_remote_commands_and_permissions(client: TestClient):
         )
         assert response.status_code == 201, response.text
 
+    def fleet_device() -> dict:
+        fleet = client.get("/api/v1/admin/guard/devices", headers=admin_headers)
+        assert fleet.status_code == 200
+        return next(item for item in fleet.json() if item["id"] == device_id)
+
+    assert fleet_device()["pending_commands"] == len(queued_commands)
+
     pending = client.get(
         f"/api/v1/guard/commands/pending?device_fingerprint={fingerprint}",
         headers=user_headers,
     )
     assert pending.status_code == 200
     queued = pending.json()["commands"]
-    assert {item["command"] for item in queued} >= {
-        "sync_now",
-        "engage_lockdown",
-        "end_lockdown",
-        "stop_siren",
+    assert {item["command"] for item in queued} == set(queued_commands)
+    queue_ids = {item["id"] for item in queued}
+    assert fleet_device()["pending_commands"] == len(queued_commands)
+
+    delivered = client.get(
+        f"/api/v1/admin/guard/commands?device_id={device_id}",
+        headers=admin_headers,
+    )
+    assert delivered.status_code == 200
+    delivered_status = {
+        item["id"]: item["status"] for item in delivered.json() if item["id"] in queue_ids
     }
+    assert set(delivered_status.values()) == {"delivered"}
 
     for item in queued:
         ack = client.post(
@@ -3660,9 +3691,12 @@ def test_extended_guard_remote_commands_and_permissions(client: TestClient):
         )
         assert ack.status_code == 200, ack.text
 
+    assert fleet_device()["pending_commands"] == 0
+
     listed = client.get("/api/v1/admin/guard/commands?limit=20", headers=admin_headers)
     assert listed.status_code == 200
     commands = listed.json()
+    assert any(item["command"] == "sync_now" for item in commands)
     assert any(item["command"] == "engage_lockdown" for item in commands)
     assert any(item["command"] == "stop_siren" for item in commands)
 

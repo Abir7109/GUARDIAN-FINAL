@@ -268,7 +268,7 @@ The admin panel is a Next.js single-page operations console (`dashboard/src/app/
 | **AI Autopilot** | Manual arm/disarm, autonomy mode, auto GD drafts, auto check-ins, admin notifications, consent-gated emergency-contact escalation, budget and model settings, live HUD and activity rail, handover summary |
 | **Lockdown Command Center** | Full-screen takeover when emergency exists; live Sentinel brief, device health, map mini-view, command timeline, typed release confirmation, emergency-contact escalation status |
 | **Incidents** | Queue, review workflow, evidence, timeline, readiness score with rule trace, missing information, draft case files |
-| **Guard fleet** | Online/offline/lockdown filters, battery, network, SIM, arm state, last seen, telemetry, command history, cancel pending commands, device delete with owner purge |
+| **Guard fleet** | Online/offline/lockdown filters, battery, network, SIM, arm state, last seen, telemetry, command history, admin cancellation of pending/delivered commands, device delete with owner purge |
 | **Live Guard Map** | Consent-based device points, emergency overlays, auto-fit, popups with device state and links to case files |
 | **Tester Logs** | 2.5-second polling log tail with level/tester/device/tag filters, pause, copy, admin clear, 14-day retention |
 | **App Control** | Publish APK releases (version code, APK URL, SHA-256, release notes), remote config, push notification composer, block/unblock with audit reason, app-open/session/screen/login analytics |
@@ -277,7 +277,7 @@ The admin panel is a Next.js single-page operations console (`dashboard/src/app/
 | **AI & ML Monitor** | Requests, fallback rate, latency, tokens, provider/model status, ML model status, feature and provider breakdowns, recent interactions |
 | **Audit** | Reason-gated history of admin, Guard, and AI actions |
 
-Roles are enforced server-side: reviewers can review incidents and queue only low-risk device commands, while `engage_lockdown`, `end_lockdown`, `stop_siren`, and `request_location_ping` are admin-only and audited.
+Roles are enforced server-side: reviewers can review incidents and queue only `request_checkin`, while `sync_now`, `request_location_ping`, `engage_lockdown`, `end_lockdown`, `stop_siren`, and command cancellation are admin-only and audited.
 
 ### AI Autopilot
 
@@ -695,7 +695,7 @@ Use the bootstrap admin email and the password you set in `BOOTSTRAP_ADMIN_PASSW
 
 - Inspect arm state, battery, connectivity, and latest telemetry.
 - Request a location ping only with a recorded reason.
-- Send a command and cancel it while it is still pending.
+- Admins can cancel a command while it is pending or delivered.
 - Remember that remote commands are reviewed actions, not silent surveillance.
 
 ### Run a lockdown
@@ -1017,7 +1017,7 @@ Guardian AI is built for a hackathon evaluation and for real response work, so s
 | **Encryption in transit** | HTTPS/TLS for the API, dashboard, and release Android build; the release build refuses a non-HTTPS backend URL |
 | **Encryption at rest** | Android Keystore AES-256-GCM for IMEI, contact phones, and tokens; server-side Fernet for IMEI, contact phones, and incident coordinates; bcrypt (12 rounds) for passwords |
 | **Authentication** | JWT access tokens (60 min) and refresh tokens (14 days); Android tokens encrypted in DataStore; dashboard tokens held in `sessionStorage` and cleared when the tab closes |
-| **Authorization** | Server-side RBAC (`admin`, `reviewer`, `user`); admin-only lockdown, siren, and location-ping commands; reason required and audited |
+| **Authorization** | Server-side RBAC (`admin`, `reviewer`, `user`); admin-only remote sync, lockdown, siren, location-ping, and cancellation actions; reason required and audited |
 | **Consent gates** | Guard location requires explicit acknowledgement before arming and cannot be disabled while armed; incident GPS, emergency contact, AI processing, and notifications are user-controlled |
 | **Data minimization** | Masked contacts and IMEI last-4 in lists; AI interaction ledger stores metadata only; 24-hour photo links, 72-hour emergency links, 14-day logs |
 | **AI privacy** | IMEI, Bangladesh phone numbers, and precise coordinates are redacted before external LLM calls; sensitive payloads do not fall back to a second provider unless explicitly allowed |
@@ -1420,7 +1420,7 @@ We maintain layered controls:
 - **Password security:** bcrypt hashing with 12 rounds; plaintext passwords are never stored.
 - **Token security:** JWT access tokens (60 minutes) and refresh tokens (14 days); Android tokens encrypted in DataStore; dashboard tokens in `sessionStorage`.
 - **Field encryption:** Fernet encryption for IMEI, trusted-contact phone numbers, and incident coordinates; Android Keystore AES-256-GCM for on-device IMEI, contact phones, and tokens.
-- **Access control:** server-side RBAC, admin-only lockdown/siren/location-ping commands, required reasons, masked contact numbers, and audited reveals.
+- **Access control:** server-side RBAC, admin-only remote sync/lockdown/siren/location-ping and cancellation actions, required reasons, masked contact numbers, and audited reveals.
 - **Consent controls:** Guard location requires explicit acknowledgement before arming and cannot be withdrawn while armed; incident GPS, emergency-contact consent/SMS consent, AI-processing consent, and revocable contact shares remain separate choices.
 - **AI privacy:** PII redaction before external calls, a sensitive-payload fallback guard, output safety checks, and a deterministic fallback.
 - **Minimization and expiry:** metadata-only AI ledger, 24-hour photo links, 72-hour emergency links, 14-day logs, and short-lived caches.

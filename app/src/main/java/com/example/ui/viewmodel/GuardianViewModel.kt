@@ -24,6 +24,7 @@ import com.example.domain.PdfReportExporter
 import com.example.guard.AdminInboxSeenStore
 import com.example.guard.AdminNotificationDeleteStore
 import com.example.guard.GuardActivityReporter
+import com.example.guard.GuardCommandAckOutbox
 import com.example.guard.GuardLocationConsent
 import com.example.guard.GuardNotificationHelper
 import com.example.guard.GuardPushTokenRegistrar
@@ -508,6 +509,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
             GuardActivityReporter.record(getApplication(), eventType = "logout")
             runCatching { GuardActivityReporter.flushPending(getApplication()) }
             runCatching { GuardPushTokenRegistrar.unregister(getApplication()) }
+            GuardCommandAckOutbox(getApplication()).clear()
             GuardActivityReporter.clear(getApplication())
             adminInboxStore.clear()
             _adminInboxSeen.value = emptySet()

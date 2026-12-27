@@ -20,9 +20,11 @@ import com.example.data.local.GuardMediaQueueStatus
 import com.example.data.local.GuardianDatabase
 import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
+import com.example.data.remote.GuardCommandAckReq
 import com.example.guard.AdminInboxSeenStore
 import com.example.guard.AdminNotificationDeleteStore
 import com.example.guard.GuardCaseFileBuilder
+import com.example.guard.GuardCommandAckOutbox
 import com.example.guard.GuardConstants
 import com.example.guard.GuardContactAlerter
 import com.example.guard.GuardController
@@ -41,6 +43,7 @@ import com.example.guard.GuardSettings
 import com.example.guard.GuardSmsQueue
 import com.example.guard.GuardSmsSender
 import com.example.guard.GuardSmsStatus
+import com.example.guard.GuardTelemetryWakeGate
 import com.example.guard.GuardTriggerContext
 import com.example.guard.GuardTriggerContextStore
 import com.example.guard.GuardTriggerSource
@@ -769,6 +772,67 @@ class GuardCoreTest {
                 ).action,
             )
         }
+    }
+
+    @Test
+    fun telemetryWakeGateDefersRequestsUntilAllRunsFinish() {
+        val gate = GuardTelemetryWakeGate()
+        assertTrue(gate.requestEnqueue())
+        gate.markRunning()
+        gate.markRunning()
+        assertFalse(gate.requestEnqueue())
+        assertFalse(gate.requestEnqueue())
+        assertFalse(gate.markFinished())
+        assertTrue(gate.markFinished())
+        assertFalse(gate.markFinished())
+        assertTrue(gate.requestEnqueue())
+    }
+
+    @Test
+    fun commandAckOutboxPersistsReplacesAndClearsPendingAcks() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val outbox = GuardCommandAckOutbox(context)
+        outbox.clear()
+
+        outbox.add(
+            "command-1",
+            GuardCommandAckReq(
+                deviceFingerprint = "fingerprint-0001",
+                status = "failed",
+                result = null,
+                error = "Unable to stop siren",
+            ),
+        )
+        outbox.add(
+            "command-2",
+            GuardCommandAckReq(
+                deviceFingerprint = "fingerprint-0001",
+                status = "acknowledged",
+                result = "lockdown released by administrator",
+                error = null,
+            ),
+        )
+        outbox.add(
+            "command-1",
+            GuardCommandAckReq(
+                deviceFingerprint = "fingerprint-0001",
+                status = "acknowledged",
+                result = "siren stopped by administrator",
+                error = null,
+            ),
+        )
+
+        val pending = outbox.pending().associateBy { it.commandId }
+        assertEquals(setOf("command-1", "command-2"), pending.keys)
+        assertEquals("acknowledged", pending.getValue("command-1").request.status)
+        assertEquals("acknowledged", pending.getValue("command-2").request.status)
+        assertNull(pending.getValue("command-2").request.error)
+
+        outbox.remove("command-1")
+        assertEquals(listOf("command-2"), outbox.pending().map { it.commandId })
+
+        outbox.clear()
+        assertTrue(outbox.pending().isEmpty())
     }
 
     @Test

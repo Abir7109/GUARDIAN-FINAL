@@ -118,8 +118,8 @@ Admin:
 
 Commands (extend `AdminGuardCommandCreate` literal):
 
-- `request_checkin`, `request_location_ping` (existing)
-- `sync_now` — enqueue incident/telemetry sync now.
+- `request_checkin` (reviewer or admin), `request_location_ping` (admin-only).
+- `sync_now` — enqueue incident/telemetry sync now; admin-only.
 - `engage_lockdown` — alarm + siren + lockdown state + telemetry; **no**
   emergency call/contact flows; admin-only.
 - `end_lockdown` — admin unlock: clear alarm, stop siren/location sharing,
@@ -299,7 +299,8 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
 ## Safety and operations
 
 - Remote unlock intentionally bypasses the local-PIN rule per owner decision.
-  Commands are admin-only, reason-gated, and audited. FCM credentials stay in
+  Remote sync, lockdown, unlock, and siren commands and their cancellation are
+  admin-only and audited; commands remain reason-gated. FCM credentials stay in
   Render env only.
 - Blocking does not disable local protection; it only blocks cloud access.
 - Debug signing is machine-specific: future updates must use the same

@@ -1754,7 +1754,10 @@ def list_guard_devices(
         location_age_seconds = _age_seconds(now, device.last_location_at)
         pending_commands = (
             db.query(GuardCommand)
-            .filter(GuardCommand.device_id == device.id, GuardCommand.status == "pending")
+            .filter(
+                GuardCommand.device_id == device.id,
+                GuardCommand.status.in_(["pending", "delivered"]),
+            )
             .count()
         )
         emergency_contact = primary_contact(db, device.user_id)
@@ -2273,6 +2276,7 @@ def create_guard_command(
         raise HTTPException(status_code=404, detail="Guard device not found")
     admin_only_commands = {
         "request_location_ping",
+        "sync_now",
         "engage_lockdown",
         "end_lockdown",
         "stop_siren",
@@ -2341,7 +2345,7 @@ def create_guard_command(
         "note": (
             "Command queued for the next device telemetry sync (up to 15 minutes). "
             "An FCM wake-up is sent when the device has a push token. Location pings "
-            "are accepted while Guard is armed; remote lockdown and siren controls "
+            "are accepted while Guard is armed; remote sync, lockdown, and siren controls "
             "are admin-only and audited."
         ),
     }
@@ -2350,7 +2354,7 @@ def create_guard_command(
 @router.post("/guard/commands/{command_id}/cancel")
 def cancel_guard_command(
     command_id: str,
-    admin: User = Depends(require_roles("reviewer", "admin")),
+    admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
     command = db.get(GuardCommand, command_id)
