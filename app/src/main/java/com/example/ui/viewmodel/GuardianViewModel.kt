@@ -357,6 +357,51 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun createIncident(
+        category: String,
+        title: String,
+        description: String,
+        deviceBrand: String,
+        deviceModel: String,
+        rawImei: String,
+        locationLabel: String,
+        onResult: (String?) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val bn = uiState.value.prefs.language == "bn"
+            val id = runCatching {
+                repo.createIncidentOfflineFirst(
+                    category = category,
+                    title = title,
+                    description = description,
+                    deviceBrand = deviceBrand,
+                    deviceModel = deviceModel,
+                    rawImei = rawImei,
+                    locationLabel = locationLabel,
+                    latitude = null,
+                    longitude = null,
+                    accuracy = null,
+                    locationConsent = false,
+                )
+            }.getOrElse { error ->
+                _statusBanner.value = if (bn) {
+                    "ঘটনা সংরক্ষণ করা যায়নি: ${error.message ?: "অজানা ত্রুটি"}"
+                } else {
+                    "Could not save incident: ${error.message ?: "unknown error"}"
+                }
+                null
+            }
+            if (id != null) {
+                _statusBanner.value = if (bn) {
+                    "ঘটনা সংরক্ষিত হয়েছে এবং সিঙ্কের জন্য অপেক্ষমাণ।"
+                } else {
+                    "Incident saved and queued for sync."
+                }
+            }
+            onResult(id)
+        }
+    }
+
     fun attachEvidence(incidentId: String, uriString: String, displayName: String) {
         viewModelScope.launch {
             repo.attachEvidenceUri(incidentId, uriString, displayName, "Attached via Photo Picker")

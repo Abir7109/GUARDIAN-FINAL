@@ -50,6 +50,27 @@ class GuardPushService : FirebaseMessagingService() {
                 GuardTelemetryWorker.enqueue(applicationContext)
             }
             "guard_command" -> GuardTelemetryWorker.enqueue(applicationContext)
+            "app_update" -> {
+                val title = data["title"].orEmpty().ifBlank { "Guardian AI update available" }
+                val body = data["body"].orEmpty().ifBlank {
+                    "Tap to open Guardian AI and install the update."
+                }
+                GuardNotificationHelper.showUpdateAvailable(
+                    context = applicationContext,
+                    title = title,
+                    body = body,
+                )
+                scope.launch {
+                    runCatching { GuardUpdateManager.check(applicationContext) }
+                        .onFailure {
+                            GuardRemoteLogger.logWarn(
+                                applicationContext,
+                                "update",
+                                "FCM update check failed: ${it.javaClass.simpleName}",
+                            )
+                        }
+                }
+            }
             else -> {
                 val title = message.notification?.title ?: data["title"]
                 val body = message.notification?.body ?: data["body"]

@@ -255,6 +255,37 @@ object GuardNotificationHelper {
         }
     }
 
+    fun showUpdateAvailable(
+        context: Context,
+        title: String,
+        body: String,
+    ) {
+        val openGuard = Intent(context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_UPDATE,
+            openGuard,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_UPDATE)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context)
+                .notify(GuardConstants.NOTIFICATION_ID_UPDATE, notification)
+        } catch (e: SecurityException) {
+            Log.w("GuardNotification", "Unable to post update-available notification", e)
+        }
+    }
+
     fun showUpdateReady(
         context: Context,
         versionName: String,

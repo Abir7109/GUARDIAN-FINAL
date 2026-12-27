@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -31,6 +32,23 @@ from app.rag.pipeline import HybridRAGPipeline
 from app.services.autopilot import autopilot_engine
 from app.services.seed import seed_initial_data
 
+logger = logging.getLogger(__name__)
+
+
+def broadcast_pending_update_pushes_on_startup() -> None:
+    """Announce releases queued via migration without blocking server startup."""
+    if get_settings().database_url.startswith("sqlite"):
+        return
+    from app.services.update_push import broadcast_pending_update_pushes
+
+    db = SessionLocal()
+    try:
+        broadcast_pending_update_pushes(db)
+    except Exception:  # noqa: BLE001 - startup worker is best-effort
+        logger.warning("Release update push broadcast failed", exc_info=True)
+    finally:
+        db.close()
+
 
 class SensitiveAccessLogFilter(logging.Filter):
     _PATH_RE = re.compile(r"(/(?:gd|gd-final|capture)/)([^/?#\s]+)")
@@ -56,6 +74,11 @@ async def lifespan(_: FastAPI):
     finally:
         db.close()
     await autopilot_engine.start()
+    threading.Thread(
+        target=broadcast_pending_update_pushes_on_startup,
+        name="guardian-update-push",
+        daemon=True,
+    ).start()
     try:
         yield
     finally:

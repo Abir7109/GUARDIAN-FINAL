@@ -154,6 +154,21 @@ def _incident_chat_fallback(payload: dict[str, Any], lang: str) -> str:
     )
 
 
+def _resolve_language(
+    explicit: str,
+    query: Optional[str],
+    *context_texts: Optional[str],
+) -> str:
+    """Resolve 'auto' from the caller's query first, then the incident context."""
+    if explicit != "auto":
+        return explicit
+    if query and query.strip():
+        detected = detect_language(query)
+    else:
+        detected = detect_language(" ".join(text for text in context_texts if text))
+    return "bn" if detected in {"bn", "bilingual"} else "en"
+
+
 def _extract_json_object(text: str) -> Optional[dict[str, Any]]:
     if not text:
         return None
@@ -435,7 +450,6 @@ async def ai_action_plan(
     _: None = Depends(rate_limit_by_user(ai_rate_limiter)),
 ):
     _require_ai_consent(db, user.id)
-    bn = body.language == "bn"
     incident: Optional[Incident] = None
     payload: Optional[dict[str, Any]] = None
     owner_id = user.id
@@ -450,6 +464,14 @@ async def ai_action_plan(
         owner_id = incident.user_id
         _require_ai_consent(db, incident.user_id)
         payload = build_structured_payload(db, incident)
+
+    lang = _resolve_language(
+        body.language,
+        body.query,
+        incident.title if incident else "",
+        incident.description if incident else "",
+    )
+    bn = lang == "bn"
 
     completed = _checklist_state(db, owner_id)
     category = incident.category if incident else "suspected_theft"
@@ -499,6 +521,7 @@ async def ai_action_plan(
     result = await llm_router.generate(
         user_prompt=prompt,
         deterministic_fallback_text=json.dumps(fallback_plan, ensure_ascii=False),
+        json_mode=True,
         contains_sensitive_incident_data=payload is not None,
         preferred_provider="gemini",
     )
@@ -547,7 +570,7 @@ async def ai_action_plan(
     return AIActionPlanResponse(
         headline=headline,
         steps=[ActionPlanStep(**step) for step in steps],
-        language=body.language,
+        language=lang,
         provider_used=provider_used,
         model_used=model_used,
         used_fallback=used_fallback,
@@ -580,12 +603,12 @@ async def incident_agent(
         raise HTTPException(status_code=403, detail="Unauthorized incident context")
     _require_ai_consent(db, incident.user_id)
 
-    lang = body.language
-    if lang == "auto":
-        detected = detect_language(
-            f"{incident.title} {incident.description} {body.query or ''}"
-        )
-        lang = "bn" if detected == "bn" else "en"
+    lang = _resolve_language(
+        body.language,
+        body.query,
+        incident.title,
+        incident.description,
+    )
     bn = lang == "bn"
 
     payload = build_structured_payload(db, incident)
@@ -739,6 +762,7 @@ async def incident_agent(
         deterministic_fallback_text=json.dumps(
             {"summary": fallback_summary}, ensure_ascii=False
         ),
+        json_mode=True,
         contains_sensitive_incident_data=True,
         preferred_provider="gemini",
     )

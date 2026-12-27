@@ -71,6 +71,7 @@ from app.schemas.dto import (
 )
 from app.services import autopilot as autopilot_service
 from app.services import push as push_service
+from app.services import update_push as update_push_service
 from app.services.audit import record_audit
 from app.services.case_file import (
     build_structured_payload,
@@ -2440,8 +2441,11 @@ def _validate_min_supported(version_code: int, min_supported: int) -> None:
         )
 
 
-def _release_payload(release: AppRelease) -> dict[str, Any]:
-    return {
+def _release_payload(
+    release: AppRelease,
+    push_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "id": release.id,
         "platform": release.platform,
         "version_code": release.version_code,
@@ -2452,11 +2456,30 @@ def _release_payload(release: AppRelease) -> dict[str, Any]:
         "size_bytes": release.size_bytes,
         "release_notes": release.release_notes or "",
         "is_active": release.is_active,
+        "push_pending": release.push_pending,
+        "push_announced_at": (
+            release.push_announced_at.isoformat() if release.push_announced_at else None
+        ),
         "published_at": (
             release.published_at.isoformat() if release.published_at else None
         ),
         "created_at": release.created_at.isoformat() if release.created_at else None,
     }
+    if push_result is not None:
+        payload["push"] = push_result
+    return payload
+
+
+def _broadcast_release_update_push(
+    db: Session,
+    release: AppRelease,
+) -> dict[str, Any] | None:
+    results = update_push_service.broadcast_pending_update_pushes(db)
+    db.refresh(release)
+    for item in results:
+        if item.get("version_code") == release.version_code:
+            return item
+    return None
 
 
 @router.get("/app/releases")
@@ -2489,6 +2512,11 @@ def publish_app_release(
         .first()
     )
     created = release is None
+    was_force_active = (
+        release is not None
+        and bool(release.is_active)
+        and update_push_service.is_force_update(release)
+    )
     if release is None:
         release = AppRelease(
             platform=body.platform,
@@ -2507,6 +2535,11 @@ def publish_app_release(
         release.published_at = datetime.now(timezone.utc)
     if not created:
         release.published_by_user_id = admin.id
+    force = bool(release.is_active) and update_push_service.is_force_update(release)
+    if not force or not body.notify_devices:
+        release.push_pending = False
+    elif created or not was_force_active or release.push_announced_at is None:
+        release.push_pending = True
     record_audit(
         db,
         actor_user_id=admin.id,
@@ -2519,11 +2552,17 @@ def publish_app_release(
             "version_name": release.version_name,
             "min_supported_version_code": release.min_supported_version_code,
             "is_active": release.is_active,
+            "force_update": force,
+            "notify_devices": body.notify_devices,
+            "push_pending": release.push_pending,
         },
     )
     db.commit()
     db.refresh(release)
-    return _release_payload(release)
+    push_result = (
+        _broadcast_release_update_push(db, release) if release.push_pending else None
+    )
+    return _release_payload(release, push_result)
 
 
 @router.patch("/app/releases/{release_id}")
@@ -2536,6 +2575,9 @@ def update_app_release(
     release = db.get(AppRelease, release_id)
     if release is None:
         raise HTTPException(status_code=404, detail="App release not found")
+    was_force_active = bool(release.is_active) and update_push_service.is_force_update(
+        release
+    )
     if body.version_name is not None:
         release.version_name = body.version_name
     if body.min_supported_version_code is not None:
@@ -2553,6 +2595,11 @@ def update_app_release(
         release.is_active = body.is_active
         if body.is_active and release.published_at is None:
             release.published_at = datetime.now(timezone.utc)
+    force = bool(release.is_active) and update_push_service.is_force_update(release)
+    if not force or not body.notify_devices:
+        release.push_pending = False
+    elif not was_force_active:
+        release.push_pending = True
     record_audit(
         db,
         actor_user_id=admin.id,
@@ -2560,11 +2607,19 @@ def update_app_release(
         action="admin.app_release_updated",
         resource_type="app_release",
         resource_id=release.id,
-        details={"is_active": release.is_active},
+        details={
+            "is_active": release.is_active,
+            "force_update": force,
+            "notify_devices": body.notify_devices,
+            "push_pending": release.push_pending,
+        },
     )
     db.commit()
     db.refresh(release)
-    return _release_payload(release)
+    push_result = (
+        _broadcast_release_update_push(db, release) if release.push_pending else None
+    )
+    return _release_payload(release, push_result)
 
 
 @router.get("/app/config")

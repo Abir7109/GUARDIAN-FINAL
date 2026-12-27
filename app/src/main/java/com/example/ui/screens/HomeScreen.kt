@@ -21,9 +21,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -43,6 +45,8 @@ import com.example.ui.theme.ButterYellowSoft
 import com.example.ui.theme.GuardianCard
 import com.example.ui.theme.OnCharcoal
 import com.example.ui.theme.OrganicEditorialCard
+import com.example.ui.theme.PastelPink
+import com.example.ui.theme.PastelPinkSoft
 import com.example.ui.theme.PowderBlue
 import com.example.ui.theme.PowderBlueSoft
 import com.example.ui.theme.SageGreen
@@ -62,6 +66,8 @@ fun HomeScreen(
     state: GuardianMainUiState,
     onOpenIncident: (String) -> Unit,
     onOpenAssistant: () -> Unit,
+    onOpenIncidents: () -> Unit,
+    onOpenNewIncident: () -> Unit,
     onOpenContacts: () -> Unit,
     onEditPrimaryContact: () -> Unit,
     onOpenGuardSetup: () -> Unit,
@@ -216,6 +222,73 @@ fun HomeScreen(
             }
         }
 
+        item {
+            OrganicEditorialCard(
+                modifier = Modifier.testTag("home_report_incident_card"),
+                containerColor = PastelPinkSoft,
+                blobColor = PastelPink,
+                accentShapeColor = ButterYellow,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        text = if (bn) "নতুন ঘটনা" else "NEW INCIDENT",
+                        color = SoftCharcoal,
+                        backgroundColor = SoftCreamSurface,
+                    )
+                    Surface(
+                        modifier = Modifier.size(38.dp),
+                        shape = CircleShape,
+                        color = SoftCreamSurface,
+                        border = BorderStroke(1.dp, SoftOutline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Outlined.Report,
+                                contentDescription = null,
+                                tint = SoftCharcoal,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = if (bn) "ফোন হারিয়েছে বা চুরি হয়েছে?" else "Lost or stolen phone?",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (bn) {
+                        "ঘটনাটি নথিভুক্ত করুন — অফলাইনেও সংরক্ষিত হবে, অনলাইনে এলে সিঙ্ক হবে।"
+                    } else {
+                        "Record what happened. It is saved offline first and syncs when you are back online."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(16.dp))
+                Button(
+                    onClick = onOpenNewIncident,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("home_new_incident_btn"),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (bn) "নতুন ঘটনা নথিভুক্ত করুন" else "Report an incident",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+
         state.activeIncident?.let { active ->
             item {
                 OrganicEditorialCard(
@@ -248,6 +321,73 @@ fun HomeScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                     )
+                }
+            }
+        }
+
+        item {
+            GuardianCard(
+                onClick = onOpenIncidents,
+                containerColor = SoftCreamSurface,
+                modifier = Modifier.testTag("home_incidents_card"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(46.dp),
+                            shape = CircleShape,
+                            color = SageGreenSoft,
+                            border = BorderStroke(1.dp, SoftOutline),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Outlined.Report,
+                                    contentDescription = null,
+                                    tint = SoftCharcoal,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = if (bn) "ঘটনার তালিকা" else "Incident Records",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary,
+                            )
+                            Text(
+                                text = when {
+                                    state.incidents.isEmpty() -> if (bn) "এখনও কোনো ঘটনা নেই" else "No incidents recorded yet"
+                                    bn -> "${state.incidents.size}টি ঘটনা সংরক্ষিত"
+                                    else -> "${state.incidents.size} incident${if (state.incidents.size == 1) "" else "s"} saved"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "${state.incidents.size}",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowForward,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
         }

@@ -190,6 +190,17 @@ export interface AppRelease {
   size_bytes?: number | null;
   release_notes: string;
   is_active: boolean;
+  push_pending?: boolean;
+  push_announced_at?: string | null;
+  push?: {
+    devices: number;
+    sent: number;
+    failed: number;
+    skipped: number;
+    invalid_tokens: number;
+    fcm_configured?: boolean;
+    reason?: string;
+  };
   published_at?: string | null;
   created_at?: string | null;
 }

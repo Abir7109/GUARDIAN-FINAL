@@ -411,7 +411,7 @@ class ClaimVerificationResponse(BaseModel):
 
 class AIActionPlanRequest(BaseModel):
     incident_id: Optional[str] = None
-    language: Literal["en", "bn"] = "en"
+    language: Literal["en", "bn", "auto"] = "en"
     query: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -737,6 +737,7 @@ class AppReleaseCreate(BaseModel):
     size_bytes: Optional[int] = Field(default=None, ge=0)
     release_notes: str = Field(default="", max_length=4000)
     is_active: bool = True
+    notify_devices: bool = True
 
 
 class AppReleaseUpdate(BaseModel):
@@ -747,6 +748,7 @@ class AppReleaseUpdate(BaseModel):
     size_bytes: Optional[int] = Field(default=None, ge=0)
     release_notes: Optional[str] = Field(default=None, max_length=4000)
     is_active: Optional[bool] = None
+    notify_devices: bool = True
 
 
 class AppConfigUpdate(BaseModel):

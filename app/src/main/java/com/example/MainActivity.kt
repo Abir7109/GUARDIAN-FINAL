@@ -109,6 +109,8 @@ import com.example.ui.screens.GuardScreen
 import com.example.ui.screens.GuardSetupScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncidentDetailScreen
+import com.example.ui.screens.IncidentsScreen
+import com.example.ui.screens.NewIncidentScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.guard.GuardActivityReporter
@@ -150,6 +152,8 @@ object GuardianRoutes {
     const val RESOURCES = "resources"
     const val GUARD = "guard"
     const val GUARD_SETUP = "guard_setup"
+    const val INCIDENTS = "incidents"
+    const val NEW_INCIDENT = "new_incident"
     const val INCIDENT_DETAIL = "incident_detail/{incidentId}"
 
     fun incidentDetail(id: String) = "incident_detail/$id"
@@ -455,6 +459,8 @@ fun GuardianAppRoot(
                                         state = state,
                                         onOpenIncident = { id -> navController.navigate(GuardianRoutes.incidentDetail(id)) },
                                         onOpenAssistant = { navigateTop(GuardianRoutes.ASSISTANT) },
+                                        onOpenIncidents = { navController.navigate(GuardianRoutes.INCIDENTS) },
+                                        onOpenNewIncident = { navController.navigate(GuardianRoutes.NEW_INCIDENT) },
                                         onOpenContacts = { navController.navigate(GuardianRoutes.CONTACTS) },
                                         onEditPrimaryContact = { navController.navigate(GuardianRoutes.CONTACTS_EDIT) },
                                         onOpenGuardSetup = { navController.navigate(GuardianRoutes.GUARD_SETUP) },
@@ -510,6 +516,26 @@ fun GuardianAppRoot(
                                         viewModel = viewModel,
                                         bn = bn,
                                         onBack = { navController.popBackStack() },
+                                    )
+                                }
+                                composable(GuardianRoutes.INCIDENTS) {
+                                    IncidentsScreen(
+                                        state = state,
+                                        onCreateIncident = { navController.navigate(GuardianRoutes.NEW_INCIDENT) },
+                                        onSelectIncident = { id -> navController.navigate(GuardianRoutes.incidentDetail(id)) },
+                                        onBack = { navController.popBackStack() },
+                                    )
+                                }
+                                composable(GuardianRoutes.NEW_INCIDENT) {
+                                    NewIncidentScreen(
+                                        state = state,
+                                        viewModel = viewModel,
+                                        onBack = { navController.popBackStack() },
+                                        onCreated = { id ->
+                                            navController.navigate(GuardianRoutes.incidentDetail(id)) {
+                                                popUpTo(GuardianRoutes.NEW_INCIDENT) { inclusive = true }
+                                            }
+                                        },
                                     )
                                 }
                                 composable(GuardianRoutes.ASSISTANT) {

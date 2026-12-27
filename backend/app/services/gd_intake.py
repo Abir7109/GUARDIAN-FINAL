@@ -127,7 +127,10 @@ def mask_sender(value: str) -> str:
 def normalize_imei(value: str) -> str:
     digits = re.sub(r"\D", "", value or "")
     if len(digits) != 15:
-        raise GdIntakeError("invalid_imei", "IMEI must contain exactly 15 digits.")
+        raise GdIntakeError(
+            "invalid_imei",
+            "IMEI must contain exactly 15 digits. Dial *#06# on the phone to check it, or leave the field blank.",
+        )
     total = 0
     for index, char in enumerate(digits):
         digit = int(char)
@@ -137,7 +140,10 @@ def normalize_imei(value: str) -> str:
                 digit -= 9
         total += digit
     if total % 10 != 0:
-        raise GdIntakeError("invalid_imei", "IMEI checksum is invalid. Check the 15 digits.")
+        raise GdIntakeError(
+            "invalid_imei",
+            "IMEI checksum is invalid. Check the 15 digits or leave the field blank.",
+        )
     return digits
 
 
@@ -726,7 +732,8 @@ def parse_fields(raw: dict[str, Any]) -> IntakeFields:
         reporter_phone = normalize_phone(phone_raw)
     except EmergencyContactError as exc:
         raise GdIntakeError(exc.code, exc.detail) from exc
-    imei = normalize_imei(str(raw.get("imei") or ""))
+    imei_raw = str(raw.get("imei") or "").strip()
+    imei = normalize_imei(imei_raw) if imei_raw else ""
     narrative = _clean_text(raw.get("narrative"), "narrative", max_length=4000)
     if narrative and len(narrative) < 15:
         raise GdIntakeError("invalid_narrative", "Narrative must be at least 15 characters.")
@@ -772,8 +779,9 @@ def _apply_submission_to_incident(
         not incident.description or len(incident.description.strip()) < len(submission.narrative)
     ):
         incident.description = submission.narrative
-    incident.imei_last4 = submission.imei_last4
-    incident.imei_encrypted = submission.imei_encrypted
+    if submission.imei_last4:
+        incident.imei_last4 = submission.imei_last4
+        incident.imei_encrypted = submission.imei_encrypted
     if submission.location_label:
         latest = (
             db.query(IncidentLocation)
@@ -814,7 +822,9 @@ def _sanitized_payload(
             "submission_id": submission.id,
             "reporter_name": submission.reporter_name,
             "reporter_phone_masked": submission.reporter_phone_masked,
-            "imei_masked": f"***********{submission.imei_last4}",
+            "imei_masked": (
+                f"***********{submission.imei_last4}" if submission.imei_last4 else None
+            ),
             "nid_present": bool(submission.nid_encrypted),
             "thana": submission.thana,
             "district": submission.district,
@@ -896,7 +906,7 @@ def _deterministic_gd_text(
         f"Thana: {submission.thana or 'Not provided'}",
         f"District: {submission.district or 'Not provided'}",
         f"Device: {submission.device_brand or 'Not provided'} {submission.device_model or ''}".strip(),
-        f"IMEI: {imei}",
+        f"IMEI: {imei or 'Not provided'}",
         f"NID: {nid or 'Not provided'}",
         f"GD already filed: {'Yes' if submission.already_filed_gd else 'No'}",
     ]
@@ -1055,7 +1065,7 @@ async def _finalize_submission(
         "\n\nConfirmed details for the secure draft:\n"
         f"Reporter: {submission.reporter_name}\n"
         f"Reporter phone: {reporter_phone}\n"
-        f"Full IMEI: {imei}\n"
+        f"Full IMEI: {imei or 'Not provided'}\n"
         f"NID: {nid or 'Not provided'}\n"
         f"Thana: {submission.thana or 'Not provided'}\n"
         f"District: {submission.district or 'Not provided'}\n"
@@ -1172,7 +1182,7 @@ async def process_submission(
         reporter_phone_encrypted=encrypt_sensitive(fields.reporter_phone) or "",
         reporter_phone_masked=_mask_phone(fields.reporter_phone),
         imei_encrypted=encrypt_sensitive(fields.imei) or "",
-        imei_last4=fields.imei[-4:],
+        imei_last4=fields.imei[-4:] if fields.imei else "",
         device_brand=fields.device_brand,
         device_model=fields.device_model,
         occurred_at=fields.occurred_at,
@@ -1410,7 +1420,9 @@ def serialize_submission(db: Session, submission: GdIntakeSubmission) -> dict[st
         "incident_id": submission.incident_id,
         "reporter_name": submission.reporter_name,
         "reporter_phone_masked": submission.reporter_phone_masked,
-        "imei_masked": f"***********{submission.imei_last4}",
+        "imei_masked": (
+            f"***********{submission.imei_last4}" if submission.imei_last4 else None
+        ),
         "device_brand": submission.device_brand,
         "device_model": submission.device_model,
         "occurred_at": _iso(submission.occurred_at),

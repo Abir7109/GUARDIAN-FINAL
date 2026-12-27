@@ -15,6 +15,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -781,6 +782,10 @@ class AppRelease(Base):
     size_bytes: Mapped[Optional[int]] = mapped_column(Integer)
     release_notes: Mapped[str] = mapped_column(Text, default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    push_pending: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    push_announced_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     published_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

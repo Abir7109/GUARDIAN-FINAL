@@ -77,8 +77,39 @@ a{{color:#1d6b48}}
     return _html_response(body, status_code)
 
 
+def _esc(value: object) -> str:
+    return html.escape(str(value or ""), quote=True)
+
+
+def _is_truthy(value: object) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+_PUBLIC_ERROR_HINTS: dict[str, str] = {
+    "invalid_imei": "IMEI সঠিক নয়। ১৫ ডিজিটের IMEI দিন (ফোনে *#06# ডায়াল করুন) অথবা খালি রাখুন। / IMEI must be 15 digits; leave it blank if you do not know it.",
+    "invalid_phone": "মোবাইল নম্বর সঠিক নয় — যেমন 01712345678 দিন। / Use a valid mobile number like 01712345678.",
+    "missing_reporter_name": "আপনার নাম লিখুন। / Your name is required.",
+    "invalid_reporter_name": "আপনার পূর্ণ নাম লিখুন। / Enter your full name.",
+    "invalid_narrative": "ঘটনার বিবরণ অন্তত ১৫ অক্ষরের হতে হবে। / Describe what happened in at least 15 characters.",
+    "invalid_nid": "NID ১০, ১৩ বা ১৭ ডিজিটের হতে হবে, অথবা খালি রাখুন। / NID must be 10, 13, or 17 digits, or leave it blank.",
+    "invalid_gd_date": "জিডি তারিখ সঠিক নয়। / GD date is invalid.",
+    "invalid_occurred_at": "ঘটনার তারিখ ও সময় সঠিক নয়। / Incident date and time is invalid.",
+    "too_many_files": "সর্বোচ্চ ৫টি ফাইল আপলোড করুন। / Upload at most 5 files.",
+    "file_too_large": "প্রতিটি ফাইল ৫ MB বা কম হতে হবে। / Each file must be 5 MB or smaller.",
+    "uploads_too_large": "সব ফাইল মিলিয়ে ২০ MB বা কম হতে হবে। / Files must total 20 MB or less.",
+    "invalid_attachment": "শুধু JPEG, PNG, WebP বা PDF ফাইল দিন। / Attachments must be JPEG, PNG, WebP, or PDF.",
+}
+
+
 def _form_page(
-    link: GdIntakeLink, submission: Optional[GdIntakeSubmission], raw_token: str
+    link: GdIntakeLink,
+    submission: Optional[GdIntakeSubmission],
+    raw_token: str,
+    *,
+    values: Optional[dict[str, str]] = None,
+    error: Optional[str] = None,
+    error_code: Optional[str] = None,
+    status_code: int = 200,
 ) -> HTMLResponse:
     if submission is not None:
         final_token = (
@@ -91,6 +122,19 @@ def _form_page(
             if final_token
             else ""
         )
+        if submission.status == "failed":
+            status_note = (
+                '<p class="warn">আপনার তথ্য সংরক্ষিত হয়েছে, কিন্তু খসড়া তৈরি করা যায়নি। '
+                "অ্যাডমিন পুনরায় চেষ্টা করলে এখানে ডাউনলোড লিংক দেখা যাবে।</p>"
+                "<p>Your information was saved, but the draft could not be prepared yet. "
+                "An admin can retry; the download link will appear here afterwards.</p>"
+            )
+        else:
+            status_note = (
+                "<p>আপনার তথ্য জমা হয়েছে। Guardian AI একটি খসড়া PDF তৈরি করছে।</p>"
+                "<p>Your information was submitted. Guardian AI is preparing a draft PDF. "
+                f"Status: <strong>{html.escape(submission.status)}</strong>.</p>"
+            )
         body = f"""<!doctype html>
 <html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -103,12 +147,23 @@ h1{{font-size:24px;margin:0 0 12px}}p{{line-height:1.6}}.warn{{color:#b94444;fon
 a{{color:#1d6b48}}
 </style></head><body><main><div class="card">
 <h1>ধন্যবাদ / Thank you</h1>
-<p>আপনার তথ্য জমা হয়েছে। Guardian AI একটি খসড়া PDF তৈরি করছে।</p>
-<p>Your information was submitted. Guardian AI is preparing a draft PDF. Status: <strong>{html.escape(submission.status)}</strong>.</p>
+{status_note}
 {final_link}
 <p class="warn">এটি সরকারি জিডি নয়। / This is not an official GD.</p>
 </div></main></body></html>"""
         return _html_response(body)
+
+    vals = values or {}
+    error_html = ""
+    if error:
+        error_html = (
+            '<div class="err" role="alert">'
+            f'{html.escape(_PUBLIC_ERROR_HINTS.get(error_code or "", error))}'
+            "</div>"
+        )
+    already_filed = _is_truthy(vals.get("already_filed_gd"))
+    already_checked = " checked" if already_filed else ""
+    gd_hidden = "" if already_filed else " hidden"
 
     body = f"""<!doctype html>
 <html lang="bn"><head><meta charset="utf-8">
@@ -132,46 +187,50 @@ textarea{{min-height:130px}}input[type=checkbox]{{width:auto;margin-right:8px}}
 button{{width:100%;border:0;border-radius:12px;padding:15px;font:inherit;font-weight:750;background:#1d6b48;color:#fff;margin-top:20px}}
 .check{{display:flex;align-items:flex-start;gap:8px}}.check label{{font-weight:500;margin:0}}
 .note{{background:#fff8e8;border:1px solid #ead8a8;border-radius:12px;padding:12px;margin:16px 0}}
+.err{{background:#fdecec;border:1px solid #f0b8b8;border-radius:12px;padding:12px;margin:16px 0;color:#8f2f2f;font-weight:600}}
+.hint{{display:block;margin-top:4px;color:#5f6862}}
 </style></head><body><main>
 <header><h1>মোবাইল উদ্ধার / GD তথ্য ফর্ম</h1>
 <p>আপনার কাছে থাকা তথ্য ও ছবি দিয়ে Guardian AI একটি জিডি খসড়া তৈরি করবে।</p></header>
 <div class="card">
+{error_html}
 <div class="note"><strong>এটি সরকারি জিডি নয়।</strong> ফাইল করার আগে নিকটতম থানায় যাচাই করুন। পুলিশি জরুরি প্রয়োজনে ৯৯৯ নম্বরে কল করুন।<br>
 This form creates a draft only. It is not an official General Diary.</div>
+<p><small>শুধু নাম ও মোবাইল নম্বর আবশ্যক। বাকি তথ্য যতটুকু জানা আছে দিন — অসম্পূর্ণ তথ্যও জমা দিতে পারবেন। / Only your name and mobile number are required. Share whatever else you know; partial details are welcome.</small></p>
 <form method="post" enctype="multipart/form-data" action="{html.escape(raw_token)}">
 <div class="grid two">
-<div class="field"><label>আপনার নাম <span class="req">*</span></label><input name="reporter_name" maxlength="160" required autocomplete="name"></div>
-<div class="field"><label>মোবাইল নম্বর <span class="req">*</span></label><input name="reporter_phone" maxlength="32" required inputmode="tel" placeholder="01712345678"></div>
-<div class="field"><label>IMEI (১৫ ডিজিট) <span class="req">*</span></label><input name="imei" maxlength="20" required inputmode="numeric" placeholder="123456789012345"></div>
-<div class="field"><label>ফোনের ব্র্যান্ড</label><input name="device_brand" maxlength="80" placeholder="Samsung"></div>
-<div class="field"><label>মডেল</label><input name="device_model" maxlength="120" placeholder="Galaxy A15"></div>
-<div class="field"><label>ঘটনার তারিখ ও সময় <span class="req">*</span></label><input type="datetime-local" name="occurred_at" required></div>
-<div class="field"><label>স্থান / এলাকা <span class="req">*</span></label><input name="location_label" maxlength="255" required placeholder="বাসা/রাস্তা/এলাকা"></div>
-<div class="field"><label>থানা</label><input name="thana" maxlength="120" placeholder="যেমন: মিরপুর"></div>
-<div class="field"><label>জেলা</label><input name="district" maxlength="120" placeholder="ঢাকা"></div>
-<div class="field"><label>NID (ঐচ্ছিক)</label><input name="nid" maxlength="20" inputmode="numeric" placeholder="10, 13, or 17 digits"></div>
+<div class="field"><label>আপনার নাম <span class="req">*</span></label><input name="reporter_name" maxlength="160" required autocomplete="name" value="{_esc(vals.get("reporter_name"))}"></div>
+<div class="field"><label>মোবাইল নম্বর <span class="req">*</span></label><input name="reporter_phone" maxlength="32" required inputmode="tel" placeholder="01712345678" value="{_esc(vals.get("reporter_phone"))}"></div>
+<div class="field"><label>IMEI (ঐচ্ছিক / optional)</label><input name="imei" maxlength="20" inputmode="numeric" placeholder="123456789012345" value="{_esc(vals.get("imei"))}"><small class="hint">ফোনে <strong>*#06#</strong> ডায়াল করলে IMEI দেখা যায়; না জানলে খালি রাখুন। / Dial *#06# on the phone to find it; leave blank if you do not know it.</small></div>
+<div class="field"><label>ফোনের ব্র্যান্ড</label><input name="device_brand" maxlength="80" placeholder="Samsung" value="{_esc(vals.get("device_brand"))}"></div>
+<div class="field"><label>মডেল</label><input name="device_model" maxlength="120" placeholder="Galaxy A15" value="{_esc(vals.get("device_model"))}"></div>
+<div class="field"><label>ঘটনার তারিখ ও সময়</label><input type="datetime-local" name="occurred_at" value="{_esc(vals.get("occurred_at"))}"></div>
+<div class="field"><label>স্থান / এলাকা</label><input name="location_label" maxlength="255" placeholder="বাসা/রাস্তা/এলাকা" value="{_esc(vals.get("location_label"))}"></div>
+<div class="field"><label>থানা</label><input name="thana" maxlength="120" placeholder="যেমন: মিরপুর" value="{_esc(vals.get("thana"))}"></div>
+<div class="field"><label>জেলা</label><input name="district" maxlength="120" placeholder="ঢাকা" value="{_esc(vals.get("district"))}"></div>
+<div class="field"><label>NID (ঐচ্ছিক)</label><input name="nid" maxlength="20" inputmode="numeric" placeholder="10, 13, or 17 digits" value="{_esc(vals.get("nid"))}"></div>
 </div>
-<h2>ঘটনার বিবরণ <span class="req">*</span></h2>
-<textarea name="narrative" maxlength="4000" required placeholder="কীভাবে, কোথায়, কখন ফোনটি হারিয়েছে বা চুরি হয়েছে—যা মনে আছে লিখুন।"></textarea>
+<h2>ঘটনার বিবরণ</h2>
+<textarea name="narrative" maxlength="4000" placeholder="কীভাবে, কোথায়, কখন ফোনটি হারিয়েছে বা চুরি হয়েছে—যা মনে আছে লিখুন।">{_esc(vals.get("narrative"))}</textarea>
 <h2>আগে GD হয়েছে?</h2>
-<div class="check"><input type="checkbox" id="filed" name="already_filed_gd" onchange="document.getElementById('gdFields').hidden=!this.checked"><label for="filed">হ্যাঁ, আগে GD করেছি / A GD was already filed</label></div>
-<div id="gdFields" hidden>
+<div class="check"><input type="checkbox" id="filed" name="already_filed_gd" onchange="document.getElementById('gdFields').hidden=!this.checked"{already_checked}><label for="filed">হ্যাঁ, আগে GD করেছি / A GD was already filed</label></div>
+<div id="gdFields"{gd_hidden}>
 <div class="grid two" style="margin-top:12px">
-<div class="field"><label>GD নম্বর</label><input name="gd_number" maxlength="120"></div>
-<div class="field"><label>GD তারিখ</label><input type="datetime-local" name="gd_date"></div>
-<div class="field"><label>GD থানা</label><input name="gd_thana" maxlength="120"></div>
+<div class="field"><label>GD নম্বর</label><input name="gd_number" maxlength="120" value="{_esc(vals.get("gd_number"))}"></div>
+<div class="field"><label>GD তারিখ</label><input type="datetime-local" name="gd_date" value="{_esc(vals.get("gd_date"))}"></div>
+<div class="field"><label>GD থানা</label><input name="gd_thana" maxlength="120" value="{_esc(vals.get("gd_thana"))}"></div>
 </div></div>
 <h2>ছবি / কাগজপত্র</h2>
-<p><small>সর্বোচ্চ ৫টি ফাইল; প্রতিটি ৫ MB, মোট ২০ MB। JPEG, PNG, WebP বা PDF।</small></p>
+<p><small>সর্বোচ্চ ৫টি ফাইল; প্রতিটি ৫ MB, মোট ২০ MB। JPEG, PNG, WebP বা PDF।{ ' ত্রুটির পর ফাইল আবার যুক্ত করতে হবে। / After an error, please re-attach the files.' if error else ''}</small></p>
 <input type="file" name="files" accept="image/jpeg,image/png,image/webp,application/pdf" multiple>
 <h2>অতিরিক্ত নোট (ঐচ্ছিক)</h2>
-<textarea name="notes" maxlength="1000" style="min-height:80px"></textarea>
+<textarea name="notes" maxlength="1000" style="min-height:80px">{_esc(vals.get("notes"))}</textarea>
 <button type="submit">তথ্য জমা দিন / Submit information</button>
 </form>
 </div>
 <p><small>আপনার তথ্য শুধু এই ফোন উদ্ধার মামলার খসড়া তৈরিতে ব্যবহার হবে। লিংকটি শেয়ার করবেন না।</small></p>
 </main></body></html>"""
-    return _html_response(body)
+    return _html_response(body, status_code)
 
 
 @public_router.get("/gd/{token}", response_class=HTMLResponse)
@@ -234,7 +293,15 @@ async def public_gd_intake_submit(
             if len(uploads) > service.MAX_FILES:
                 break
     if len(uploads) > service.MAX_FILES:
-        return _error_page(f"Upload at most {service.MAX_FILES} files.", 400)
+        return _form_page(
+            link,
+            None,
+            token,
+            values=raw,
+            error=f"Upload at most {service.MAX_FILES} files.",
+            error_code="too_many_files",
+            status_code=400,
+        )
     try:
         fields = service.parse_fields(raw)
         submission = await service.process_submission(
@@ -245,8 +312,22 @@ async def public_gd_intake_submit(
             base_url=_request_base(request),
         )
     except service.GdIntakeError as exc:
-        status = 410 if exc.code in {"expired", "revoked"} else 400
-        return _error_page(exc.detail, status)
+        existing_after_error = service.submission_for_link(db, link.id)
+        if existing_after_error is not None:
+            return _form_page(link, existing_after_error, token)
+        if exc.code in {"expired", "revoked"}:
+            return _error_page(exc.detail, 410)
+        if exc.code in {"missing_incident", "missing_context", "not_found"}:
+            return _error_page(exc.detail, 400)
+        return _form_page(
+            link,
+            None,
+            token,
+            values=raw,
+            error=exc.detail,
+            error_code=exc.code,
+            status_code=400,
+        )
     return _form_page(link, submission, token)
 
 

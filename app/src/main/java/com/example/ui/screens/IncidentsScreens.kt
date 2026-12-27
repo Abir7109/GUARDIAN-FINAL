@@ -24,8 +24,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -62,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -117,7 +122,11 @@ fun IncidentsScreen(
     state: GuardianMainUiState,
     onCreateIncident: () -> Unit,
     onSelectIncident: (String) -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val bn = state.prefs.language == "bn"
     var filterStatus by remember { mutableStateOf("all") }
     val filtered = remember(state.incidents, filterStatus) {
@@ -125,6 +134,7 @@ fun IncidentsScreen(
         else state.incidents.filter { it.status == filterStatus }
     }
     val dateFmt = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault())
+    val listBottomPadding = if (onBack != null) 32.dp else 116.dp
 
     Box(
         modifier = Modifier
@@ -133,15 +143,38 @@ fun IncidentsScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 116.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = listBottomPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
-                Text(
-                    text = if (bn) "ঘটনার তালিকা" else "Incident Records",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TextPrimary,
-                )
+                if (onBack != null) {
+                    Row(
+                        modifier = Modifier.padding(bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = SoftCreamSurface,
+                            border = BorderStroke(1.dp, SoftOutline),
+                        ) {
+                            IconButton(onClick = onBack, modifier = Modifier.testTag("incidents_back")) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = SoftCharcoal)
+                            }
+                        }
+                        Text(
+                            text = if (bn) "ঘটনার তালিকা" else "Incident Records",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = TextPrimary,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = if (bn) "ঘটনার তালিকা" else "Incident Records",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = TextPrimary,
+                    )
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = if (bn) "অফলাইন ও অনলাইন ঘটনা, টাইমলাইন এবং GD খসড়া" else "Offline-first incident logs, timelines & GD drafts",
@@ -213,7 +246,11 @@ fun IncidentsScreen(
                                 backgroundColor = if (inc.status == "active") WarmCoralSoft else SoftCreamSurface,
                             )
                             StatusPill(
-                                text = if (inc.syncStatus == "synced") "Synced" else "Offline Saved",
+                                text = if (inc.syncStatus == "synced") {
+                                    if (bn) "সিঙ্কড" else "Synced"
+                                } else {
+                                    if (bn) "অফলাইনে সংরক্ষিত" else "Offline Saved"
+                                },
                                 color = SoftCharcoal,
                                 backgroundColor = if (inc.syncStatus == "synced") SageGreenSoft else ButterYellowSoft,
                             )
@@ -242,7 +279,7 @@ fun IncidentsScreen(
             onClick = onCreateIncident,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 112.dp)
+                .padding(end = 20.dp, bottom = if (onBack != null) 28.dp else 112.dp)
                 .testTag("new_incident_fab"),
             shape = CircleShape,
             containerColor = SoftCharcoal,
@@ -1077,3 +1114,302 @@ fun IncidentDetailScreen(
 }
 
 private fun com.example.domain.ExplainableAssessment.recommendedNextActionSummaryOrFallback(s: String): String = s
+
+@Composable
+fun NewIncidentScreen(
+    state: GuardianMainUiState,
+    viewModel: GuardianViewModel,
+    onBack: () -> Unit,
+    onCreated: (String) -> Unit,
+) {
+    BackHandler(onBack = onBack)
+    val bn = state.prefs.language == "bn"
+    val savedImei = remember(state.prefs.deviceImeiEncrypted) {
+        viewModel.decryptImei(state.prefs.deviceImeiEncrypted).filter { it.isDigit() }.take(15)
+    }
+    var category by rememberSaveable { mutableStateOf("lost_phone") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    var brand by rememberSaveable { mutableStateOf(state.prefs.deviceBrand) }
+    var model by rememberSaveable { mutableStateOf(state.prefs.deviceModel) }
+    var imei by rememberSaveable { mutableStateOf(savedImei) }
+    var location by rememberSaveable { mutableStateOf("") }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var submitting by rememberSaveable { mutableStateOf(false) }
+
+    val categories = remember {
+        listOf("lost_phone", "suspected_theft", "snatching", "sim_compromise", "account_compromise")
+    }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = SoftCharcoal,
+        unfocusedBorderColor = SoftOutline,
+        focusedContainerColor = SoftCreamSurface,
+        unfocusedContainerColor = CreamFieldSurface,
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary,
+    )
+    val imeiDigits = imei.filter { it.isDigit() }
+    val imeiInvalid = imeiDigits.isNotEmpty() && !KeystoreCryptoManager.isValidLuhnImei(imeiDigits)
+    val imeiMessage = when {
+        imeiDigits.isEmpty() -> if (bn) {
+            "ঐচ্ছিক — ফোনে *#06# ডায়াল করলে IMEI দেখা যায়।"
+        } else {
+            "Optional — dial *#06# on the phone to find it."
+        }
+        imeiInvalid -> if (bn) {
+            "১৫ ডিজিটের সঠিক IMEI দিন, অথবা খালি রাখুন।"
+        } else {
+            "Enter a valid 15-digit IMEI, or leave it blank."
+        }
+        else -> if (bn) "IMEI যাচাই সম্পন্ন হয়েছে।" else "IMEI looks valid."
+    }
+
+    fun submit() {
+        if (submitting) return
+        if (imeiInvalid) {
+            errorMessage = imeiMessage
+            return
+        }
+        errorMessage = null
+        submitting = true
+        val finalTitle = title.trim().ifBlank {
+            val label = BilingualStrings.categoryLabel(category, bn)
+            if (bn) "$label ঘটনা" else "$label incident"
+        }
+        viewModel.createIncident(
+            category = category,
+            title = finalTitle,
+            description = description.trim(),
+            deviceBrand = brand.trim(),
+            deviceModel = model.trim(),
+            rawImei = imeiDigits,
+            locationLabel = location.trim(),
+        ) { id ->
+            submitting = false
+            if (id != null) onCreated(id)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WarmIvory)
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = SoftCreamSurface,
+                border = BorderStroke(1.dp, SoftOutline),
+            ) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("new_incident_back")) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = SoftCharcoal)
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (bn) "নতুন ঘটনা নথিভুক্ত করুন" else "Report a New Incident",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = TextPrimary,
+                )
+                Text(
+                    text = if (bn) "আগে এই ডিভাইসে সংরক্ষিত হবে, অনলাইনে এলে সিঙ্ক হবে।"
+                    else "Saved on this device first; it syncs automatically when online.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                )
+            }
+        }
+
+        OrganicEditorialCard(
+            containerColor = PowderBlueSoft,
+            blobColor = PowderBlue,
+            accentShapeColor = ButterYellow,
+        ) {
+            Text(
+                text = if (bn) "যতটুকু জানেন দিন" else "Share what you know",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (bn) {
+                    "সব তথ্য এখনই না থাকলেও চলবে — পরে বিস্তারিত ও ছবি যোগ করতে পারবেন। এটি সরকারি জিডি নয়; জরুরি প্রয়োজনে ৯৯৯-এ কল করুন।"
+                } else {
+                    "You do not need every detail right now — you can add more and attach photos later. This does not file an official GD; call 999 for police emergencies."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+            )
+        }
+
+        Text(
+            text = if (bn) "ঘটনার ধরন" else "What happened?",
+            style = MaterialTheme.typography.labelLarge,
+            color = TextPrimary,
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(categories) { cat ->
+                val selected = category == cat
+                FilterChip(
+                    selected = selected,
+                    onClick = { category = cat },
+                    label = { Text(BilingualStrings.categoryLabel(cat, bn)) },
+                    modifier = Modifier.testTag("new_incident_category_$cat"),
+                    shape = RoundedCornerShape(50),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = SoftCharcoal,
+                        selectedLabelColor = OnCharcoal,
+                        containerColor = SoftCreamSurface,
+                        labelColor = TextSecondary,
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = selected,
+                        borderColor = SoftOutline,
+                        selectedBorderColor = SoftCharcoal,
+                    ),
+                )
+            }
+        }
+
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it.take(200) },
+            label = { Text(if (bn) "শিরোনাম (ঐচ্ছিক)" else "Short title (optional)", color = TextMuted) },
+            placeholder = { Text(if (bn) "যেমন: বাসে ফোন হারিয়েছি" else "e.g. Phone lost on the bus", color = TextMuted) },
+            modifier = Modifier.fillMaxWidth().testTag("new_incident_title"),
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            colors = fieldColors,
+        )
+
+        OutlinedTextField(
+            value = description,
+            onValueChange = { description = it.take(5000) },
+            label = { Text(if (bn) "কী হয়েছে?" else "What happened?", color = TextMuted) },
+            placeholder = {
+                Text(
+                    if (bn) "কখন, কোথায় এবং কীভাবে ফোনটি হারিয়েছে বা চুরি হয়েছে..."
+                    else "When, where and how the phone was lost or stolen...",
+                    color = TextMuted,
+                )
+            },
+            modifier = Modifier.fillMaxWidth().testTag("new_incident_description"),
+            minLines = 3,
+            shape = RoundedCornerShape(18.dp),
+            colors = fieldColors,
+        )
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = brand,
+                onValueChange = { brand = it.take(80) },
+                label = { Text(if (bn) "ব্র্যান্ড" else "Brand", color = TextMuted) },
+                placeholder = { Text("Samsung", color = TextMuted) },
+                modifier = Modifier.weight(1f).testTag("new_incident_brand"),
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = fieldColors,
+            )
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it.take(120) },
+                label = { Text(if (bn) "মডেল" else "Model", color = TextMuted) },
+                placeholder = { Text("Galaxy A15", color = TextMuted) },
+                modifier = Modifier.weight(1f).testTag("new_incident_model"),
+                singleLine = true,
+                shape = RoundedCornerShape(18.dp),
+                colors = fieldColors,
+            )
+        }
+
+        OutlinedTextField(
+            value = imei,
+            onValueChange = { raw ->
+                imei = raw.filter { it.isDigit() }.take(15)
+            },
+            label = { Text(if (bn) "IMEI (ঐচ্ছিক)" else "IMEI (optional)", color = TextMuted) },
+            placeholder = { Text("123456789012345", color = TextMuted) },
+            modifier = Modifier.fillMaxWidth().testTag("new_incident_imei"),
+            singleLine = true,
+            isError = imeiInvalid,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            shape = RoundedCornerShape(18.dp),
+            colors = fieldColors,
+        )
+        Text(
+            text = imeiMessage,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (imeiInvalid) WarmCoral else TextMuted,
+        )
+
+        OutlinedTextField(
+            value = location,
+            onValueChange = { location = it.take(255) },
+            label = { Text(if (bn) "স্থান / এলাকা (ঐচ্ছিক)" else "Place / area (optional)", color = TextMuted) },
+            placeholder = { Text(if (bn) "যেমন: মিরপুর ১০, ঢাকা" else "e.g. Mirpur 10, Dhaka", color = TextMuted) },
+            modifier = Modifier.fillMaxWidth().testTag("new_incident_location"),
+            singleLine = true,
+            shape = RoundedCornerShape(18.dp),
+            colors = fieldColors,
+        )
+
+        errorMessage?.let { message ->
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = PastelPinkSoft,
+                border = BorderStroke(1.dp, WarmCoral.copy(alpha = 0.4f)),
+            ) {
+                Text(
+                    text = message,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = WarmCoral,
+                )
+            }
+        }
+
+        Button(
+            onClick = { submit() },
+            enabled = !submitting,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 54.dp)
+                .testTag("new_incident_submit"),
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(containerColor = SoftCharcoal, contentColor = OnCharcoal),
+        ) {
+            if (submitting) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = ButterYellow, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            } else {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = if (submitting) {
+                    if (bn) "সংরক্ষণ হচ্ছে..." else "Saving..."
+                } else {
+                    if (bn) "ঘটনা সংরক্ষণ করুন" else "Save incident"
+                },
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+
+        Text(
+            text = BilingualStrings.disclaimer(bn),
+            style = MaterialTheme.typography.labelSmall,
+            color = TextMuted,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+        Spacer(Modifier.height(16.dp))
+    }
+}

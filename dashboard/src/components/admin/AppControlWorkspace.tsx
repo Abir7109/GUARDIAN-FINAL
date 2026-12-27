@@ -85,6 +85,7 @@ export default function AppControlWorkspace({
     size_bytes: "",
     release_notes: "",
     force_update: false,
+    notify_devices: true,
   });
   const [configForm, setConfigForm] = useState({
     command_poll_minutes: "15",
@@ -205,7 +206,7 @@ export default function AppControlWorkspace({
       return;
     }
     await run("release:publish", async () => {
-      await apiFetch<AppRelease>(
+      const published = await apiFetch<AppRelease>(
         "/admin/app/releases",
         {
           method: "POST",
@@ -219,15 +220,24 @@ export default function AppControlWorkspace({
             size_bytes: sizeBytes,
             release_notes: releaseForm.release_notes.trim(),
             is_active: true,
+            notify_devices: releaseForm.notify_devices,
           }),
         },
         token
       );
-      setNotice(
-        releaseForm.force_update
-          ? `Release published. Force update is active: devices with version code below ${versionCode} are blocked.`
-          : "Release published. Devices receive it through update checks and push."
-      );
+      let detail: string;
+      if (published.push) {
+        detail = `Release published. Force update is active for devices below ${versionCode}. Update push sent to ${published.push.sent}/${published.push.devices} device(s), failed ${published.push.failed}.`;
+      } else if (published.push_pending) {
+        detail = `Release published. Force update is active for devices below ${versionCode}. Update push is queued until FCM is configured.`;
+      } else if (releaseForm.force_update && !releaseForm.notify_devices) {
+        detail = `Release published. Force update is active for devices below ${versionCode}. Device push notification was skipped.`;
+      } else if (releaseForm.force_update) {
+        detail = `Release published. Force update is active for devices below ${versionCode}.`;
+      } else {
+        detail = "Release published. Devices receive it through update checks.";
+      }
+      setNotice(detail);
       setReleaseForm((current) => ({
         ...current,
         version_code: "",
@@ -238,6 +248,7 @@ export default function AppControlWorkspace({
         size_bytes: "",
         release_notes: "",
         force_update: false,
+        notify_devices: true,
       }));
       onToast("success", "Release published");
       await onRefresh();
@@ -246,9 +257,15 @@ export default function AppControlWorkspace({
 
   const updateRelease = async (release: AppRelease, payload: Record<string, unknown>, message: string) => {
     await run(`release:${release.id}`, async () => {
-      await apiFetch<AppRelease>(`/admin/app/releases/${release.id}`, { method: "PATCH", body: JSON.stringify(payload) }, token);
-      setNotice(message);
-      onToast("success", "Release updated", message);
+      const updated = await apiFetch<AppRelease>(`/admin/app/releases/${release.id}`, { method: "PATCH", body: JSON.stringify(payload) }, token);
+      let detail = message;
+      if (updated.push) {
+        detail = `${message} Update push sent to ${updated.push.sent}/${updated.push.devices} device(s), failed ${updated.push.failed}.`;
+      } else if (updated.push_pending) {
+        detail = `${message} Update push is queued until FCM is configured.`;
+      }
+      setNotice(detail);
+      onToast("success", "Release updated", detail);
       await onRefresh();
     });
   };
@@ -642,6 +659,12 @@ export default function AppControlWorkspace({
               <input type="checkbox" checked={releaseForm.force_update} onChange={(event) => setReleaseForm((current) => ({ ...current, force_update: event.target.checked }))} />
               Force update: block older devices (version code below {releaseForm.version_code || "this build"}) until they install this build
             </label>
+            {releaseForm.force_update && (
+              <label className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-sm text-ink">
+                <input type="checkbox" checked={releaseForm.notify_devices} onChange={(event) => setReleaseForm((current) => ({ ...current, notify_devices: event.target.checked }))} />
+                Send push notification to every device announcing this required update
+              </label>
+            )}
             {!releaseForm.force_update && (
               <label className="text-sm font-medium text-ink">
                 Minimum supported version code
@@ -683,6 +706,9 @@ export default function AppControlWorkspace({
                     <div>
                       <p className="text-sm font-semibold text-ink">v{release.version_name} <span className="font-mono text-xs text-muted">code {release.version_code}</span></p>
                       <p className="mt-0.5 text-xs text-muted">min {release.min_supported_version_code} · {release.platform} · {formatDateTime(release.published_at || release.created_at)}</p>
+                      <p className="mt-0.5 text-xs text-muted">
+                        Update push: {release.push_announced_at ? `sent ${formatDateTime(release.push_announced_at)}` : release.push_pending ? "queued until FCM is configured" : "not sent"}
+                      </p>
                     </div>
                     <Badge className={release.is_active ? severityTone("success") : ""}>{release.is_active ? "Active" : "Inactive"}</Badge>
                   </div>

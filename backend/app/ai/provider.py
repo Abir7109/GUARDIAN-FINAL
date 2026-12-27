@@ -346,11 +346,24 @@ class LLMRouter:
     ) -> LLMResult:
         safe_prompt = redact_sensitive_fields(user_prompt)
         ordered = self._ordered_providers(preferred_provider)
+        # The task-preferred provider and the configured primary provider are
+        # trusted routes. Any other provider is a secondary fallback, which
+        # requires explicit permission before receiving sensitive incident data.
+        trusted_names = {
+            name
+            for name in (preferred_provider, self.settings.llm_primary_provider)
+            if name
+        }
 
         last_err: Optional[str] = None
-        for idx, provider in enumerate(ordered):
-            if idx > 0 and contains_sensitive_incident_data and not self.settings.llm_allow_sensitive_fallback:
+        for provider in ordered:
+            if (
+                contains_sensitive_incident_data
+                and not self.settings.llm_allow_sensitive_fallback
+                and provider.name not in trusted_names
+            ):
                 # Privacy guard: do not route sensitive incident payload to secondary provider unless explicitly permitted
+                last_err = f"{provider.name}: skipped for sensitive incident data"
                 continue
             if provider_is_cooling_down(provider.name):
                 last_err = f"{provider.name}: cooling down after rate limit"
@@ -368,7 +381,7 @@ class LLMRouter:
                         max_tokens=max_tokens,
                         json_mode=json_mode,
                     )
-                    res.used_fallback = idx > 0
+                    res.used_fallback = provider.name not in trusted_names
                     return res
                 except httpx.HTTPStatusError as exc:
                     status_code = exc.response.status_code if exc.response is not None else None

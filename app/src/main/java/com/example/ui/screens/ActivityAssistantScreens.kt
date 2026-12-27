@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -51,6 +52,7 @@ import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -243,6 +245,16 @@ fun AssistantScreen(
     val bn = state.prefs.language == "bn"
     var prompt by remember { mutableStateOf("") }
     var lastUserPrompt by remember { mutableStateOf("") }
+    val chatListState = rememberLazyListState()
+    val chatRowCount = (if (state.chatMessages.isEmpty()) 1 else state.chatMessages.size) +
+        if (isBusy) 1 else 0
+    val lastMessageId = state.chatMessages.lastOrNull()?.id
+
+    LaunchedEffect(chatRowCount, isBusy, lastMessageId) {
+        if (chatRowCount > 0) {
+            chatListState.animateScrollToItem(chatRowCount - 1)
+        }
+    }
 
     val suggested = remember(bn) {
         if (bn) {
@@ -361,6 +373,7 @@ fun AssistantScreen(
         Spacer(Modifier.height(10.dp))
 
         LazyColumn(
+            state = chatListState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(vertical = 4.dp),
@@ -458,7 +471,11 @@ fun AssistantScreen(
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(modifier = Modifier.size(18.dp), color = SoftCharcoal, strokeWidth = 2.dp)
-                        Text("Retrieving verified guidance...", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        Text(
+                            text = if (bn) "যাচাইকৃত তথ্য খোঁজা হচ্ছে..." else "Retrieving verified guidance...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                        )
                     }
                 }
             }

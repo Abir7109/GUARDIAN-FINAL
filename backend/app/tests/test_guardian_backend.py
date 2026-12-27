@@ -30,8 +30,14 @@ from app.core.rate_limit import (  # noqa: E402
 )
 from app.core.ttl_cache import sentinel_brief_cache  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models.entities import GuardCommand, GuardDevice, GuardEvent  # noqa: E402
+from app.models.entities import (  # noqa: E402
+    AppRelease,
+    GuardCommand,
+    GuardDevice,
+    GuardEvent,
+)
 from app.rag.pipeline import HybridRAGPipeline  # noqa: E402
+from app.services.push import PushResult  # noqa: E402
 from app.services.seed import seed_initial_data  # noqa: E402
 
 
@@ -61,10 +67,13 @@ def setup_test_db():
 
 @pytest.fixture(autouse=True)
 def reset_rate_limits():
+    from app.ai import provider as provider_module
+
     auth_rate_limiter.reset()
     ai_rate_limiter.reset()
     gd_intake_rate_limiter.reset()
     sentinel_brief_cache.clear()
+    provider_module._PROVIDER_COOLDOWN_UNTIL.clear()
 
 
 @pytest.fixture()
@@ -858,6 +867,28 @@ def test_guard_live_map_location_and_case_file_flow(client: TestClient):
     assert plan_body["disclaimer"]
     assert plan_body["language"] == "en"
 
+    plan_auto = client.post(
+        "/api/v1/ai/action-plan",
+        headers=_auth_header(user_token),
+        json={"incident_id": inc_id, "language": "auto"},
+    )
+    assert plan_auto.status_code == 200, plan_auto.text
+    assert plan_auto.json()["language"] in {"en", "bn"}
+    assert plan_auto.json()["steps"]
+
+    plan_auto_bn = client.post(
+        "/api/v1/ai/action-plan",
+        headers=_auth_header(user_token),
+        json={
+            "incident_id": inc_id,
+            "language": "auto",
+            "query": "ফোন চুরি হলে এখন কী করব?",
+        },
+    )
+    assert plan_auto_bn.status_code == 200, plan_auto_bn.text
+    assert plan_auto_bn.json()["language"] == "bn"
+    assert any("\u0980" <= ch <= "\u09FF" for ch in plan_auto_bn.json()["headline"])
+
     brief = client.get(
         "/api/v1/admin/ai/emergency-brief",
         headers=_auth_header(admin_token),
@@ -1288,6 +1319,76 @@ def test_llm_provider_fallback_behavior():
         assert res.provider == "gemini"
         assert res.used_fallback is True
         assert res.text == "Recovered via Gemini"
+
+
+def test_llm_router_uses_configured_primary_for_sensitive_prompts():
+    from app.ai.provider import LLMRouter
+    from app.core.config import Settings
+
+    s = Settings(
+        _env_file=None,
+        groq_api_key="test-groq-key",
+        gemini_api_key="",
+        llm_primary_provider="groq",
+        llm_fallback_provider="gemini",
+        llm_allow_sensitive_fallback=False,
+    )
+    router = LLMRouter(settings=s)
+    groq_mock = AsyncMock(
+        return_value=LLMResult(
+            text="Recovered via configured primary",
+            provider="groq",
+            model="openai/gpt-oss-120b",
+        )
+    )
+    with patch.object(router.providers["groq"], "generate_text", new=groq_mock):
+        res = asyncio.run(
+            router.generate(
+                user_prompt="Sensitive incident dossier prompt",
+                deterministic_fallback_text="Fallback text",
+                contains_sensitive_incident_data=True,
+                preferred_provider="gemini",
+            )
+        )
+    assert res.provider == "groq"
+    assert res.text == "Recovered via configured primary"
+    assert res.used_fallback is False
+    assert groq_mock.await_count == 1
+
+
+def test_llm_router_blocks_secondary_provider_for_sensitive_prompts():
+    from app.ai.provider import LLMRouter
+    from app.core.config import Settings
+
+    s = Settings(
+        _env_file=None,
+        groq_api_key="test-groq-key",
+        gemini_api_key="test-gemini-key",
+        llm_primary_provider="groq",
+        llm_fallback_provider="gemini",
+        llm_allow_sensitive_fallback=False,
+    )
+    router = LLMRouter(settings=s)
+    groq_mock = AsyncMock(side_effect=RuntimeError("Groq 503"))
+    gemini_mock = AsyncMock(
+        return_value=LLMResult(text="Should not be used", provider="gemini", model="gemini-3.5-flash-lite")
+    )
+    with (
+        patch.object(router.providers["groq"], "generate_text", new=groq_mock),
+        patch.object(router.providers["gemini"], "generate_text", new=gemini_mock),
+    ):
+        res = asyncio.run(
+            router.generate(
+                user_prompt="Sensitive incident dossier prompt",
+                deterministic_fallback_text="Fallback text",
+                contains_sensitive_incident_data=True,
+            )
+        )
+    assert res.provider == "deterministic_fallback"
+    assert res.text == "Fallback text"
+    assert res.used_fallback is True
+    assert groq_mock.await_count == 2
+    assert gemini_mock.await_count == 0
 
 
 def test_device_diagnostics_ingest_and_live_tail(client: TestClient):
@@ -3325,6 +3426,203 @@ def test_app_release_version_and_remote_config(client: TestClient):
     assert restore.status_code == 200
 
 
+def test_force_update_release_push_notifies_every_device(client: TestClient):
+    from app.services import update_push as update_push_service
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "release-push-target@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Release Push Target",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    user_headers = _auth_header(reg.json()["access_token"])
+    _set_guard_location_consent(client, user_headers, True)
+    token_reg = client.post(
+        "/api/v1/guard/push-token",
+        headers=user_headers,
+        json={
+            "device_fingerprint": "release-push-device-fingerprint-0001",
+            "fcm_token": "e" * 64,
+        },
+    )
+    assert token_reg.status_code == 200, token_reg.text
+
+    db = SessionLocal()
+    try:
+        db.query(AppRelease).update(
+            {AppRelease.push_pending: False}, synchronize_session=False
+        )
+        db.commit()
+        expected_tokens = sorted(
+            {
+                (row.fcm_token or "").strip()
+                for row in db.query(GuardDevice)
+                .filter(GuardDevice.fcm_token.isnot(None))
+                .all()
+                if (row.fcm_token or "").strip()
+            }
+        )
+    finally:
+        db.close()
+    assert expected_tokens
+    assert "e" * 64 in expected_tokens
+
+    sent_calls: list[dict] = []
+
+    def fake_send_to_tokens(tokens, *, title=None, body=None, data=None, high_priority=True):
+        token_list = sorted(tokens)
+        sent_calls.append(
+            {
+                "tokens": token_list,
+                "title": title,
+                "body": body,
+                "data": data,
+                "high_priority": high_priority,
+            }
+        )
+        return PushResult(sent=len(token_list), failed=0, invalid_tokens=[], skipped=0)
+
+    force_release = {
+        "version_code": 91,
+        "version_name": "9.1.0",
+        "min_supported_version_code": 91,
+        "apk_url": "https://example.com/guardian-9.1.0.apk",
+        "sha256": "c" * 64,
+        "size_bytes": 41000000,
+        "release_notes": "Critical security update",
+        "is_active": True,
+    }
+
+    with patch("app.services.push.is_configured", return_value=True), patch(
+        "app.services.push.send_to_tokens", side_effect=fake_send_to_tokens
+    ):
+        publish = client.post(
+            "/api/v1/admin/app/releases",
+            headers=admin_headers,
+            json=force_release,
+        )
+        assert publish.status_code == 201, publish.text
+        published = publish.json()
+        release_id = published["id"]
+        assert published["push_pending"] is False
+        assert published["push_announced_at"] is not None
+        assert published["push"]["devices"] == len(expected_tokens)
+        assert published["push"]["sent"] == len(expected_tokens)
+        assert published["push"]["fcm_configured"] is True
+        assert len(sent_calls) == 1
+        call = sent_calls[0]
+        assert call["tokens"] == expected_tokens
+        assert call["data"]["type"] == "app_update"
+        assert call["data"]["version_code"] == "91"
+        assert call["data"]["version_name"] == "9.1.0"
+        assert call["data"]["apk_url"] == "https://example.com/guardian-9.1.0.apk"
+        assert call["data"]["force_update"] == "true"
+        assert "9.1.0" in call["title"]
+        assert "Critical security update" in call["body"]
+        assert call["high_priority"] is True
+
+        republish = client.post(
+            "/api/v1/admin/app/releases",
+            headers=admin_headers,
+            json=force_release,
+        )
+        assert republish.status_code == 201, republish.text
+        assert republish.json()["push_pending"] is False
+        assert "push" not in republish.json()
+        assert len(sent_calls) == 1
+
+        stop_force = client.patch(
+            f"/api/v1/admin/app/releases/{release_id}",
+            headers=admin_headers,
+            json={"min_supported_version_code": 1},
+        )
+        assert stop_force.status_code == 200, stop_force.text
+        assert stop_force.json()["push_pending"] is False
+        assert "push" not in stop_force.json()
+        assert len(sent_calls) == 1
+
+        enable_force = client.patch(
+            f"/api/v1/admin/app/releases/{release_id}",
+            headers=admin_headers,
+            json={"min_supported_version_code": 91},
+        )
+        assert enable_force.status_code == 200, enable_force.text
+        assert enable_force.json()["push"]["sent"] == len(expected_tokens)
+        assert len(sent_calls) == 2
+        assert sent_calls[1]["data"]["force_update"] == "true"
+
+        silent = client.post(
+            "/api/v1/admin/app/releases",
+            headers=admin_headers,
+            json={
+                "version_code": 92,
+                "version_name": "9.2.0",
+                "min_supported_version_code": 92,
+                "apk_url": "https://example.com/guardian-9.2.0.apk",
+                "is_active": True,
+                "notify_devices": False,
+            },
+        )
+        assert silent.status_code == 201, silent.text
+        assert silent.json()["push_pending"] is False
+        assert "push" not in silent.json()
+        assert len(sent_calls) == 2
+        silent_id = silent.json()["id"]
+
+        db = SessionLocal()
+        try:
+            pending_release = db.get(AppRelease, silent_id)
+            pending_release.push_pending = True
+            db.commit()
+            first = update_push_service.broadcast_pending_update_pushes(db)
+            second = update_push_service.broadcast_pending_update_pushes(db)
+            db.refresh(pending_release)
+            assert [item["version_code"] for item in first] == [92]
+            assert first[0]["sent"] == len(expected_tokens)
+            assert second == []
+            assert pending_release.push_pending is False
+            assert pending_release.push_announced_at is not None
+        finally:
+            db.close()
+        assert len(sent_calls) == 3
+
+        for rid in (release_id, silent_id):
+            deactivate = client.patch(
+                f"/api/v1/admin/app/releases/{rid}",
+                headers=admin_headers,
+                json={"is_active": False},
+            )
+            assert deactivate.status_code == 200
+
+    with patch("app.services.push.is_configured", return_value=False):
+        db = SessionLocal()
+        try:
+            release = db.get(AppRelease, release_id)
+            release.push_pending = True
+            release.push_announced_at = None
+            db.commit()
+            skipped = update_push_service.broadcast_pending_update_pushes(db)
+            db.refresh(release)
+            assert skipped == []
+            assert release.push_pending is True
+            assert release.push_announced_at is None
+            release.push_pending = False
+            db.commit()
+        finally:
+            db.close()
+    assert len(sent_calls) == 3
+
+
 def test_admin_push_notifications_inbox_and_device_target(client: TestClient):
     admin_login = client.post(
         "/api/v1/auth/login",
@@ -4058,6 +4356,194 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
     assert revoked_attachment.status_code == 410, revoked_attachment.text
     revoked_form = client.get(f"/gd/{token}")
     assert revoked_form.status_code == 410, revoked_form.text
+
+
+def test_gd_intake_allows_missing_imei_and_keeps_input_on_validation_error(client: TestClient):
+    from app.core.database import SessionLocal
+    from app.models.entities import GdIntakeLink, GdIntakeSubmission, Incident, ReportDraft
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gd-intake-optional-imei@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Partial Reporter",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = _auth_header(reg.json()["access_token"])
+    consent = client.patch(
+        "/api/v1/users/me", headers=headers, json={"consent_ai_processing": False}
+    )
+    assert consent.status_code == 200, consent.text
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=headers,
+        json={
+            "client_incident_id": "gd-intake-optional-imei-001",
+            "category": "lost_phone",
+            "status": "active",
+            "title": "Phone lost near Dhanmondi",
+            "description": "The phone was lost while walking near Dhanmondi lake.",
+            "device_brand": "Xiaomi",
+            "device_model": "Redmi 13C",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+    incident_id = incident.json()["id"]
+    link_resp = client.post(
+        "/api/v1/guard/gd-intake/links",
+        headers=headers,
+        json={"incident_id": incident_id, "trigger_channel": "sms"},
+    )
+    assert link_resp.status_code == 200, link_resp.text
+    token = link_resp.json()["token"]
+    link_id = link_resp.json()["link"]["id"]
+
+    form = client.get(f"/gd/{token}")
+    assert form.status_code == 200
+    imei_input_attrs = form.text.split('name="imei"', 1)[1].split(">", 1)[0]
+    assert "required" not in imei_input_attrs
+
+    rejected = client.post(
+        f"/gd/{token}",
+        data={
+            "reporter_name": "Partial Reporter",
+            "reporter_phone": "01712345678",
+            "imei": "12345",
+            "narrative": "My phone was lost near Dhanmondi lake in the evening.",
+            "thana": "Dhanmondi",
+        },
+    )
+    assert rejected.status_code == 400
+    assert "IMEI সঠিক নয়" in rejected.text
+    assert 'value="Partial Reporter"' in rejected.text
+    assert 'value="12345"' in rejected.text
+    assert 'value="Dhanmondi"' in rejected.text
+    assert 'role="alert"' in rejected.text
+
+    db = SessionLocal()
+    try:
+        assert (
+            db.query(GdIntakeSubmission)
+            .filter(GdIntakeSubmission.link_id == link_id)
+            .count()
+            == 0
+        )
+    finally:
+        db.close()
+
+    submitted = client.post(
+        f"/gd/{token}",
+        data={
+            "reporter_name": "Partial Reporter",
+            "reporter_phone": "01712345678",
+            "imei": "",
+            "device_brand": "Xiaomi",
+            "device_model": "Redmi 13C",
+            "location_label": "Dhanmondi, Dhaka",
+            "narrative": "My phone was lost near Dhanmondi lake in the evening.",
+            "thana": "Dhanmondi",
+            "district": "Dhaka",
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    assert "Thank you" in submitted.text
+
+    db = SessionLocal()
+    try:
+        link = db.get(GdIntakeLink, link_id)
+        submission = (
+            db.query(GdIntakeSubmission)
+            .filter(GdIntakeSubmission.link_id == link_id)
+            .first()
+        )
+        assert link is not None and submission is not None
+        assert submission.status == "finalized"
+        assert submission.imei_last4 == ""
+        assert submission.imei_encrypted == ""
+        inc = db.get(Incident, incident_id)
+        assert inc is not None
+        assert inc.imei_last4 is None
+        assert "imei_15_digit" in (inc.missing_fields or [])
+        draft = db.get(ReportDraft, submission.final_report_draft_id)
+        assert draft is not None
+        assert "IMEI: Not provided" in draft.draft_text
+        assert "Full IMEI: Not provided" not in draft.draft_text
+        assert (draft.structured_payload or {}).get("imei_masked") is None
+    finally:
+        db.close()
+
+
+def test_gd_intake_missing_imei_does_not_overwrite_incident_imei(client: TestClient):
+    from app.core.database import SessionLocal
+    from app.core.security import decrypt_sensitive
+    from app.models.entities import GdIntakeSubmission, Incident
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gd-intake-keep-imei@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Keep IMEI Reporter",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    headers = _auth_header(reg.json()["access_token"])
+    consent = client.patch(
+        "/api/v1/users/me", headers=headers, json={"consent_ai_processing": False}
+    )
+    assert consent.status_code == 200, consent.text
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=headers,
+        json={
+            "client_incident_id": "gd-intake-keep-imei-001",
+            "category": "suspected_theft",
+            "status": "active",
+            "title": "Phone stolen in Uttara",
+            "description": "The phone was stolen from a CNG on the way home in Uttara.",
+            "device_brand": "Samsung",
+            "device_model": "Galaxy A15",
+            "imei": "356938035643809",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+    incident_id = incident.json()["id"]
+    link_resp = client.post(
+        "/api/v1/guard/gd-intake/links",
+        headers=headers,
+        json={"incident_id": incident_id, "trigger_channel": "sms"},
+    )
+    assert link_resp.status_code == 200, link_resp.text
+    token = link_resp.json()["token"]
+    link_id = link_resp.json()["link"]["id"]
+
+    submitted = client.post(
+        f"/gd/{token}",
+        data={
+            "reporter_name": "Keep IMEI Reporter",
+            "reporter_phone": "01812345678",
+            "imei": "",
+            "narrative": "The phone was stolen from a CNG rickshaw in Uttara sector 7.",
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+
+    db = SessionLocal()
+    try:
+        inc = db.get(Incident, incident_id)
+        submission = (
+            db.query(GdIntakeSubmission)
+            .filter(GdIntakeSubmission.link_id == link_id)
+            .first()
+        )
+        assert inc is not None and submission is not None
+        assert submission.imei_last4 == ""
+        assert inc.imei_last4 == "3809"
+        assert decrypt_sensitive(inc.imei_encrypted) == "356938035643809"
+    finally:
+        db.close()
 
 
 def test_gd_sms_only_targets_trigger_sender_never_reporter_phone(client: TestClient):

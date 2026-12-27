@@ -110,7 +110,14 @@ Admin:
   stores notifications and pushes via FCM; returns recipient/push counts.
 - `GET /admin/notifications?limit=` — recent admin sends.
 - `GET /admin/app/releases` / `POST /admin/app/releases` (upsert by version) /
-  `PATCH /admin/app/releases/{id}` (publish/unpublish).
+  `PATCH /admin/app/releases/{id}` (publish/unpublish). Both accept
+  `notify_devices` (default `true`): when a release is an active force update
+  (`min_supported_version_code >= version_code`) and has not been announced
+  yet, backend sends an `app_update` FCM data push to every registered device
+  token (deduped, invalid tokens pruned) and returns `push` stats plus
+  `push_pending` / `push_announced_at`. Releases flagged `push_pending` (e.g.
+  seeded by migration) are announced once by the backend startup worker when
+  FCM is configured; otherwise the flag stays queued.
 - `GET /admin/app/config` / `PATCH /admin/app/config` (key/value upsert).
 - `GET /admin/usage/overview?days=7|30` — DAU, sessions, avg duration, top
   screens/features, version distribution, active/new users.
@@ -193,6 +200,10 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
 
 ### Force update
 
+- `GuardPushService` handles `type = "app_update"` pushes: posts a
+  high-importance notification on the `guard_update` channel and immediately
+  runs `GuardUpdateManager.check()`. Tapping it opens the app, where the
+  non-dismissible force-update screen takes over.
 - `AppUpdateManager` checks `/app/version` on launch/foreground and stores the
   result; heartbeat response may also carry update info.
 - Below `min_supported_version_code`: full-screen, non-dismissible update
@@ -448,3 +459,28 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `526051b6a767fae0a8ac39f453881906b0510eca03625eb1dbd7a8059931c4ad`, hosted at
   `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.4.apk`; older
   `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.
+
+## 1.6.5 — incident reporting, assistant fixes, and update pushes
+
+- Android: report a phone or SIM incident directly from Home (`Report incident`
+  card → `NewIncidentScreen` with prefilled device/IMEI, Luhn validation,
+  offline-first queue) and browse incident records from Home; AI chat
+  auto-scrolls and shows a localized busy label; handles `app_update` FCM
+  pushes with a high-importance update notification.
+- Backend: `ai_action_plan` and `incident_agent` now use resolved language
+  (`explicit → query → context`, bilingual → `bn`) and structured JSON mode;
+  GD intake keeps IMEI optional and never overwrites an existing incident IMEI.
+- Migrations: `017_app_release_update_push` adds `push_pending` and
+  `push_announced_at` to `app_releases`; `018_seed_app_release_165` activates
+  `1.6.5` with `min_supported_version_code = 14` (force update) and
+  `push_pending = true` so the backend startup worker pushes the update
+  announcement to every registered device once FCM is configured.
+- Admin dashboard: publish form gains a "Send push notification to every
+  device" toggle for force updates; publish/update notices and release history
+  show push delivery/queue state.
+- Release APK: version code 14 / `1.6.5`, 51,774,677 bytes, SHA-256
+  `5e1ca7b16d50160b1b183c147f72b9598ea8ffe1163425963598f80840ccbf93`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.5.apk`; older
+  `v1.2.*` through `v1.6.*` website APK paths 301-redirect to it.
+- Unit coverage: backend 53 tests; Android 76 tests plus `lintVitalRelease` and
+  signed release assembly.
