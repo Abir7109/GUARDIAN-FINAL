@@ -662,3 +662,48 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `v1.2.*` through `v1.6.10` website APK paths 301-redirect to it.
 - Unit coverage: backend 58 tests; Android 84 tests plus signed release
   assembly.
+
+## Uninstall watch (backend-only, 2026-12-28)
+
+- Purpose: notify admins when a user removes the Guardian AI app and give them
+  contact details for follow-up.
+- Android limitation: Android does not send an uninstall callback, so removal
+  detection is best-effort and every alert states that. No Android change or
+  new APK is required for this feature.
+- Detection:
+  - FCM presence check every `uninstall_presence_check_hours` (default 6):
+    sends a data-only `{"type": "presence_check"}` message with normal priority
+    and no title/body, so the app does not show a notification. When FCM reports
+    an invalid/unregistered token, the backend clears the token, flags the device
+    `fcm_token_invalid`, and creates an admin alert.
+  - Telemetry silence fallback every `uninstall_watch_tick_seconds` (default
+    300): devices with no telemetry (heartbeat or location) for
+    `uninstall_silence_hours` (default 24) are flagged `telemetry_silence`
+    without clearing the push token. Account-deleted users are ignored.
+  - Startup grace: `uninstall_watch_startup_grace_seconds` (default 1200)
+    delays silence checks after a backend start to avoid false positives after
+    Render sleep; presence checks run immediately. The loop is disabled for
+    SQLite and runs in the FastAPI lifespan.
+  - Any heartbeat, location upload, event batch, or push-token registration
+    clears the suspicion marker so a later removal can alert again. A device is
+    alerted once per suspicion cycle; repeated invalid-token results do not
+    duplicate the alert.
+  - Invalid tokens seen by release update pushes, Guard command pushes, admin
+    notification sends, and admin notification unsends also feed the same
+    uninstall alert path.
+- Admin visibility:
+  - Alert feed: category `uninstall`, severity `warning`, title
+    `Possible app uninstall: <owner>`, with device label, app version, reason,
+    last telemetry, and user email/phone in `details`.
+  - AlertBox shows `Email user` and `Call user` actions. Guard Devices shows a
+    `Possible uninstall` badge and a detail warning with the reason and contact
+    email.
+- Migration `026_guard_uninstall_watch` adds nullable
+  `guard_devices.uninstall_suspected_at` and `uninstall_suspected_reason`; it
+  revises `025_seed_app_release_1611`.
+- Settings live in `backend/app/core/config.py` and can be overridden with
+  `UNINSTALL_PRESENCE_CHECK_HOURS`, `UNINSTALL_SILENCE_HOURS`,
+  `UNINSTALL_WATCH_TICK_SECONDS`, and
+  `UNINSTALL_WATCH_STARTUP_GRACE_SECONDS`.
+- Coverage: backend 60 tests (2 new uninstall-watch tests); dashboard build and
+  typecheck pass. Android remains at 84 tests and APK 1.6.11 / versionCode 20.

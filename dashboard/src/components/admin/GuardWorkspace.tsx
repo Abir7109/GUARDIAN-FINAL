@@ -293,6 +293,7 @@ export default function GuardWorkspace({
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-sm font-medium text-ink">{deviceName(device)}</span>
                         {device.lockdown_active && <Badge className={severityTone("critical")}>Lockdown</Badge>}
+                        {device.uninstall_suspected_at && <Badge className={severityTone("warning")}>Possible uninstall</Badge>}
                         {!device.online && <Badge>Offline</Badge>}
                         {device.pending_commands > 0 && <Badge className={severityTone("warning")}>{device.pending_commands} awaiting ack</Badge>}
                       </span>
@@ -335,6 +336,9 @@ export default function GuardWorkspace({
                         <Badge className={severityTone("success")}>Online</Badge>
                       ) : (
                         <Badge>Offline</Badge>
+                      )}
+                      {selected.uninstall_suspected_at && (
+                        <Badge className={severityTone("warning")}>Possible uninstall</Badge>
                       )}
                     </div>
                     <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted">
@@ -466,6 +470,23 @@ export default function GuardWorkspace({
                       </>
                     )}
                   </div>
+
+                  {selected.uninstall_suspected_at && (
+                    <div className="rounded-xl border border-warning/30 bg-warning-soft p-3">
+                      <p className="flex items-center gap-2 text-sm font-semibold text-warning-fg">
+                        <ShieldAlert className="h-4 w-4" />
+                        Possible app uninstall / stopped reporting
+                      </p>
+                      <p className="mt-1 text-xs leading-5 text-warning-fg">
+                        Detected {formatDateTime(selected.uninstall_suspected_at)} (
+                        {selected.uninstall_suspected_reason === "fcm_token_invalid"
+                          ? "push token invalid"
+                          : "telemetry silence"}
+                        ). Android has no uninstall callback; contact{" "}
+                        {selected.user_email || "the user"} to confirm why the app was removed.
+                      </p>
+                    </div>
+                  )}
 
                   <div>
                     <p className="g-label mb-1.5">Recent device events</p>

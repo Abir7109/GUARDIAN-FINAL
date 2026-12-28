@@ -602,6 +602,8 @@ class GuardDevice(Base):
     last_heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     fcm_token: Mapped[Optional[str]] = mapped_column(String(512), index=True)
     push_token_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    uninstall_suspected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    uninstall_suspected_reason: Mapped[Optional[str]] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

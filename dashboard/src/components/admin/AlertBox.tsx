@@ -209,8 +209,8 @@ export default function AlertBox({
                 <CheckCircle2 className="mb-2 h-6 w-6 text-success-fg" />
                 <p className="text-sm font-medium text-ink">All clear</p>
                 <p className="mt-1 text-xs leading-5 text-muted">
-                  SMS, push, Guard, AI, sync, and autopilot failures will appear
-                  here automatically.
+                  SMS, push, Guard, AI, sync, autopilot, and app-uninstall notices
+                  will appear here automatically.
                 </p>
               </div>
             ) : (
@@ -234,6 +234,21 @@ export default function AlertBox({
                       : alert.resource_type === "guard_device" && alert.resource_id
                         ? alert.resource_id
                         : undefined;
+                  const contactEmail =
+                    typeof alert.details?.user_email === "string"
+                      ? alert.details.user_email.trim()
+                      : "";
+                  const contactPhone =
+                    typeof alert.details?.user_phone === "string"
+                      ? alert.details.user_phone.trim()
+                      : "";
+                  const emailHref = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)
+                    ? `mailto:${contactEmail}?subject=${encodeURIComponent(
+                        "Guardian AI app removal feedback"
+                      )}`
+                    : "";
+                  const phoneDigits = contactPhone.replace(/[^\d+]/g, "");
+                  const phoneHref = phoneDigits ? `tel:${phoneDigits}` : "";
                   return (
                     <li
                       key={alert.id}
@@ -283,6 +298,26 @@ export default function AlertBox({
                               >
                                 Open device
                               </button>
+                            )}
+                            {emailHref && (
+                              <a
+                                href={emailHref}
+                                onClick={() => setOpen(false)}
+                                className="font-medium text-brand-strong underline-offset-2 hover:underline"
+                                title={`Email ${contactEmail}`}
+                              >
+                                Email user
+                              </a>
+                            )}
+                            {phoneHref && (
+                              <a
+                                href={phoneHref}
+                                onClick={() => setOpen(false)}
+                                className="font-medium text-brand-strong underline-offset-2 hover:underline"
+                                title={`Call ${contactPhone}`}
+                              >
+                                Call user
+                              </a>
                             )}
                             {!alert.is_read && (
                               <button

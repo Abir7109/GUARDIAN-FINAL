@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.models.entities import AppRelease, GuardDevice
 from app.services import push as push_service
 from app.services.admin_alerts import record_admin_alert
+from app.services.uninstall_watch import handle_invalid_push_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -67,11 +68,7 @@ def send_release_update_push(db: Session, release: AppRelease) -> dict[str, Any]
     )
     invalid_tokens = result.invalid_tokens
     if invalid_tokens:
-        db.query(GuardDevice).filter(GuardDevice.fcm_token.in_(invalid_tokens)).update(
-            {GuardDevice.fcm_token: None},
-            synchronize_session=False,
-        )
-        db.commit()
+        handle_invalid_push_tokens(db, invalid_tokens, source="release_update_push")
     stats: dict[str, Any] = {
         "devices": len(tokens),
         "sent": result.sent,

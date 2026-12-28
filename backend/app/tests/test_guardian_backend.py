@@ -5705,6 +5705,16 @@ def test_admin_alerts_cover_all_failure_kinds(client: TestClient):
         used_fallback=True,
         error="primary provider unavailable",
     )
+    from app.models.entities import AdminAlert
+
+    db = SessionLocal()
+    try:
+        db.query(AdminAlert).filter(
+            AdminAlert.title == "AI fallback used: assistant_chat"
+        ).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
     with patch(
         "app.api.v1.ai.llm_router.generate", new=AsyncMock(return_value=fake_result)
     ):
@@ -5788,3 +5798,330 @@ def test_admin_alerts_cover_all_failure_kinds(client: TestClient):
     assert alert["severity"] == "error"
     assert alert["resource_type"] == "gd_intake_link"
     assert "SMS gateway temporarily unreachable" in alert["message"]
+
+
+def test_uninstall_watch_flags_invalid_push_token_with_contact(client: TestClient):
+    from app.models.entities import AdminAlert
+    from app.services import uninstall_watch
+    from app.services import update_push as update_push_service
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200, admin_login.text
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "uninstall-contact@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Uninstall Contact",
+            "phone": "+8801799000111",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    owner_headers = _auth_header(reg.json()["access_token"])
+    fingerprint = "uninstall-watch-device-0001"
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=owner_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "label": "Uninstall Test Phone",
+            "app_version": "1.6.11",
+            "armed": True,
+        },
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    device_id = heartbeat.json()["device_id"]
+    first_token = "u" * 64
+    token_reg = client.post(
+        "/api/v1/guard/push-token",
+        headers=owner_headers,
+        json={"device_fingerprint": fingerprint, "fcm_token": first_token},
+    )
+    assert token_reg.status_code == 200, token_reg.text
+
+    db = SessionLocal()
+    try:
+        outcome = uninstall_watch.handle_invalid_push_tokens(
+            db, [first_token], source="test_push"
+        )
+        assert outcome == {"invalid_tokens": 1, "devices_flagged": 1, "alerts": 1}
+        device = db.get(GuardDevice, device_id)
+        assert device is not None
+        assert device.fcm_token is None
+        assert device.uninstall_suspected_at is not None
+        assert device.uninstall_suspected_reason == "fcm_token_invalid"
+
+        alerts = (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "uninstall",
+                AdminAlert.resource_id == device_id,
+            )
+            .all()
+        )
+        assert len(alerts) == 1
+        alert = alerts[0]
+        assert alert.severity == "warning"
+        assert alert.resource_type == "guard_device"
+        assert alert.details["device_id"] == device_id
+        assert alert.details["user_email"] == "uninstall-contact@example.com"
+        assert alert.details["user_phone"] == "+8801799000111"
+        assert alert.details["user_name"] == "Uninstall Contact"
+        assert alert.details["reason"] == "fcm_token_invalid"
+        assert alert.details["source"] == "test_push"
+        assert "uninstall-contact@example.com" in alert.message
+        assert "+8801799000111" in alert.message
+
+        duplicate = uninstall_watch.handle_invalid_push_tokens(
+            db, [first_token], source="test_push"
+        )
+        assert duplicate["alerts"] == 0
+        assert (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "uninstall",
+                AdminAlert.resource_id == device_id,
+            )
+            .count()
+            == 1
+        )
+    finally:
+        db.close()
+
+    listed = client.get("/api/v1/admin/alerts?limit=200", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    matches = [
+        item
+        for item in listed.json()["items"]
+        if item["category"] == "uninstall" and item["resource_id"] == device_id
+    ]
+    assert len(matches) == 1
+    assert matches[0]["details"]["user_phone"] == "+8801799000111"
+    devices = client.get("/api/v1/admin/guard/devices", headers=admin_headers)
+    assert devices.status_code == 200, devices.text
+    device_payload = next(item for item in devices.json() if item["id"] == device_id)
+    assert device_payload["uninstall_suspected_reason"] == "fcm_token_invalid"
+    assert device_payload["uninstall_suspected_at"] is not None
+
+    second_token = "v" * 64
+    token_reg = client.post(
+        "/api/v1/guard/push-token",
+        headers=owner_headers,
+        json={"device_fingerprint": fingerprint, "fcm_token": second_token},
+    )
+    assert token_reg.status_code == 200, token_reg.text
+    db = SessionLocal()
+    try:
+        device = db.get(GuardDevice, device_id)
+        assert device is not None
+        assert device.uninstall_suspected_at is None
+        assert device.uninstall_suspected_reason is None
+        assert device.fcm_token == second_token
+        release = AppRelease(
+            id="test-uninstall-release",
+            version_code=999,
+            version_name="9.9.9",
+            min_supported_version_code=999,
+            apk_url="https://example.com/test-uninstall.apk",
+            release_notes="Uninstall watch test release",
+            is_active=True,
+        )
+        with patch("app.services.push.is_configured", return_value=True), patch(
+            "app.services.push.send_to_tokens",
+            return_value=PushResult(
+                sent=0,
+                failed=1,
+                invalid_tokens=[second_token],
+                skipped=0,
+            ),
+        ):
+            stats = update_push_service.send_release_update_push(db, release)
+        assert stats["invalid_tokens"] == 1
+        assert (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "uninstall",
+                AdminAlert.resource_id == device_id,
+            )
+            .count()
+            == 2
+        )
+    finally:
+        db.close()
+
+
+def test_uninstall_watch_flags_silence_and_presence_check(client: TestClient):
+    from app.models.entities import AdminAlert, AppConfig
+    from app.services import uninstall_watch
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "uninstall-silence@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Silence Target",
+            "phone": "+8801799000222",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    owner_headers = _auth_header(reg.json()["access_token"])
+    fingerprint = "uninstall-silence-device-0001"
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=owner_headers,
+        json={"device_fingerprint": fingerprint, "label": "Silent Phone"},
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    device_id = heartbeat.json()["device_id"]
+    token = "s" * 64
+    token_reg = client.post(
+        "/api/v1/guard/push-token",
+        headers=owner_headers,
+        json={"device_fingerprint": fingerprint, "fcm_token": token},
+    )
+    assert token_reg.status_code == 200, token_reg.text
+
+    now = datetime.now(timezone.utc)
+    db = SessionLocal()
+    try:
+        device = db.get(GuardDevice, device_id)
+        assert device is not None
+        device.last_seen_at = now - timedelta(hours=25)
+        device.last_heartbeat_at = now - timedelta(hours=25)
+        db.commit()
+
+        outcome = uninstall_watch.scan_silent_devices(
+            db, now=now, silence_hours=24
+        )
+        assert outcome["alerts"] >= 1
+        db.refresh(device)
+        assert device.uninstall_suspected_at is not None
+        assert device.uninstall_suspected_reason == "telemetry_silence"
+        assert device.fcm_token == token
+        alerts = (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "uninstall",
+                AdminAlert.resource_id == device_id,
+            )
+            .all()
+        )
+        assert len(alerts) == 1
+        assert alerts[0].details["reason"] == "telemetry_silence"
+        assert alerts[0].details["user_email"] == "uninstall-silence@example.com"
+        assert alerts[0].details["user_phone"] == "+8801799000222"
+        assert "No telemetry has been received" in alerts[0].message
+
+        repeat = uninstall_watch.scan_silent_devices(
+            db, now=now, silence_hours=24
+        )
+        assert repeat["alerts"] == 0
+        assert (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "uninstall",
+                AdminAlert.resource_id == device_id,
+            )
+            .count()
+            == 1
+        )
+    finally:
+        db.close()
+
+    recovered = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=owner_headers,
+        json={"device_fingerprint": fingerprint, "label": "Silent Phone"},
+    )
+    assert recovered.status_code == 200, recovered.text
+    db = SessionLocal()
+    try:
+        device = db.get(GuardDevice, device_id)
+        assert device is not None
+        assert device.uninstall_suspected_at is None
+        assert device.uninstall_suspected_reason is None
+    finally:
+        db.close()
+
+    presence_token = "p" * 64
+    token_reg = client.post(
+        "/api/v1/guard/push-token",
+        headers=owner_headers,
+        json={"device_fingerprint": fingerprint, "fcm_token": presence_token},
+    )
+    assert token_reg.status_code == 200, token_reg.text
+    calls: list[dict] = []
+
+    def fake_send(tokens, *, title=None, body=None, data=None, high_priority=True):
+        token_list = sorted(tokens)
+        calls.append(
+            {
+                "tokens": token_list,
+                "title": title,
+                "body": body,
+                "data": data,
+                "high_priority": high_priority,
+            }
+        )
+        if presence_token in token_list:
+            return PushResult(
+                sent=len(token_list) - 1,
+                failed=1,
+                invalid_tokens=[presence_token],
+                skipped=0,
+            )
+        return PushResult(
+            sent=len(token_list),
+            failed=0,
+            invalid_tokens=[],
+            skipped=0,
+        )
+
+    db = SessionLocal()
+    try:
+        with patch("app.services.push.is_configured", return_value=True), patch(
+            "app.services.push.send_to_tokens", side_effect=fake_send
+        ):
+            presence = uninstall_watch.run_presence_check(
+                db, now=now, force=True
+            )
+            assert presence["ran"] is True
+            assert presence["invalid_tokens"] == 1
+            assert presence["alerts"] == 1
+            assert len(calls) == 1
+            assert presence_token in calls[0]["tokens"]
+            assert calls[0]["data"] == {"type": "presence_check"}
+            assert calls[0]["title"] is None
+            assert calls[0]["body"] is None
+            assert calls[0]["high_priority"] is False
+
+            not_due = uninstall_watch.run_presence_check(
+                db, now=now + timedelta(hours=1)
+            )
+            assert not_due["ran"] is False
+            assert not_due["reason"] == "not_due"
+            assert len(calls) == 1
+
+        device = db.get(GuardDevice, device_id)
+        assert device is not None
+        db.refresh(device)
+        assert device.fcm_token is None
+        assert device.uninstall_suspected_reason == "fcm_token_invalid"
+        assert (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "uninstall",
+                AdminAlert.resource_id == device_id,
+            )
+            .count()
+            == 2
+        )
+        stored_run = db.get(AppConfig, uninstall_watch.PRESENCE_LAST_RUN_KEY)
+        assert stored_run is not None
+    finally:
+        db.close()

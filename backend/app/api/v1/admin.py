@@ -72,6 +72,7 @@ from app.schemas.dto import (
 from app.services import admin_alerts as admin_alerts_service
 from app.services import autopilot as autopilot_service
 from app.services import push as push_service
+from app.services import uninstall_watch as uninstall_watch_service
 from app.services import update_push as update_push_service
 from app.services.audit import record_audit
 from app.services.case_file import (
@@ -136,6 +137,12 @@ def _push_guard_command(
                 commit=True,
             )
             return
+        if result.invalid_tokens:
+            uninstall_watch_service.handle_invalid_push_tokens(
+                session,
+                result.invalid_tokens,
+                source="guard_command_push",
+            )
         if result.sent > 0:
             return
         reason = str(result.get("reason") or "")
@@ -1893,6 +1900,12 @@ def list_guard_devices(
                 "network_type": device.network_type,
                 "pending_commands": pending_commands,
                 "push_ready": bool(device.fcm_token),
+                "uninstall_suspected_at": (
+                    device.uninstall_suspected_at.isoformat()
+                    if device.uninstall_suspected_at
+                    else None
+                ),
+                "uninstall_suspected_reason": device.uninstall_suspected_reason,
                 "online": age_seconds is not None and age_seconds <= 600,
                 "seconds_since_seen": age_seconds,
                 "last_seen_at": device.last_seen_at.isoformat() if device.last_seen_at else None,
@@ -3008,15 +3021,15 @@ def send_admin_notification(
         push_totals["sent"] += result.sent
         push_totals["failed"] += result.failed
         push_totals["skipped"] += int(result.get("skipped", 0))
+        push_totals["invalid_tokens"] += len(result.invalid_tokens)
         invalid_tokens.extend(result.invalid_tokens)
 
     if invalid_tokens:
-        db.query(GuardDevice).filter(GuardDevice.fcm_token.in_(invalid_tokens)).update(
-            {GuardDevice.fcm_token: None},
-            synchronize_session=False,
+        uninstall_watch_service.handle_invalid_push_tokens(
+            db,
+            invalid_tokens,
+            source="admin_notification",
         )
-    if invalid_tokens:
-        db.commit()
 
     if push_enabled and (
         push_totals["failed"] > 0
@@ -3093,6 +3106,7 @@ def unsend_admin_notification_batch(
         row.revoked_by_user_id = admin.id
 
     push_totals = {"sent": 0, "failed": 0, "skipped": 0, "invalid_tokens": 0}
+    invalid_tokens: list[str] = []
     tokens_by_user: dict[str, set[str]] = {}
     for row in newly_revoked:
         tokens_by_user.setdefault(row.user_id, set())
@@ -3129,6 +3143,14 @@ def unsend_admin_notification_batch(
             push_totals["failed"] += result.failed
             push_totals["skipped"] += int(result.get("skipped", 0))
             push_totals["invalid_tokens"] += len(result.invalid_tokens)
+            invalid_tokens.extend(result.invalid_tokens)
+
+    if invalid_tokens:
+        uninstall_watch_service.handle_invalid_push_tokens(
+            db,
+            invalid_tokens,
+            source="admin_notification_revoke",
+        )
 
     if push_totals["failed"] > 0 or (
         push_totals["skipped"] > 0 and not push_service.is_configured()

@@ -67,6 +67,14 @@ class Settings(BaseSettings):
     autopilot_fallback_model: str = "openai/gpt-oss-20b"
     autopilot_allow_paid_fallback: bool = False
 
+    # Uninstall / stopped-reporting watch. Android has no uninstall callback, so
+    # the backend checks FCM token validity periodically and flags devices whose
+    # telemetry goes silent long enough to warrant an admin follow-up.
+    uninstall_presence_check_hours: int = 6
+    uninstall_silence_hours: int = 24
+    uninstall_watch_tick_seconds: int = 300
+    uninstall_watch_startup_grace_seconds: int = 1200
+
     # Emergency-contact escalation. TextBee (SMS through an Android SIM
     # gateway) is the default live provider; Twilio remains available for
     # voice + SMS. Tests must explicitly select "mock". A live provider with

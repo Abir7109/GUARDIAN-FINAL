@@ -44,6 +44,7 @@ from app.services.guard_devices import (
     get_owned_guard_device,
     has_location_consent,
 )
+from app.services.uninstall_watch import clear_uninstall_suspicion
 
 router = APIRouter(prefix="/guard", tags=["Guard Device Telemetry"])
 
@@ -122,6 +123,7 @@ def guard_heartbeat(
 ):
     now = _utcnow()
     device = _device_for_user_or_register(db, user, body.device_fingerprint)
+    clear_uninstall_suspicion(device)
     consent = has_location_consent(db, user.id)
 
     device.label = body.label
@@ -172,6 +174,7 @@ def upload_guard_location(
     db: Session = Depends(get_db),
 ):
     device = _device_for_user_or_register(db, user, body.device_fingerprint)
+    clear_uninstall_suspicion(device)
     if not has_location_consent(db, user.id):
         raise HTTPException(
             status_code=403,
@@ -210,6 +213,7 @@ def ingest_guard_events(
     db: Session = Depends(get_db),
 ):
     device = _device_for_user(db, user, body.device_fingerprint)
+    clear_uninstall_suspicion(device)
     consent = has_location_consent(db, user.id)
     accepted: list[str] = []
     deduplicated: list[str] = []

@@ -21,6 +21,7 @@ from app.schemas.dto import (
 )
 from app.services.audit import record_audit
 from app.services.guard_devices import get_or_register_owned_guard_device
+from app.services.uninstall_watch import clear_uninstall_suspicion
 
 router = APIRouter(tags=["App control"])
 
@@ -144,6 +145,7 @@ def register_push_token(
         {GuardDevice.fcm_token: None, GuardDevice.push_token_updated_at: _utcnow()},
         synchronize_session=False,
     )
+    clear_uninstall_suspicion(device)
     device.fcm_token = token
     device.push_token_updated_at = _utcnow()
     record_audit(

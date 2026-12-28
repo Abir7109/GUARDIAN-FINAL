@@ -538,6 +538,8 @@ export interface AdminGuardDevice {
   location_age_seconds?: number;
   emergency_contact?: EmergencyContactSummary | null;
   push_ready?: boolean;
+  uninstall_suspected_at?: string | null;
+  uninstall_suspected_reason?: string | null;
   fcm_token_updated_at?: string | null;
 }
 
