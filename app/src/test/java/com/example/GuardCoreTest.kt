@@ -22,6 +22,8 @@ import com.example.data.local.GuardianDatabase
 import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
 import com.example.data.remote.AuthErrorMessages
+import com.example.ui.screens.isValidAuthEmail
+import com.example.ui.screens.isValidAuthPhone
 import com.example.data.remote.GuardCommandAckReq
 import com.example.data.remote.shouldSignOutAfterRefreshFailure
 import com.example.guard.AdminInboxSeenStore
@@ -1304,5 +1306,41 @@ class GuardCoreTest {
         assertFalse(shouldSignOutAfterRefreshFailure(429))
         assertFalse(shouldSignOutAfterRefreshFailure(500))
         assertFalse(shouldSignOutAfterRefreshFailure(502))
+    }
+
+    @Test
+    fun authEmailAndPhoneValidationRejectCommonTypos() {
+        assertTrue(isValidAuthEmail("user@example.com"))
+        assertTrue(isValidAuthEmail("  first.last+tag@sub.example.co.uk  "))
+        assertFalse(isValidAuthEmail(""))
+        assertFalse(isValidAuthEmail("user"))
+        assertFalse(isValidAuthEmail("user@"))
+        assertFalse(isValidAuthEmail("@example.com"))
+        assertFalse(isValidAuthEmail("user@example"))
+        assertFalse(isValidAuthEmail("user@example.c"))
+        assertFalse(isValidAuthEmail("user name@example.com"))
+        assertFalse(isValidAuthEmail("user@example..com"))
+        assertFalse(isValidAuthEmail("user@-example.com"))
+        assertFalse(isValidAuthEmail("a@b@c.com"))
+        assertTrue(isValidAuthPhone(""))
+        assertTrue(isValidAuthPhone("+880 1712-345678"))
+        assertFalse(isValidAuthPhone("12345"))
+        assertFalse(isValidAuthPhone("abc123456"))
+    }
+
+    @Test
+    fun authErrorsAreLocalizedInBangla() {
+        assertEquals(
+            "ইমেইল বা পাসওয়ার্ড ভুল।",
+            AuthErrorMessages.loginFailure(401, """{"detail":"Invalid email or password"}""", "bn"),
+        )
+        val outage = AuthErrorMessages.loginFailure(502, "", "bn")
+        assertTrue(outage.contains("HTTP 502"))
+        assertTrue(outage.contains("ভুল পাসওয়ার্ডের সমস্যা নয়"))
+        val conflict = AuthErrorMessages.registrationFailure(409, "", "bn")
+        assertTrue(conflict.contains("অ্যাকাউন্ট"))
+        val network = AuthErrorMessages.loginNetworkFailure(java.io.IOException("timeout"), "bn")
+        assertTrue(network.contains("timeout"))
+        assertTrue(network.contains("পৌঁছানো যায়নি"))
     }
 }

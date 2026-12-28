@@ -238,8 +238,10 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     fun login(email: String, password: String) {
         viewModelScope.launch {
+            _statusBanner.value = null
             _isBusy.value = true
-            val res = repo.loginRemoteOrError(email, password)
+            val language = repo.prefsFlow.first().language
+            val res = repo.loginRemoteOrError(email, password, language)
             _isBusy.value = false
             res.onSuccess {
                 GuardTelemetryWorker.enqueue(getApplication())
@@ -252,6 +254,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     fun register(name: String, email: String, password: String, phone: String?, lang: String) {
         viewModelScope.launch {
+            _statusBanner.value = null
             _isBusy.value = true
             val res = repo.registerRemote(name, email, password, phone, lang)
             _isBusy.value = false
@@ -267,6 +270,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
 
     fun enterOfflineMode(name: String) {
         viewModelScope.launch {
+            _statusBanner.value = null
             repo.activateOfflineWorkspace(name)
         }
     }

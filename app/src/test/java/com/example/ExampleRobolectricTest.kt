@@ -212,6 +212,10 @@ class ExampleRobolectricTest {
         if (composeRule.onAllNodesWithTag("offline_workspace_button").fetchSemanticsNodes().isNotEmpty()) {
             composeRule.onNodeWithTag("offline_workspace_button").performScrollTo().performClick()
             composeRule.waitUntil(5000) {
+                composeRule.onAllNodesWithTag("offline_confirm_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("offline_confirm_button").performClick()
+            composeRule.waitUntil(5000) {
                 composeRule.onAllNodesWithTag("guard_setup_screen").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithContentDescription("Back").performClick()

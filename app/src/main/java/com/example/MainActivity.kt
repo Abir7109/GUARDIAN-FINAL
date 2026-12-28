@@ -327,6 +327,11 @@ fun GuardianAppRoot(
             language = state.prefs.language,
             isBusy = isBusy,
             bannerMessage = banner,
+            onLanguageChange = { lang ->
+                viewModel.clearBanner()
+                viewModel.toggleLanguage(lang)
+            },
+            onClearBanner = { viewModel.clearBanner() },
             onLogin = { e, p -> viewModel.login(e, p) },
             onRegister = { n, e, p, ph, l -> viewModel.register(n, e, p, ph, l) },
             onOfflineWorkspace = { name -> viewModel.enterOfflineMode(name) },

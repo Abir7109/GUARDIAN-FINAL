@@ -91,7 +91,7 @@ class GuardianRepository(
         }
     }
 
-    suspend fun loginRemoteOrError(email: String, password: String): Result<Unit> {
+    suspend fun loginRemoteOrError(email: String, password: String, language: String = "en"): Result<Unit> {
         return try {
             val resp = api.login(AuthLoginReq(email.trim(), password))
             val body = resp.body()
@@ -103,12 +103,17 @@ class GuardianRepository(
                 Result.success(Unit)
             } else {
                 val rawError = runCatching { resp.errorBody()?.string() }.getOrNull()
-                Result.failure(Exception(AuthErrorMessages.loginFailure(resp.code(), rawError)))
+                Result.failure(Exception(AuthErrorMessages.loginFailure(resp.code(), rawError, language)))
             }
         } catch (e: KeystoreCryptoManager.SecureStorageException) {
-            Result.failure(Exception("Secure storage unavailable (${e.message}). Login was not saved."))
+            val message = if (language == "bn") {
+                "নিরাপদ স্টোরেজ পাওয়া যাচ্ছে না (${e.message})। সাইন ইন সংরক্ষণ হয়নি।"
+            } else {
+                "Secure storage unavailable (${e.message}). Login was not saved."
+            }
+            Result.failure(Exception(message))
         } catch (ex: Exception) {
-            Result.failure(Exception(AuthErrorMessages.loginNetworkFailure(ex)))
+            Result.failure(Exception(AuthErrorMessages.loginNetworkFailure(ex, language)))
         }
     }
 
@@ -134,19 +139,23 @@ class GuardianRepository(
                 prefsRepo.setSession(body.fullName, body.email, body.accessToken, body.refreshToken, offlineOnly = false)
                 runCatching { retryPendingEmergencyContactSync() }
                 runCatching { restorePrimaryEmergencyContactFromRemote() }
-                Result.success("Account created and signed in safely.")
+                Result.success(
+                    if (language == "bn") "অ্যাকাউন্ট তৈরি হয়েছে এবং নিরাপদে সাইন ইন হয়েছে।"
+                    else "Account created and signed in safely."
+                )
             } else {
                 val rawError = runCatching { resp.errorBody()?.string() }.getOrNull()
-                Result.failure(Exception(AuthErrorMessages.registrationFailure(resp.code(), rawError)))
+                Result.failure(Exception(AuthErrorMessages.registrationFailure(resp.code(), rawError, language)))
             }
         } catch (e: KeystoreCryptoManager.SecureStorageException) {
-            Result.failure(
-                Exception(
-                    "Your account may have been created, but secure storage is unavailable (${e.message}). Sign in again once storage is available."
-                )
-            )
+            val message = if (language == "bn") {
+                "আপনার অ্যাকাউন্ট তৈরি হয়ে থাকতে পারে, তবে নিরাপদ স্টোরেজ পাওয়া যাচ্ছে না (${e.message})। স্টোরেজ ঠিক হলে আবার সাইন ইন করুন।"
+            } else {
+                "Your account may have been created, but secure storage is unavailable (${e.message}). Sign in again once storage is available."
+            }
+            Result.failure(Exception(message))
         } catch (ex: Exception) {
-            Result.failure(Exception(AuthErrorMessages.registrationNetworkFailure(ex)))
+            Result.failure(Exception(AuthErrorMessages.registrationNetworkFailure(ex, language)))
         }
     }
 

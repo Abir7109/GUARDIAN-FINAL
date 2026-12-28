@@ -580,3 +580,41 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `v1.2.*` through `v1.6.7` website APK paths 301-redirect to it.
 - Unit coverage: backend 56 tests; Android 77 tests plus signed release
   assembly.
+
+## 1.6.9 — reliable login and hardened auth sessions
+
+- Android login/registration screen rebuilt for reliability and compatibility
+  on Android 7.0+:
+  - Saveable form state across rotation/process recreation; keyboard-safe
+    `imePadding` scrolling; proper email/phone/password keyboard types, IME
+    Next/Done actions, and focus movement between fields.
+  - Inline validation for full name, optional phone, email, password, and a
+    new confirm-password field during registration; errors clear as the user
+    edits; validation strings are bilingual.
+  - Show/hide password toggles, dismissible error banner, explicit login vs
+    create-account tabs, honest password-help dialog, and an explicit
+    confirmation dialog before entering Offline-First Mode.
+  - English/Bangla switch on the auth screen itself; auth failures now render
+    in Bangla when the app language is Bangla.
+- Auth/session hardening:
+  - `AuthErrorMessages.kt` parses FastAPI error bodies and distinguishes 401
+    bad credentials, 403 blocks, 422 validation, 429 throttling, and 5xx/network
+    outages instead of treating every failure as a wrong password.
+  - Failed registration no longer creates an implicit offline workspace;
+    users see the actual server/network error and can retry or choose Offline
+    Mode explicitly.
+  - Token refresh signs the user out only on explicit 401/403 refresh rejection,
+    preserving sessions through transient network/5xx/429 failures.
+  - Backend email lookups/duplicate checks use case-insensitive `lower(email)`
+    and Neon database config has separate pooled runtime and direct migration
+    URLs (`DATABASE_URL_UNPOOLED`), `pool_pre_ping`, a 300s recycle, and a 10s
+    connect timeout.
+- Migration `023_seed_app_release_169` activates `1.6.9` with
+  `min_supported_version_code = 18` (force update from 1.6.8 and older) and
+  `push_pending = true`.
+- Release APK: version code 18 / `1.6.9`, 51,807,633 bytes, SHA-256
+  `4dc2fc4c3002ebd081b5ebfb00ee43ec60a36c429f4e5d309070fd1338969341`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.9.apk`; older
+  `v1.2.*` through `v1.6.8` website APK paths 301-redirect to it.
+- Unit coverage: backend 58 tests; Android 81 tests plus signed release
+  assembly.
