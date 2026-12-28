@@ -50,6 +50,7 @@ class GuardianApplication : Application() {
         runCatching {
             val reset = runBlocking { preferencesRepository.applyDatabaseMigrationReset() }
             if (reset) GuardPushTokenRegistrar.clearLocalState(this)
+            runBlocking { preferencesRepository.repairLegacyLocationConsentSync() }
         }.onFailure {
             Log.w(TAG, "Unable to apply database migration session reset", it)
         }

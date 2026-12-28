@@ -50,6 +50,21 @@ data class UserSessionPrefs(
             consentLocationOwner.equals(email.trim(), ignoreCase = true)
 }
 
+internal fun shouldInvalidateLocationConsentSync(
+    isLoggedIn: Boolean,
+    consentLocation: Boolean,
+    consentLocationOwner: String,
+    email: String,
+    consentLocationSynced: Boolean,
+): Boolean {
+    val normalizedEmail = email.trim()
+    return isLoggedIn &&
+        consentLocation &&
+        consentLocationSynced &&
+        normalizedEmail.isNotBlank() &&
+        consentLocationOwner.trim().equals(normalizedEmail, ignoreCase = true)
+}
+
 class UserPreferencesRepository(private val context: Context) {
     private object Keys {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
@@ -57,6 +72,7 @@ class UserPreferencesRepository(private val context: Context) {
         val OFFLINE_ONLY = booleanPreferencesKey("offline_mode_only")
         val DB_MIGRATION_RELOGIN_HANDLED = booleanPreferencesKey("db_migration_relogin_handled")
         val DB_MIGRATION_RELOGIN_REQUIRED = booleanPreferencesKey("db_migration_relogin_required")
+        val CONSENT_SYNC_REPAIR_V1 = booleanPreferencesKey("consent_sync_repair_v1")
         val LANGUAGE = stringPreferencesKey("language")
         val FULL_NAME = stringPreferencesKey("full_name")
         val EMAIL = stringPreferencesKey("email")
@@ -164,6 +180,26 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun resetSessionForDatabaseMigration(): Boolean =
         clearSessionForMigration(markHandled = false)
 
+    suspend fun repairLegacyLocationConsentSync(): Boolean {
+        var invalidated = false
+        context.dataStore.edit { p ->
+            if (p[Keys.CONSENT_SYNC_REPAIR_V1] == true) return@edit
+            p[Keys.CONSENT_SYNC_REPAIR_V1] = true
+            if (shouldInvalidateLocationConsentSync(
+                    isLoggedIn = p[Keys.IS_LOGGED_IN] == true,
+                    consentLocation = p[Keys.CONSENT_LOCATION] == true,
+                    consentLocationOwner = p[Keys.CONSENT_LOCATION_OWNER].orEmpty(),
+                    email = p[Keys.EMAIL].orEmpty(),
+                    consentLocationSynced = p[Keys.CONSENT_LOCATION_SYNCED] ?: true,
+                )
+            ) {
+                p[Keys.CONSENT_LOCATION_SYNCED] = false
+                invalidated = true
+            }
+        }
+        return invalidated
+    }
+
     private suspend fun clearSessionForMigration(markHandled: Boolean): Boolean {
         var hadSession = false
         context.dataStore.edit { p ->
@@ -179,6 +215,9 @@ class UserPreferencesRepository(private val context: Context) {
                 p[Keys.ACCESS_TOKEN] = ""
                 p[Keys.REFRESH_TOKEN] = ""
                 p[Keys.DB_MIGRATION_RELOGIN_REQUIRED] = true
+                p[Keys.CONSENT_LOCATION] = false
+                p[Keys.CONSENT_LOCATION_OWNER] = ""
+                p[Keys.CONSENT_LOCATION_SYNCED] = false
             }
         }
         return hadSession

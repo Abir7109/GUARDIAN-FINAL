@@ -642,3 +642,23 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `v1.2.*` through `v1.6.9` website APK paths 301-redirect to it.
 - Unit coverage: backend 58 tests; Android 83 tests plus signed release
   assembly.
+
+## 1.6.11 — live-map location-consent sync hotfix
+
+- Required hotfix for devices that upgraded to 1.6.10:
+  - Clears location-sharing consent during a forced database-migration reset so
+    the next explicit consent is synced to the new account.
+  - On first launch after the 1.6.11 upgrade, repairs devices already on 1.6.10
+    by marking stale “synced” consent pending, then re-syncing the existing local
+    consent to the user profile so armed devices report location to the admin
+    live map.
+  - Includes the 1.6.10 forced re-authentication notice and offline lockout.
+- Migration `025_seed_app_release_1611` activates `1.6.11` with
+  `min_supported_version_code = 20` (force update from 1.6.10 and older) and
+  `push_pending = true`.
+- Release APK: version code 20 / `1.6.11`, 51,807,637 bytes, SHA-256
+  `3488069b7fb4796fe26822b28c61aee4a4d2f1ced4102cfdb30758bd4398a0fc`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.11.apk`; older
+  `v1.2.*` through `v1.6.10` website APK paths 301-redirect to it.
+- Unit coverage: backend 58 tests; Android 84 tests plus signed release
+  assembly.

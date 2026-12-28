@@ -20,6 +20,7 @@ import com.example.data.local.GuardMediaQueueEntity
 import com.example.data.local.GuardMediaQueueStatus
 import com.example.data.local.GuardianDatabase
 import com.example.data.local.UserPreferencesRepository
+import com.example.data.local.shouldInvalidateLocationConsentSync
 import com.example.data.repository.GuardianRepository
 import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
@@ -1320,6 +1321,9 @@ class GuardCoreTest {
         val repo = GuardianRepository(context, db, prefsRepo)
         try {
             prefsRepo.setSession("Old User", "offline@local", "", "", offlineOnly = true)
+            prefsRepo.updatePrivacy(true, true, true)
+            prefsRepo.setLocationConsentOwner("offline@local", synced = true)
+            assertTrue(prefsRepo.prefsFlow.first().hasGuardLocationConsent)
             assertTrue(prefsRepo.resetSessionForDatabaseMigration())
             val migrated = prefsRepo.prefsFlow.first()
             assertFalse(migrated.isLoggedIn)
@@ -1327,6 +1331,10 @@ class GuardCoreTest {
             assertTrue(migrated.dbMigrationReloginRequired)
             assertTrue(migrated.onboardingDone)
             assertEquals("", migrated.accessToken)
+            assertFalse(migrated.consentLocation)
+            assertFalse(migrated.hasGuardLocationConsent)
+            assertEquals("", migrated.consentLocationOwner)
+            assertFalse(migrated.consentLocationSynced)
 
             repo.activateOfflineWorkspace("Old User")
             val stillLocked = prefsRepo.prefsFlow.first()
@@ -1341,6 +1349,55 @@ class GuardCoreTest {
             prefsRepo.signOut()
             db.close()
         }
+    }
+
+    @Test
+    fun legacyLocationConsentSyncRepairOnlyTargetsMatchingLoggedInOwner() {
+        assertTrue(
+            shouldInvalidateLocationConsentSync(
+                isLoggedIn = true,
+                consentLocation = true,
+                consentLocationOwner = "User@Example.com ",
+                email = " user@example.com",
+                consentLocationSynced = true,
+            )
+        )
+        assertFalse(
+            shouldInvalidateLocationConsentSync(
+                isLoggedIn = true,
+                consentLocation = true,
+                consentLocationOwner = "user@example.com",
+                email = "user@example.com",
+                consentLocationSynced = false,
+            )
+        )
+        assertFalse(
+            shouldInvalidateLocationConsentSync(
+                isLoggedIn = true,
+                consentLocation = true,
+                consentLocationOwner = "other@example.com",
+                email = "user@example.com",
+                consentLocationSynced = true,
+            )
+        )
+        assertFalse(
+            shouldInvalidateLocationConsentSync(
+                isLoggedIn = false,
+                consentLocation = true,
+                consentLocationOwner = "user@example.com",
+                email = "user@example.com",
+                consentLocationSynced = true,
+            )
+        )
+        assertFalse(
+            shouldInvalidateLocationConsentSync(
+                isLoggedIn = true,
+                consentLocation = false,
+                consentLocationOwner = "user@example.com",
+                email = "user@example.com",
+                consentLocationSynced = true,
+            )
+        )
     }
 
     @Test
