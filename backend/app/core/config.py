@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     app_name: str = "Guardian AI API"
     app_env: str = "development"
     database_url: str = "sqlite:///./backend/guardian_ai.db"
+    database_url_unpooled: str = ""
     redis_url: str = "redis://localhost:6379/0"
 
     jwt_secret: str = DEFAULT_JWT_SECRET
@@ -111,15 +112,19 @@ class Settings(BaseSettings):
     fcm_project_id: str = ""
     fcm_service_account_json: str = ""
 
-    @field_validator("database_url")
+    @field_validator("database_url", "database_url_unpooled")
     @classmethod
     def _normalize_database_url(cls, value: str) -> str:
-        """Accept Render/Heroku-style PostgreSQL URLs with the psycopg driver."""
+        """Accept Render/Heroku/Neon-style PostgreSQL URLs with the psycopg driver."""
         if value.startswith("postgres://"):
             return "postgresql+psycopg://" + value[len("postgres://") :]
         if value.startswith("postgresql://"):
             return "postgresql+psycopg://" + value[len("postgresql://") :]
         return value
+
+    @property
+    def migration_database_url(self) -> str:
+        return self.database_url_unpooled or self.database_url
 
     @property
     def is_production(self) -> bool:

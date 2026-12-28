@@ -54,7 +54,7 @@ private class TokenRefreshAuthenticator(private val context: Context) : Authenti
         }.getOrNull()
 
         if (refreshed == null) {
-            if (response.code == 401 || response.code == 403) {
+            if (shouldSignOutAfterRefreshFailure(refreshCode)) {
                 runBlocking { prefs.signOut() }
                 GuardActivityReporter.clear(context)
                 if (refreshCode == 403) {

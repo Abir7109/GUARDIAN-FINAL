@@ -603,7 +603,8 @@ fun AuthScreen(
                         }
                     }
                 },
-                enabled = !isBusy && acceptedLegal && email.isNotBlank() && password.length >= 6,
+                enabled = !isBusy && acceptedLegal && email.isNotBlank() &&
+                    (if (isRegisterMode) password.length >= 8 else password.isNotBlank()),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 54.dp)

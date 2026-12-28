@@ -253,7 +253,7 @@ class GuardianViewModel(application: Application) : AndroidViewModel(application
     fun register(name: String, email: String, password: String, phone: String?, lang: String) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repo.registerRemoteOrOffline(name, email, password, phone, lang)
+            val res = repo.registerRemote(name, email, password, phone, lang)
             _isBusy.value = false
             res.onSuccess {
                 GuardTelemetryWorker.enqueue(getApplication())

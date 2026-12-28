@@ -14,14 +14,21 @@ class Base(DeclarativeBase):
 
 def _make_engine():
     settings = get_settings()
+    is_sqlite = settings.database_url.startswith("sqlite")
     connect_args = {}
-    if settings.database_url.startswith("sqlite"):
+    engine_options = {"pool_pre_ping": True, "future": True}
+    if is_sqlite:
         connect_args = {"check_same_thread": False, "timeout": 30}
+    else:
+        # Neon free computes scale to zero after 5 minutes idle. Recycle pooled
+        # connections before that window and fail fast on unreachable DBs so
+        # Render health checks surface database outages instead of hanging.
+        connect_args = {"connect_timeout": 10}
+        engine_options["pool_recycle"] = 300
     return create_engine(
         settings.database_url,
         connect_args=connect_args,
-        pool_pre_ping=True,
-        future=True,
+        **engine_options,
     )
 
 

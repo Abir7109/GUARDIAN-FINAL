@@ -1283,6 +1283,81 @@ def test_production_config_validation():
     secure.validate_for_environment()
 
 
+def test_auth_email_case_insensitive_for_legacy_mixed_case_user(client: TestClient):
+    from app.core.security import hash_password
+    from app.models.entities import User, UserProfile
+
+    db = SessionLocal()
+    try:
+        legacy = User(
+            email="Legacy.Mixed@Example.com",
+            password_hash=hash_password("StrongPassword!2026"),
+            role="user",
+        )
+        db.add(legacy)
+        db.flush()
+        db.add(
+            UserProfile(
+                user_id=legacy.id,
+                full_name="Legacy Mixed Case",
+                preferred_language="en",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "legacy.mixed@example.com", "password": "StrongPassword!2026"},
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["email"].lower() == "legacy.mixed@example.com"
+
+    duplicate = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "LEGACY.MIXED@EXAMPLE.COM",
+            "password": "StrongPassword!2026",
+            "full_name": "Duplicate Attempt",
+        },
+    )
+    assert duplicate.status_code == 409, duplicate.text
+
+
+def test_neon_database_url_normalizes_for_psycopg():
+    from app.core.config import Settings
+
+    neon_url = (
+        "postgresql://guardian:strong-password@"
+        "ep-cool-name.ap-southeast-1.aws.neon.tech/guardian_ai"
+        "?sslmode=require&channel_binding=require"
+    )
+    settings = Settings(database_url=neon_url, _env_file=None)
+    assert settings.database_url == (
+        "postgresql+psycopg://guardian:strong-password@"
+        "ep-cool-name.ap-southeast-1.aws.neon.tech/guardian_ai"
+        "?sslmode=require&channel_binding=require"
+    )
+
+    postgres_scheme = Settings(
+        database_url=neon_url.replace("postgresql://", "postgres://", 1),
+        _env_file=None,
+    )
+    assert postgres_scheme.database_url == settings.database_url
+
+    pooled = neon_url.replace("ep-cool-name", "ep-cool-name-pooler")
+    split = Settings(
+        database_url=pooled,
+        database_url_unpooled=neon_url,
+        _env_file=None,
+    )
+    assert split.database_url.startswith("postgresql+psycopg://")
+    assert "-pooler" in split.database_url
+    assert split.migration_database_url.startswith("postgresql+psycopg://")
+    assert "-pooler" not in split.migration_database_url
+
+
 def test_llm_provider_fallback_behavior():
     from app.ai.provider import LLMRouter
     from app.core.config import Settings

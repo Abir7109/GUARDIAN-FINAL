@@ -16,6 +16,7 @@ import com.example.data.local.UserPreferencesRepository
 import com.example.data.local.UserSessionPrefs
 import com.example.data.remote.ActionPlanReq
 import com.example.data.remote.AiChatReq
+import com.example.data.remote.AuthErrorMessages
 import com.example.data.remote.AuthLoginReq
 import com.example.data.remote.AuthRegisterReq
 import com.example.data.remote.EmergencyContactUpsertReq
@@ -93,32 +94,25 @@ class GuardianRepository(
     suspend fun loginRemoteOrError(email: String, password: String): Result<Unit> {
         return try {
             val resp = api.login(AuthLoginReq(email.trim(), password))
-            if (resp.isSuccessful && resp.body() != null) {
-                val b = resp.body()!!
-                prefsRepo.setSession(b.fullName, b.email, b.accessToken, b.refreshToken, offlineOnly = false)
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                prefsRepo.setSession(body.fullName, body.email, body.accessToken, body.refreshToken, offlineOnly = false)
                 GuardNotificationHelper.clearBlockedNotification(context)
                 runCatching { retryPendingEmergencyContactSync() }
                 runCatching { restorePrimaryEmergencyContactFromRemote() }
                 Result.success(Unit)
             } else {
-                val detail = runCatching {
-                    JSONObject(resp.errorBody()?.string().orEmpty()).optString("detail")
-                }.getOrDefault("")
-                val message = if (resp.code() == 403 && detail.isNotBlank()) {
-                    detail
-                } else {
-                    "Server login failed (${resp.code()}) — verify credentials or continue Offline Mode."
-                }
-                Result.failure(Exception(message))
+                val rawError = runCatching { resp.errorBody()?.string() }.getOrNull()
+                Result.failure(Exception(AuthErrorMessages.loginFailure(resp.code(), rawError)))
             }
         } catch (e: KeystoreCryptoManager.SecureStorageException) {
             Result.failure(Exception("Secure storage unavailable (${e.message}). Login was not saved."))
         } catch (ex: Exception) {
-            Result.failure(Exception("Backend unreachable (${ex.message}). You can use Local Offline Mode safely."))
+            Result.failure(Exception(AuthErrorMessages.loginNetworkFailure(ex)))
         }
     }
 
-    suspend fun registerRemoteOrOffline(
+    suspend fun registerRemote(
         fullName: String,
         email: String,
         password: String,
@@ -126,20 +120,33 @@ class GuardianRepository(
         language: String,
     ): Result<String> {
         return try {
-            val resp = api.register(AuthRegisterReq(email.trim(), password, fullName.trim(), phone, language))
-            if (resp.isSuccessful && resp.body() != null) {
-                val b = resp.body()!!
-                prefsRepo.setSession(b.fullName, b.email, b.accessToken, b.refreshToken, offlineOnly = false)
+            val resp = api.register(
+                AuthRegisterReq(
+                    email = email.trim(),
+                    password = password,
+                    fullName = fullName.trim().ifBlank { "Guardian User" },
+                    phone = phone?.trim()?.takeIf { it.isNotBlank() },
+                    preferredLanguage = language,
+                )
+            )
+            val body = resp.body()
+            if (resp.isSuccessful && body != null) {
+                prefsRepo.setSession(body.fullName, body.email, body.accessToken, body.refreshToken, offlineOnly = false)
                 runCatching { retryPendingEmergencyContactSync() }
                 runCatching { restorePrimaryEmergencyContactFromRemote() }
-                Result.success("Registered with backend")
+                Result.success("Account created and signed in safely.")
             } else {
-                Result.failure(Exception("Registration error (${resp.code()})"))
+                val rawError = runCatching { resp.errorBody()?.string() }.getOrNull()
+                Result.failure(Exception(AuthErrorMessages.registrationFailure(resp.code(), rawError)))
             }
-        } catch (_: Exception) {
-            // Allow graceful local-first workspace if backend server isn't running
-            prefsRepo.setSession(fullName.ifBlank { "Guardian User" }, email, "", "", offlineOnly = true)
-            Result.success("Offline local workspace created")
+        } catch (e: KeystoreCryptoManager.SecureStorageException) {
+            Result.failure(
+                Exception(
+                    "Your account may have been created, but secure storage is unavailable (${e.message}). Sign in again once storage is available."
+                )
+            )
+        } catch (ex: Exception) {
+            Result.failure(Exception(AuthErrorMessages.registrationNetworkFailure(ex)))
         }
     }
 

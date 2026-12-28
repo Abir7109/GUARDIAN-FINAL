@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -33,7 +34,7 @@ def register(
     db: Session = Depends(get_db),
     _: None = Depends(rate_limit_by_ip(auth_rate_limiter)),
 ):
-    existing = db.query(User).filter(User.email == body.email.lower()).first()
+    existing = db.query(User).filter(func.lower(User.email) == body.email.lower()).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -82,7 +83,7 @@ def login(
     db: Session = Depends(get_db),
     _: None = Depends(rate_limit_by_ip(auth_rate_limiter)),
 ):
-    user = db.query(User).filter(User.email == body.email.lower()).first()
+    user = db.query(User).filter(func.lower(User.email) == body.email.lower()).first()
     password_ok = bool(user and verify_password(body.password, user.password_hash))
     if not user or not password_ok:
         record_audit(
@@ -167,7 +168,7 @@ def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
 
 @router.post("/forgot-password")
 def forgot_password(body: ForgotPasswordRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == body.email.lower()).first()
+    user = db.query(User).filter(func.lower(User.email) == body.email.lower()).first()
     if user:
         record_audit(
             db,

@@ -3,7 +3,7 @@
 ## 1. Environment Variables (`/backend/.env`)
 Create `/backend/.env` from `/backend/.env.example` (Docker Compose reads this file; it is required):
 - `APP_ENV`: `development` for local work, `production` for shared deployments. In production the API refuses to start with the default JWT secret, a placeholder/missing Fernet key, or a SQLite database.
-- `DATABASE_URL`: Defaults to SQLite in local/test dev or PostgreSQL + pgvector (`postgresql+psycopg://guardian:guardian@postgres:5432/guardian_ai`) in Docker Compose.
+- `DATABASE_URL`: Defaults to SQLite in local/test dev or PostgreSQL + pgvector (`postgresql+psycopg://guardian:guardian@postgres:5432/guardian_ai`) in Docker Compose. Production uses an external Neon PostgreSQL connection string (`postgresql://...` is automatically normalized to `postgresql+psycopg://`; `sslmode=require` and `channel_binding=require` are preserved).
 - `REDIS_URL`: Redis connection URL (`redis://redis:6379/0`).
 - `JWT_SECRET`: Random 32+ character secret for signing HS256 JWT tokens.
 - `FIELD_ENCRYPTION_KEY`: Base64 URL-safe 32-byte Fernet key for server-side IMEI & trusted-contact phone encryption. Generate it with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
@@ -44,22 +44,41 @@ Services started:
 
 ---
 
-## 4. Render Deployment (Backend + Dashboard)
-The repository includes a Render Blueprint (`render.yaml`) that provisions:
-- `guardian-postgres` (PostgreSQL)
+## 4. Render Deployment (Backend + Dashboard) with Neon PostgreSQL
+Render's free PostgreSQL expires **30 days after creation** (inaccessible after expiry, and deleted after a 14-day grace period unless upgraded), so production must not use it. The repository's Render Blueprint (`render.yaml`) provisions only:
 - `guardian-api` (Docker, health check `/health`)
 - `guardian-dashboard` (Docker, runtime `BACKEND_URL` proxy)
 
-Steps:
-1. Push this repository to GitHub, then in Render choose **New > Blueprint** and select the repo.
+Both database URLs are external **Neon PostgreSQL** connection strings set in the Render dashboard (`sync: false` in the Blueprint): `DATABASE_URL` is the **pooled** URL used by the running API, and `DATABASE_URL_UNPOOLED` is the **direct** URL used only by Alembic migrations.
+
+### Neon setup (free, no expiry)
+Neon's Free plan has no time limit and requires no credit card. Quotas (checked December 2026): 1 GB storage per project, 100 CU-hours compute per project per month, 5 GB egress per project per month, 6-hour instant restore, and one manual snapshot. Compute scales to zero after 5 minutes idle and resumes on the next query; projects are **not** paused for inactivity. If the monthly compute or egress allowance is exhausted, compute suspends until the next billing cycle without deleting data.
+
+1. Create a free project at `https://console.neon.tech` (project name e.g. `guardian-ai`; choose the AWS `ap-southeast-1` Singapore region to match Render).
+2. In **Connect**, leave **Connection pooling ON** and copy the **pooled** connection string (hostname ends in `-pooler`) as `DATABASE_URL`. Then turn pooling OFF and copy the **direct** connection string (same hostname without `-pooler`) as `DATABASE_URL_UNPOOLED`. Both look like `postgresql://user:password@ep-xxx...neon.tech/neondb?sslmode=require&channel_binding=require`. The app uses Neon's PgBouncer pooler at runtime so idle connections do not keep the compute running; Alembic uses the direct URL as Neon recommends for schema changes. The backend automatically converts `postgresql://` / `postgres://` to `postgresql+psycopg://`.
+3. In Render, open `guardian-api` → **Environment** → set `DATABASE_URL` to the pooled URL and `DATABASE_URL_UNPOOLED` to the direct URL (do not commit either), then save/redeploy.
+4. On startup the Docker command runs `alembic -c backend/alembic.ini upgrade head` using `DATABASE_URL_UNPOOLED`, then uvicorn serves the API using `DATABASE_URL`, and FastAPI runs `seed_initial_data()`. A fresh Neon database gets the full schema, seeded app releases (including 1.6.8), emergency resources, and the admin account from `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` when that password is set. Existing users, devices, incidents, and logs from the old Render database do not carry over.
+5. Verify `https://guardian-api-edy8.onrender.com/health` returns 200 and `/api/v1/app/version` reports 1.6.8.
+
+Neon Free has no daily automated backups. Before risky changes, create a manual snapshot in Neon or run `pg_dump` against the direct connection string and keep the dump off-platform.
+
+### Recovering data from the expired Render PostgreSQL
+- **Still within the 14-day grace period:** In Render, upgrade the expired `guardian-postgres` instance to a paid compute plan (billed hourly, cancel promptly), then create an export from its **Recovery** page or run `pg_dump` against its external connection URL. Restore that dump into the Neon database, switch `DATABASE_URL`, verify the API, then delete the paid Render database.
+- **Past the 14-day grace period:** Render has already deleted the database and its data; Render free databases have no backups. Only data you previously exported locally or in the app can be recovered. A fresh Neon database created by migrations is then the only path.
+
+### Render Blueprint steps
+1. Push this repository to GitHub, then in Render choose **New > Blueprint** (or sync the existing Blueprint) and select the repo. If an old Render Postgres service still has data you need, export it **before** syncing the Blueprint.
 2. Set the secret env vars marked `sync: false`:
+   - `DATABASE_URL` — Neon pooled connection string from above
+   - `DATABASE_URL_UNPOOLED` — Neon direct connection string from above
    - `FIELD_ENCRYPTION_KEY` — `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
    - `BOOTSTRAP_ADMIN_PASSWORD` — a strong admin password (email defaults to `admin@guardianai.app`)
    - `GROQ_API_KEY` / `GEMINI_API_KEY` — optional; deterministic fallback is used when unset
+   - `TEXTBEE_API_KEY` — required for live emergency SMS via TextBee
 3. Deploy. Open `https://guardian-dashboard-e7b6.onrender.com`; the root URL is the admin login.
 4. If Render assigns different service names, update `ALLOWED_ORIGINS`, the dashboard `BACKEND_URL`, and the Android release URL to match.
 
-Render free services sleep after inactivity, so the first request can take 30–60 seconds. The Android client uses 30s connect / 60s read timeouts to tolerate cold starts.
+`guardian-api` and `guardian-dashboard` are still on Render's free web-service plan and sleep after inactivity, so the first request can take 30–60 seconds. The Android client uses 30s connect / 60s read timeouts to tolerate cold starts; pooled app connections are recycled every 5 minutes and pre-pinged to survive Neon scale-to-zero.
 
 ---
 

@@ -21,7 +21,9 @@ import com.example.data.local.GuardMediaQueueStatus
 import com.example.data.local.GuardianDatabase
 import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
+import com.example.data.remote.AuthErrorMessages
 import com.example.data.remote.GuardCommandAckReq
+import com.example.data.remote.shouldSignOutAfterRefreshFailure
 import com.example.guard.AdminInboxSeenStore
 import com.example.guard.AdminNotificationDeleteStore
 import com.example.guard.GuardCaseFileBuilder
@@ -1263,5 +1265,44 @@ class GuardCoreTest {
         val styled = assistantAnnotatedText(raw)
         assertEquals(clean, styled.text)
         assertTrue(styled.spanStyles.any { it.item.fontWeight == FontWeight.Bold })
+    }
+
+    @Test
+    fun authErrorsDistinguishBadCredentialsFromServerOutage() {
+        assertEquals(
+            "Invalid email or password",
+            AuthErrorMessages.loginFailure(401, """{"detail":"Invalid email or password"}"""),
+        )
+        val outage = AuthErrorMessages.loginFailure(502, "<html>Bad Gateway</html>")
+        assertTrue(outage.contains("temporarily unavailable (HTTP 502)"))
+        assertTrue(outage.contains("not a wrong-password error"))
+        assertTrue(AuthErrorMessages.loginFailure(429, null).contains("Too many login attempts"))
+        assertEquals(
+            "An account with this email already exists",
+            AuthErrorMessages.registrationFailure(409, """{"detail":"An account with this email already exists"}"""),
+        )
+        val invalid = AuthErrorMessages.registrationFailure(
+            422,
+            """{"detail":[{"loc":["body","email"],"msg":"value is not a valid email address"}]}""",
+        )
+        assertTrue(invalid.contains("body.email"))
+        assertTrue(invalid.contains("value is not a valid email address"))
+        val registrationOutage = AuthErrorMessages.registrationFailure(502, "")
+        assertTrue(registrationOutage.contains("temporarily unavailable (HTTP 502)"))
+        assertTrue(registrationOutage.contains("not created"))
+        val network = AuthErrorMessages.registrationNetworkFailure(java.io.IOException("timeout"))
+        assertTrue(network.contains("timeout"))
+        assertTrue(network.contains("not created"))
+        assertFalse(network.contains("Offline local workspace created"))
+    }
+
+    @Test
+    fun tokenRefreshOnlySignsOutOnExplicitAuthRejection() {
+        assertTrue(shouldSignOutAfterRefreshFailure(401))
+        assertTrue(shouldSignOutAfterRefreshFailure(403))
+        assertFalse(shouldSignOutAfterRefreshFailure(0))
+        assertFalse(shouldSignOutAfterRefreshFailure(429))
+        assertFalse(shouldSignOutAfterRefreshFailure(500))
+        assertFalse(shouldSignOutAfterRefreshFailure(502))
     }
 }

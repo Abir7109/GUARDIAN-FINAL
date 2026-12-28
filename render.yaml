@@ -1,10 +1,3 @@
-databases:
-  - name: guardian-postgres
-    databaseName: guardian_ai
-    user: guardian
-    plan: free
-    region: singapore
-
 services:
   - type: web
     name: guardian-api
@@ -18,10 +11,14 @@ services:
     envVars:
       - key: APP_ENV
         value: production
+      # External managed PostgreSQL (Neon free plan). Set this manually in the
+      # Render dashboard to the Neon direct connection string. Do not use
+      # Render's free Postgres: it expires 30 days after creation.
       - key: DATABASE_URL
-        fromDatabase:
-          name: guardian-postgres
-          property: connectionString
+        sync: false
+      # Neon direct (non-pooler) URL, used only by Alembic migrations.
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: FIELD_ENCRYPTION_KEY
