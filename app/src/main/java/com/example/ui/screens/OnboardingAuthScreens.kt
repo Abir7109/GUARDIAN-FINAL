@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
@@ -573,6 +574,53 @@ private fun AuthMessageBanner(
 }
 
 @Composable
+private fun AuthMigrationNotice(bn: Boolean) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("auth_migration_notice"),
+        shape = RoundedCornerShape(22.dp),
+        color = ButterYellowSoft,
+        border = BorderStroke(1.dp, ButterYellow.copy(alpha = 0.85f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = SoftCharcoal,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = if (bn) "ডেটাবেস মাইগ্রেট হয়েছে" else "Database migrated",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                )
+                Text(
+                    text = if (bn) {
+                        "নিরাপত্তার স্বার্থে পুরোনো সেশন বাতিল করা হয়েছে। আবার সাইন ইন করুন, অথবা পুরোনো অ্যাকাউন্ট না থাকলে নতুন অ্যাকাউন্ট তৈরি করুন।"
+                    } else {
+                        "Old sessions were cleared for security after the database move. Sign in again, or create a new account if your old account is not available."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AuthModeTab(
     text: String,
     selected: Boolean,
@@ -630,6 +678,7 @@ fun AuthScreen(
     onLogin: (String, String) -> Unit,
     onRegister: (String, String, String, String?, String) -> Unit,
     onOfflineWorkspace: (String) -> Unit,
+    migrationReloginRequired: Boolean = false,
 ) {
     val bn = language == "bn"
     fun t(en: String, bnText: String): String = if (bn) bnText else en
@@ -815,6 +864,10 @@ fun AuthScreen(
                             color = TextSecondary,
                         )
                     }
+                }
+
+                if (migrationReloginRequired) {
+                    AuthMigrationNotice(bn)
                 }
 
                 Surface(
@@ -1189,59 +1242,61 @@ fun AuthScreen(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        if (!acceptedLegal) {
-                            legalError = true
-                            return@OutlinedButton
-                        }
-                        focusManager.clearFocus()
-                        showOfflineConfirm = true
-                    },
-                    enabled = !isBusy,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 54.dp)
-                        .testTag("offline_workspace_button"),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.2.dp, SoftCharcoal.copy(alpha = 0.35f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = ButterYellowSoft,
-                        contentColor = SoftCharcoal,
-                        disabledContainerColor = ButterYellowSoft.copy(alpha = 0.5f),
-                        disabledContentColor = SoftCharcoal.copy(alpha = 0.6f),
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudOff,
-                        contentDescription = null,
-                        tint = SoftCharcoal,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
+                if (!migrationReloginRequired) {
+                    OutlinedButton(
+                        onClick = {
+                            if (!acceptedLegal) {
+                                legalError = true
+                                return@OutlinedButton
+                            }
+                            focusManager.clearFocus()
+                            showOfflineConfirm = true
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .testTag("offline_workspace_button"),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.2.dp, SoftCharcoal.copy(alpha = 0.35f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = ButterYellowSoft,
+                            contentColor = SoftCharcoal,
+                            disabledContainerColor = ButterYellowSoft.copy(alpha = 0.5f),
+                            disabledContentColor = SoftCharcoal.copy(alpha = 0.6f),
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudOff,
+                            contentDescription = null,
+                            tint = SoftCharcoal,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = t(
+                                "Continue in Offline-First Mode",
+                                "অফলাইন-ফার্স্ট মোডে চালিয়ে যান",
+                            ),
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.labelLarge,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                     Text(
                         text = t(
-                            "Continue in Offline-First Mode",
-                            "অফলাইন-ফার্স্ট মোডে চালিয়ে যান",
+                            "Works without internet. Cloud sync and admin alerts stay paused until you sign in.",
+                            "ইন্টারনেট ছাড়াই কাজ করে। সাইন ইন না করা পর্যন্ত ক্লাউড সিঙ্ক ও অ্যাডমিন অ্যালার্ট বন্ধ থাকবে।",
                         ),
-                        modifier = Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
                         textAlign = TextAlign.Center,
                     )
+                    Spacer(Modifier.height(6.dp))
                 }
-                Text(
-                    text = t(
-                        "Works without internet. Cloud sync and admin alerts stay paused until you sign in.",
-                        "ইন্টারনেট ছাড়াই কাজ করে। সাইন ইন না করা পর্যন্ত ক্লাউড সিঙ্ক ও অ্যাডমিন অ্যালার্ট বন্ধ থাকবে।",
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(Modifier.height(6.dp))
             }
         }
 

@@ -335,6 +335,7 @@ fun GuardianAppRoot(
             onLogin = { e, p -> viewModel.login(e, p) },
             onRegister = { n, e, p, ph, l -> viewModel.register(n, e, p, ph, l) },
             onOfflineWorkspace = { name -> viewModel.enterOfflineMode(name) },
+            migrationReloginRequired = state.prefs.dbMigrationReloginRequired,
         )
         return
     }

@@ -75,6 +75,14 @@ object GuardPushTokenRegistrar {
         }
     }
 
+    fun clearLocalState(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .apply()
+    }
+
     suspend fun unregister(context: Context) {
         runCatching {
             val prefs = UserPreferencesRepository(context).prefsFlow.first()

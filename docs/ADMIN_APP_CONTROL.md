@@ -618,3 +618,27 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `v1.2.*` through `v1.6.8` website APK paths 301-redirect to it.
 - Unit coverage: backend 58 tests; Android 81 tests plus signed release
   assembly.
+
+## 1.6.10 — database-migration forced re-authentication
+
+- Required security update for every installed Android device:
+  - Force update from all older release codes (`min_supported_version_code = 19`,
+    so 1.6.9 and older are blocked until updated).
+  - On first launch after the update, any old local session or offline workspace
+    is cleared and the user must sign in again online; offline mode is hidden
+    and blocked while migration re-authentication is pending.
+  - Auth screen shows a persistent bilingual notice: “Database migrated” /
+    “ডেটাবেস মাইগ্রেট হয়েছে” explaining that old sessions were cleared and that
+    users should sign in again or create a new account.
+  - Successful login or registration clears the migration notice and registers
+    the device/FCM token against the new Neon database; local FCM registration
+    cache is cleared during the reset so tokens are published again.
+- Migration `024_seed_app_release_1610` activates `1.6.10` with
+  `min_supported_version_code = 19` (force update from 1.6.9 and older) and
+  `push_pending = true`.
+- Release APK: version code 19 / `1.6.10`, 51,807,637 bytes, SHA-256
+  `3933df29963ddeb312414a7f6e50dfd89296251589b8bf406c7a20d87da68c10`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.10.apk`; older
+  `v1.2.*` through `v1.6.9` website APK paths 301-redirect to it.
+- Unit coverage: backend 58 tests; Android 83 tests plus signed release
+  assembly.

@@ -160,6 +160,7 @@ class GuardianRepository(
     }
 
     suspend fun activateOfflineWorkspace(name: String) {
+        if (prefsFlow.first().dbMigrationReloginRequired) return
         prefsRepo.setSession(name.ifBlank { "Guardian User" }, "offline@local", "", "", offlineOnly = true)
     }
 

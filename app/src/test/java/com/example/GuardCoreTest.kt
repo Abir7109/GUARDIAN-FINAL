@@ -19,6 +19,8 @@ import com.example.data.local.GuardEventEntity
 import com.example.data.local.GuardMediaQueueEntity
 import com.example.data.local.GuardMediaQueueStatus
 import com.example.data.local.GuardianDatabase
+import com.example.data.local.UserPreferencesRepository
+import com.example.data.repository.GuardianRepository
 import com.example.data.local.IncidentEntity
 import com.example.data.local.IncidentEventEntity
 import com.example.data.remote.AuthErrorMessages
@@ -1306,6 +1308,39 @@ class GuardCoreTest {
         assertFalse(shouldSignOutAfterRefreshFailure(429))
         assertFalse(shouldSignOutAfterRefreshFailure(500))
         assertFalse(shouldSignOutAfterRefreshFailure(502))
+    }
+
+    @Test
+    fun databaseMigrationResetClearsStaleSessionAndBlocksOfflineBypass() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsRepo = UserPreferencesRepository(context)
+        val db = Room.inMemoryDatabaseBuilder(context, GuardianDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val repo = GuardianRepository(context, db, prefsRepo)
+        try {
+            prefsRepo.setSession("Old User", "offline@local", "", "", offlineOnly = true)
+            assertTrue(prefsRepo.resetSessionForDatabaseMigration())
+            val migrated = prefsRepo.prefsFlow.first()
+            assertFalse(migrated.isLoggedIn)
+            assertFalse(migrated.offlineModeOnly)
+            assertTrue(migrated.dbMigrationReloginRequired)
+            assertTrue(migrated.onboardingDone)
+            assertEquals("", migrated.accessToken)
+
+            repo.activateOfflineWorkspace("Old User")
+            val stillLocked = prefsRepo.prefsFlow.first()
+            assertFalse(stillLocked.isLoggedIn)
+            assertTrue(stillLocked.dbMigrationReloginRequired)
+
+            prefsRepo.setSession("New User", "new@example.com", "", "", offlineOnly = false)
+            val reauthenticated = prefsRepo.prefsFlow.first()
+            assertTrue(reauthenticated.isLoggedIn)
+            assertFalse(reauthenticated.dbMigrationReloginRequired)
+        } finally {
+            prefsRepo.signOut()
+            db.close()
+        }
     }
 
     @Test

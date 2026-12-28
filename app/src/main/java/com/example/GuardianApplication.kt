@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class GuardianApplication : Application() {
     private val appScope = CoroutineScope(
@@ -46,6 +47,12 @@ class GuardianApplication : Application() {
         preferencesRepository = UserPreferencesRepository(this)
         repository = GuardianRepository(this, database, preferencesRepository)
         guardPreferencesRepository = GuardPreferencesRepository(this)
+        runCatching {
+            val reset = runBlocking { preferencesRepository.applyDatabaseMigrationReset() }
+            if (reset) GuardPushTokenRegistrar.clearLocalState(this)
+        }.onFailure {
+            Log.w(TAG, "Unable to apply database migration session reset", it)
+        }
         GuardRemoteLogger.install(this)
         runCatching { GuardNotificationRecovery.recover(this, "app_start") }
             .onFailure {

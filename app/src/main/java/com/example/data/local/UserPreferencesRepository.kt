@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
@@ -25,6 +26,7 @@ data class UserSessionPrefs(
     val onboardingDone: Boolean = false,
     val isLoggedIn: Boolean = false,
     val offlineModeOnly: Boolean = false,
+    val dbMigrationReloginRequired: Boolean = false,
     val language: String = "en", // en | bn
     val fullName: String = "Guardian User",
     val email: String = "",
@@ -53,6 +55,8 @@ class UserPreferencesRepository(private val context: Context) {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
         val OFFLINE_ONLY = booleanPreferencesKey("offline_mode_only")
+        val DB_MIGRATION_RELOGIN_HANDLED = booleanPreferencesKey("db_migration_relogin_handled")
+        val DB_MIGRATION_RELOGIN_REQUIRED = booleanPreferencesKey("db_migration_relogin_required")
         val LANGUAGE = stringPreferencesKey("language")
         val FULL_NAME = stringPreferencesKey("full_name")
         val EMAIL = stringPreferencesKey("email")
@@ -75,6 +79,7 @@ class UserPreferencesRepository(private val context: Context) {
             onboardingDone = p[Keys.ONBOARDING_DONE] ?: false,
             isLoggedIn = p[Keys.IS_LOGGED_IN] ?: false,
             offlineModeOnly = p[Keys.OFFLINE_ONLY] ?: false,
+            dbMigrationReloginRequired = p[Keys.DB_MIGRATION_RELOGIN_REQUIRED] ?: false,
             language = p[Keys.LANGUAGE] ?: "en",
             fullName = p[Keys.FULL_NAME] ?: "Guardian User",
             email = p[Keys.EMAIL] ?: "",
@@ -113,6 +118,7 @@ class UserPreferencesRepository(private val context: Context) {
             it[Keys.ONBOARDING_DONE] = true
             it[Keys.IS_LOGGED_IN] = true
             it[Keys.OFFLINE_ONLY] = offlineOnly
+            if (!offlineOnly) it[Keys.DB_MIGRATION_RELOGIN_REQUIRED] = false
             it[Keys.FULL_NAME] = fullName
             it[Keys.EMAIL] = email
             it[Keys.ACCESS_TOKEN] = encryptedAccess
@@ -147,6 +153,35 @@ class UserPreferencesRepository(private val context: Context) {
                 p[key] = encrypted
             }
         }
+    }
+
+    suspend fun applyDatabaseMigrationReset(): Boolean {
+        val snapshot = context.dataStore.data.first()
+        if (snapshot[Keys.DB_MIGRATION_RELOGIN_HANDLED] == true) return false
+        return clearSessionForMigration(markHandled = true)
+    }
+
+    suspend fun resetSessionForDatabaseMigration(): Boolean =
+        clearSessionForMigration(markHandled = false)
+
+    private suspend fun clearSessionForMigration(markHandled: Boolean): Boolean {
+        var hadSession = false
+        context.dataStore.edit { p ->
+            hadSession = p[Keys.IS_LOGGED_IN] == true ||
+                p[Keys.OFFLINE_ONLY] == true ||
+                !p[Keys.ACCESS_TOKEN].isNullOrBlank() ||
+                !p[Keys.REFRESH_TOKEN].isNullOrBlank() ||
+                !p[Keys.EMAIL].isNullOrBlank()
+            if (markHandled) p[Keys.DB_MIGRATION_RELOGIN_HANDLED] = true
+            if (hadSession) {
+                p[Keys.IS_LOGGED_IN] = false
+                p[Keys.OFFLINE_ONLY] = false
+                p[Keys.ACCESS_TOKEN] = ""
+                p[Keys.REFRESH_TOKEN] = ""
+                p[Keys.DB_MIGRATION_RELOGIN_REQUIRED] = true
+            }
+        }
+        return hadSession
     }
 
     suspend fun setLanguage(lang: String) {
@@ -193,8 +228,10 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun signOut() {
         context.dataStore.edit {
             it[Keys.IS_LOGGED_IN] = false
+            it[Keys.OFFLINE_ONLY] = false
             it[Keys.ACCESS_TOKEN] = ""
             it[Keys.REFRESH_TOKEN] = ""
+            it[Keys.DB_MIGRATION_RELOGIN_REQUIRED] = false
         }
     }
 }
