@@ -38,6 +38,7 @@ object GuardEventLogger {
         const val DEVICE_ADMIN = "guard_device_admin"
         const val TEST_SIREN = "guard_test_siren"
         const val POWER_MENU_DISMISSED = "guard_power_menu_dismissed"
+        const val POWER_SHIELD_BYPASSED = "guard_power_shield_bypassed"
         const val HARDWARE_BUTTON_BLOCKED = "guard_hardware_button_blocked"
         const val VOLUME_BLOCKED = "guard_volume_key_blocked"
     }

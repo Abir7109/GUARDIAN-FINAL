@@ -707,3 +707,29 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   `UNINSTALL_WATCH_STARTUP_GRACE_SECONDS`.
 - Coverage: backend 60 tests (2 new uninstall-watch tests); dashboard build and
   typecheck pass. Android remains at 84 tests and APK 1.6.11 / versionCode 20.
+
+## 1.6.12 — power-shield hardening and chat-trigger SMS safety
+
+- Required security hotfix:
+  - Power/emergency shield no longer depends on `GuardAlarmActivity` being on
+    screen; fake-shutdown gating, power-window precedence, and shade power-dialog
+    detection are hardened, with a watchdog and synchronous critical runtime
+    writes.
+  - After reboot, an active alarm/lockdown restores its notification, siren,
+    alarm UI, and location sharing; boot-time bypass emits a local
+    `POWER_SHIELD_BYPASSED` event and critical `power_shield_bypassed` telemetry
+    for the admin alert feed.
+  - Chat-triggered emergencies never send SMS to the triggering number across
+    reply, location, photo-link, GD-intake, and final-PDF flows; SMS-origin
+    triggers retain SMS behavior with trusted-contact fallback controls enforced
+    on the backend.
+- Migration `027_seed_app_release_1612` activates `1.6.12` with
+  `min_supported_version_code = 21` (force update from 1.6.11 and older) and
+  `push_pending = true`, deactivating older Android releases.
+- Release APK: version code 21 / `1.6.12`, 51,807,637 bytes, SHA-256
+  `170ef96337144ab580f49ecd52fd45fcaea3b2a01c1bf0d61bc83df44a42ad05`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.12.apk`; older
+  `v1.2.*` through `v1.6.11` website APK paths 301-redirect to it.
+- Unit coverage: backend 63 tests; Android 89 tests plus signed release assembly.
+- Known issues and platform limits for this release are tracked in
+  `docs/KNOWN_ISSUES.md`.

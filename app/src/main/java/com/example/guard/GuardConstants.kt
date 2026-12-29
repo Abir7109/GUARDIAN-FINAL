@@ -61,15 +61,34 @@ object GuardConstants {
     // still trigger. GuardSmsReceiver supplies the real originating number for
     // the location reply, and GuardTriggerManager sends a late reply when the
     // notification path wins the cooldown race.
-    val NOTIFICATION_TRIGGER_PACKAGES: Set<String> = setOf(
+    val SMS_TRIGGER_PACKAGES: Set<String> = setOf(
         "com.google.android.apps.messaging",
         "com.samsung.android.messaging",
+        "com.android.messaging",
         "com.android.mms",
         "com.coloros.mms",
         "com.oneplus.mms",
         "com.vivo.mms",
         "com.huawei.messaging",
         "com.miui.mms",
+        "com.sonyericsson.conversations",
+        "com.motorola.messaging",
+        "com.textra",
+    )
+
+    val NOTIFICATION_TRIGGER_PACKAGES: Set<String> = setOf(
+        "com.google.android.apps.messaging",
+        "com.samsung.android.messaging",
+        "com.android.messaging",
+        "com.android.mms",
+        "com.coloros.mms",
+        "com.oneplus.mms",
+        "com.vivo.mms",
+        "com.huawei.messaging",
+        "com.miui.mms",
+        "com.sonyericsson.conversations",
+        "com.motorola.messaging",
+        "com.textra",
         "com.whatsapp",
         "com.whatsapp.w4b",
         "com.facebook.orca",
@@ -102,4 +121,26 @@ enum class GuardTriggerSource(val label: String) {
     POWER("power"),
     MANUAL("manual"),
     REMOTE("remote"),
+}
+
+object GuardTriggerRouting {
+    fun isSmsNotificationPackage(packageName: String?): Boolean {
+        val normalized = packageName?.trim()?.lowercase().orEmpty()
+        return normalized in GuardConstants.SMS_TRIGGER_PACKAGES
+    }
+
+    fun isSmsOrigin(source: GuardTriggerSource, packageName: String?): Boolean = when (source) {
+        GuardTriggerSource.SMS -> true
+        GuardTriggerSource.NOTIFICATION -> isSmsNotificationPackage(packageName)
+        else -> false
+    }
+
+    fun isSmsOrigin(channel: String?, packageName: String?): Boolean {
+        val normalized = channel?.trim()?.lowercase().orEmpty()
+        return when (normalized) {
+            GuardTriggerSource.SMS.label -> true
+            GuardTriggerSource.NOTIFICATION.label -> isSmsNotificationPackage(packageName)
+            else -> false
+        }
+    }
 }

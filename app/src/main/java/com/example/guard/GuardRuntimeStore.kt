@@ -43,14 +43,14 @@ class GuardRuntimeStore(context: Context) {
             .putLong(KEY_LOCKDOWN_STARTED_AT, now)
             .putString(KEY_ACTIVE_SOURCE, source.name)
             .putString(KEY_ACTIVE_SENDER, sender.orEmpty())
-            .apply()
+            .commit()
         GuardController.setAlarmActive(true)
         GuardController.setLockdownActive(true)
     }
 
     @Synchronized
     fun setActiveIncident(incidentId: String) {
-        prefs.edit().putString(KEY_ACTIVE_INCIDENT, incidentId).apply()
+        prefs.edit().putString(KEY_ACTIVE_INCIDENT, incidentId).commit()
     }
 
     @Synchronized
@@ -58,7 +58,7 @@ class GuardRuntimeStore(context: Context) {
         prefs.edit()
             .putString(KEY_LAST_INCIDENT, incidentId)
             .putLong(KEY_LAST_INCIDENT_AT, System.currentTimeMillis())
-            .apply()
+            .commit()
     }
 
     fun recentIncidentId(nowMillis: Long = System.currentTimeMillis()): String? {
@@ -83,7 +83,7 @@ class GuardRuntimeStore(context: Context) {
             .putBoolean(KEY_LOCKDOWN_ACTIVE, false)
             .remove(KEY_ACTIVE_INCIDENT)
             .remove(KEY_LOCKDOWN_STARTED_AT)
-            .apply()
+            .commit()
         GuardController.resetAlarm()
     }
 
@@ -95,7 +95,7 @@ class GuardRuntimeStore(context: Context) {
             .remove(KEY_ACTIVE_INCIDENT)
             .remove(KEY_LOCKDOWN_STARTED_AT)
             .remove(KEY_ACTIVE_SENDER)
-            .apply()
+            .commit()
         GuardController.resetAlarm()
     }
 

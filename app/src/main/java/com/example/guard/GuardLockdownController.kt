@@ -86,6 +86,66 @@ object GuardLockdownController {
         GuardTelemetryWorker.enqueue(appContext)
     }
 
+    suspend fun restoreAfterBoot(
+        context: Context,
+        source: GuardTriggerSource,
+        sender: String?,
+        powerShieldBypassed: Boolean,
+    ) {
+        val appContext = context.applicationContext
+        val runtime = GuardRuntimeStore(appContext)
+        val incidentId = runtime.activeIncidentId
+        GuardController.setAlarmActive(true)
+        GuardController.setLockdownActive(true)
+        GuardNotificationHelper.showAlarmNotification(appContext, source, sender, null)
+        val sirenStarted = GuardServiceController.startSiren(appContext, source)
+        GuardServiceController.startLocationSharing(
+            appContext,
+            sender = "",
+            skipInitialSms = true,
+        )
+        GuardEmergencyLauncher.bringToFront(appContext)
+        GuardEventLogger.log(
+            appContext,
+            GuardEventLogger.Types.BOOT_RESTART,
+            "Alarm restored after boot",
+            actorRole = source.label,
+        )
+        GuardRemoteLogger.logInfo(
+            appContext,
+            "boot",
+            "Lockdown restored after boot",
+            mapOf(
+                "source" to source.label,
+                "siren_started" to sirenStarted.toString(),
+                "power_shield_bypassed" to powerShieldBypassed.toString(),
+            ),
+        )
+        if (powerShieldBypassed) {
+            GuardEventLogger.log(
+                appContext,
+                GuardEventLogger.Types.POWER_SHIELD_BYPASSED,
+                "Power-off shield was bypassed; active lockdown restored automatically after boot",
+                actorRole = source.label,
+            )
+            runCatching {
+                GuardTelemetryQueue(appContext).record(
+                    eventType = "power_shield_bypassed",
+                    severity = "critical",
+                    source = "power",
+                    note = "Power-off shield was bypassed; active lockdown restored automatically after boot",
+                    incidentId = incidentId,
+                    metadata = mapOf(
+                        "source" to source.label,
+                        "restored" to "true",
+                        "bypass" to "power_off_or_reboot",
+                    ),
+                )
+            }.onFailure { Log.w(TAG, "Unable to queue power-shield bypass telemetry", it) }
+            GuardTelemetryWorker.enqueue(appContext)
+        }
+    }
+
     fun release(context: Context, releasedBy: String = "owner") {
         val appContext = context.applicationContext
         runCatching { GuardRuntimeStore(appContext).clearAlarm() }

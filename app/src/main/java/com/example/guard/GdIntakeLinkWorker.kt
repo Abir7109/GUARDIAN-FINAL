@@ -53,6 +53,7 @@ class GdIntakeLinkWorker(
 
         val api = GuardianApiService.create(applicationContext)
         val bearer = "Bearer ${prefs.accessToken}"
+        val smsOrigin = GuardTriggerRouting.isSmsOrigin(trigger.channel, trigger.packageName)
         val chatAvailable = trigger.channel.equals("notification", ignoreCase = true) &&
             (trigger.hasReplyAction || trigger.packageName.isNotBlank())
         val response = runCatching {
@@ -62,7 +63,7 @@ class GdIntakeLinkWorker(
                     incidentId = serverIncidentId,
                     triggerChannel = trigger.channel,
                     triggerSenderMasked = trigger.senderMasked,
-                    triggerSenderPhone = trigger.senderPhone,
+                    triggerSenderPhone = trigger.senderPhone.takeIf { smsOrigin }.orEmpty(),
                     triggerPackage = trigger.packageName,
                     chatAvailable = chatAvailable,
                 ),
@@ -91,6 +92,7 @@ class GdIntakeLinkWorker(
         if (token.isBlank() || intakeUrl.isBlank()) return Result.success()
 
         val chatLinkPending = body.link.status in setOf("created", "awaiting_chat")
+        var chatDelivered = false
         if (chatAvailable && chatLinkPending) {
             val sent = GuardNotificationReplier.sendReply(
                 context = applicationContext,
@@ -100,6 +102,7 @@ class GdIntakeLinkWorker(
                 senderHint = trigger.senderMasked,
                 notificationKey = trigger.notificationKey,
             )
+            chatDelivered = sent
             val delivery = runCatching {
                 api.reportGdIntakeDelivery(
                     bearer,
@@ -115,10 +118,10 @@ class GdIntakeLinkWorker(
             GuardEventLogger.log(
                 applicationContext,
                 GuardEventLogger.Types.AUTO_REPLY,
-                if (sent) {
-                    "GD intake link sent through the triggering chat"
-                } else {
-                    "GD intake link chat delivery failed; SMS fallback requested"
+                when {
+                    sent -> "GD intake link sent through the triggering chat"
+                    smsOrigin -> "GD intake link chat delivery failed; SMS fallback requested"
+                    else -> "GD intake link chat delivery failed; SMS fallback suppressed for chat trigger"
                 },
             )
         }
@@ -128,7 +131,16 @@ class GdIntakeLinkWorker(
             eventType = "gd_intake_link",
             severity = "info",
             source = trigger.channel.ifBlank { "guard" },
-            note = if (chatAvailable) "GD intake link delivered via chat" else "GD intake link delivered via SMS",
+            note = when {
+                chatDelivered -> "GD intake link delivered via chat"
+                chatAvailable -> if (smsOrigin) {
+                    "GD intake link chat delivery failed; SMS fallback requested"
+                } else {
+                    "GD intake link chat delivery failed; SMS fallback suppressed"
+                }
+                smsOrigin -> "GD intake link delivered via SMS"
+                else -> "GD intake link created for trusted-contact fallback"
+            },
         )
         return Result.success()
     }

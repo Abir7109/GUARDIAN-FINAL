@@ -326,12 +326,16 @@ object GuardPowerMenuDetector {
         val pkg = packageName.lowercase()
         if (pkg in unambiguousPowerPackages) return true
         if (pkg !in systemUiPackages && pkg !in ambiguousPowerPackages) return false
-        if (isNotificationShadeLike(windowTitle, className)) return false
 
         val classLower = className.lowercase()
         val textLower = "$text $windowTitle".lowercase()
 
-        if (classMarkers.any { classLower.contains(it) }) return true
+        if (nonPowerClassMarkers.none { classLower.contains(it) } &&
+            classMarkers.any { classLower.contains(it) }
+        ) {
+            return true
+        }
+        if (isNotificationShadeLike(windowTitle, className)) return false
         if (nonPowerClassMarkers.any { classLower.contains(it) }) return false
 
         if (strongTextMarkers.any { textLower.contains(it) }) return true
@@ -341,6 +345,18 @@ object GuardPowerMenuDetector {
 
         val hasEmergency = emergencyMarkers.any { textLower.contains(it) }
         return hasEmergency && weakHits >= 1
+    }
+
+    fun looksLikeShadePowerDialog(packageName: String, text: String): Boolean {
+        val pkg = packageName.lowercase()
+        if (pkg !in systemUiPackages && pkg !in ambiguousPowerPackages) return false
+        val textLower = text.lowercase()
+        if (textLower.isBlank()) return false
+        val strongHits = strongTextMarkers.count { textLower.contains(it) }
+        if (strongHits == 0) return false
+        if (strongHits >= 2) return true
+        if (weakTextMarkers.any { textLower.contains(it) }) return true
+        return emergencyMarkers.any { textLower.contains(it) }
     }
 
     fun dismissLabels(): List<String> = dismissLabels

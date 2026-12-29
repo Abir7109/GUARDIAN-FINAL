@@ -1302,6 +1302,7 @@ async def get_emergency_brief(
         "incident_created",
         "lockdown_engaged",
         "power_menu_dismissed",
+        "power_shield_bypassed",
         "guard_trigger",
         "sim_change",
         "sim_removed",
@@ -2148,6 +2149,7 @@ def get_guard_live_map(
             "incident_created",
             "lockdown_engaged",
             "power_menu_dismissed",
+            "power_shield_bypassed",
             "guard_trigger",
         }:
             continue

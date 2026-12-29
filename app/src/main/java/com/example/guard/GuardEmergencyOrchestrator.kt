@@ -33,6 +33,11 @@ object GuardEmergencyOrchestrator {
             ?.takeIf { GuardSmsSender.isValidPhone(it) }
             ?.takeIf { !GuardSmsSender.isOwnNumber(context, it) }
         val replyContext = notificationReplyContext(source, notificationContext)
+        val triggerPackage = replyContext?.packageName?.takeIf { it.isNotBlank() }
+        val smsOrigin = GuardTriggerRouting.isSmsOrigin(source, triggerPackage)
+        val allowSmsToTriggerSender =
+            source != GuardTriggerSource.NOTIFICATION || smsOrigin
+        val smsRecipient = validSender.takeIf { allowSmsToTriggerSender }
         val triggerSenderMasked = replyContext?.sender
             ?.takeIf { it.isNotBlank() }
             ?.let { GuardSmsSender.maskSender(it) }
@@ -168,9 +173,32 @@ object GuardEmergencyOrchestrator {
             GuardEventLogger.log(
                 context,
                 GuardEventLogger.Types.CHAT_REPLY_FAILED,
-                "Triggering chat notification exposed no reply action; falling back to SMS",
+                "Triggering chat notification exposed no reply action; SMS fallback suppressed",
                 actorRole = source.label,
                 location = safeLocation,
+            )
+        }
+        if (
+            source == GuardTriggerSource.NOTIFICATION &&
+            settings.locationReplyEnabled &&
+            !autoReplySent
+        ) {
+            GuardTelemetryQueue(context).record(
+                eventType = "chat_reply_failed",
+                severity = "warning",
+                source = "notification",
+                note = if (canChatReply) {
+                    "Automatic reply to the triggering chat failed; SMS fallback suppressed"
+                } else {
+                    "Triggering chat notification exposed no reply action; SMS fallback suppressed"
+                },
+                incidentId = incidentId,
+                latitude = safeLocation?.latitude,
+                longitude = safeLocation?.longitude,
+                metadata = mapOf(
+                    "package" to triggerPackage.orEmpty(),
+                    "sms_fallback" to "suppressed",
+                ),
             )
         }
 
@@ -178,11 +206,11 @@ object GuardEmergencyOrchestrator {
         var smsAccepted = false
         val shouldSendSms = when (source) {
             GuardTriggerSource.SMS -> true
-            GuardTriggerSource.NOTIFICATION -> !autoReplySent
+            GuardTriggerSource.NOTIFICATION -> smsOrigin && !autoReplySent
             else -> true
         }
-        if (shouldSendSms && validSender != null && settings.locationReplyEnabled) {
-            val dispatch = GuardSmsDispatcher.send(context, validSender, replyText, incidentId)
+        if (shouldSendSms && smsRecipient != null && settings.locationReplyEnabled) {
+            val dispatch = GuardSmsDispatcher.send(context, smsRecipient, replyText, incidentId)
             smsSent = dispatch.sent
             smsAccepted = dispatch.accepted
             if (smsAccepted) {
@@ -190,9 +218,9 @@ object GuardEmergencyOrchestrator {
                     context,
                     GuardEventLogger.Types.LOCATION_SENT,
                     if (smsSent) {
-                        "Emergency reply sent to ${GuardSmsSender.maskSender(validSender)}"
+                        "Emergency reply sent to ${GuardSmsSender.maskSender(smsRecipient)}"
                     } else {
-                        "Emergency reply queued for retry to ${GuardSmsSender.maskSender(validSender)}"
+                        "Emergency reply queued for retry to ${GuardSmsSender.maskSender(smsRecipient)}"
                     },
                     actorRole = source.label,
                     location = safeLocation,
@@ -212,21 +240,21 @@ object GuardEmergencyOrchestrator {
                     metadata = mapOf("accepted" to smsAccepted.toString(), "sent" to smsSent.toString()),
                 )
             } else {
-                Log.w(TAG, "Emergency reply SMS failed for ${validSender.takeLast(4)}")
+                Log.w(TAG, "Emergency reply SMS failed for ${smsRecipient.takeLast(4)}")
                 GuardEventLogger.log(
                     context,
                     GuardEventLogger.Types.PERMISSION_MISSING,
-                    "Emergency reply could not be sent to ${GuardSmsSender.maskSender(validSender)}",
+                    "Emergency reply could not be sent to ${GuardSmsSender.maskSender(smsRecipient)}",
                     location = safeLocation,
                 )
             }
         }
-        if (shouldSendSms && settings.locationReplyEnabled && validSender == null) {
+        if (shouldSendSms && settings.locationReplyEnabled && smsRecipient == null) {
             Log.w(TAG, "SMS reply skipped: sender is not a valid phone number")
         }
 
-        if ((autoReplySent || smsAccepted) && validSender != null) {
-            app?.guardPreferencesRepository?.setLastTriggerSender(validSender)
+        if ((autoReplySent || smsAccepted) && smsRecipient != null) {
+            app?.guardPreferencesRepository?.setLastTriggerSender(smsRecipient)
         }
         if (!incidentId.isNullOrBlank() && triggerSavedAt > 0L) {
             val contextStore = GuardTriggerContextStore(context)
@@ -239,7 +267,7 @@ object GuardEmergencyOrchestrator {
                 GuardServiceController.requestIntruderCapture(
                     context,
                     incidentId,
-                    validSender.orEmpty(),
+                    smsRecipient.orEmpty(),
                 )
             if (!captureRequested) {
                 val contextStore = GuardTriggerContextStore(context)
@@ -259,8 +287,9 @@ object GuardEmergencyOrchestrator {
         if (!incidentId.isNullOrBlank()) {
             GuardServiceController.startLocationSharing(
                 context,
-                validSender.orEmpty(),
-                skipInitialSms = (autoReplySent || smsAccepted) && safeLocation != null,
+                smsRecipient.orEmpty(),
+                skipInitialSms = smsRecipient == null ||
+                    ((autoReplySent || smsAccepted) && safeLocation != null),
             )
         }
 

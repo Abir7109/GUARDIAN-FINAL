@@ -242,6 +242,106 @@ def _normalize_phone_or_none(value: Optional[str]) -> Optional[str]:
         return None
 
 
+SMS_ORIGIN_CHANNELS = {"sms", "mms"}
+SMS_ORIGIN_PACKAGES = {
+    "com.google.android.apps.messaging",
+    "com.samsung.android.messaging",
+    "com.android.messaging",
+    "com.android.mms",
+    "com.coloros.mms",
+    "com.oneplus.mms",
+    "com.vivo.mms",
+    "com.huawei.messaging",
+    "com.miui.mms",
+    "com.sonyericsson.conversations",
+    "com.motorola.messaging",
+    "com.textra",
+}
+
+
+def is_sms_origin(
+    trigger_channel: Optional[str],
+    trigger_package: Optional[str],
+) -> bool:
+    channel = str(trigger_channel or "").strip().lower()
+    package = str(trigger_package or "").strip().lower()
+    if channel in SMS_ORIGIN_CHANNELS:
+        return True
+    return package in SMS_ORIGIN_PACKAGES
+
+
+def _trigger_origin_allows_sms(incident: Incident) -> bool:
+    return is_sms_origin(incident.trigger_channel, incident.trigger_package)
+
+
+def _phone_matches_trigger_sender(
+    candidate_phone: Optional[str],
+    *,
+    trigger_sender_masked: Optional[str],
+    trigger_sender_phone: Optional[str],
+) -> bool:
+    candidate = _normalize_phone_or_none(candidate_phone)
+    if not candidate:
+        return False
+    sender = _normalize_phone_or_none(trigger_sender_phone)
+    if sender:
+        return candidate == sender
+    masked = str(trigger_sender_masked or "").strip()
+    if not masked or not any(mark in masked for mark in ("*", "•")):
+        return False
+    masked_digits = re.sub(r"\D", "", masked)
+    if len(masked_digits) < 4:
+        return False
+    return candidate.endswith(masked_digits[-4:])
+
+
+def _trusted_contact_recipient(
+    db: Session,
+    incident: Incident,
+    *,
+    trigger_sender_masked: Optional[str],
+    trigger_sender_phone: Optional[str],
+) -> dict[str, Any]:
+    contact = primary_emergency_contact(db, incident.user_id)
+    if contact is not None:
+        phone = _contact_phone(contact)
+        if phone and not _phone_matches_trigger_sender(
+            phone,
+            trigger_sender_masked=trigger_sender_masked,
+            trigger_sender_phone=trigger_sender_phone,
+        ):
+            return {
+                "kind": "trusted_contact",
+                "masked": contact.phone_masked,
+                "phone": phone,
+                "status": "created",
+            }
+    return {"kind": "none", "masked": None, "phone": None, "status": "created"}
+
+
+def _apply_recipient_to_link(
+    link: GdIntakeLink,
+    recipient: dict[str, Any],
+    *,
+    chat_available: bool = False,
+    update_status: bool = True,
+) -> None:
+    desired_phone = _normalize_phone_or_none(recipient.get("phone"))
+    link.recipient_kind = str(recipient["kind"])
+    link.recipient_masked = recipient.get("masked")
+    link.recipient_phone_encrypted = (
+        encrypt_sensitive(desired_phone) if desired_phone else None
+    )
+    link.channel = (
+        "chat"
+        if chat_available and str(recipient["kind"]) == "trigger_sender"
+        else "sms"
+    )
+    if update_status:
+        link.status = str(recipient.get("status") or "created")
+    link.delivery_via = None
+
+
 def _recipient_for_link(
     db: Session,
     incident: Incident,
@@ -251,24 +351,26 @@ def _recipient_for_link(
     chat_available: bool,
 ) -> dict[str, Any]:
     sender_phone = _normalize_phone_or_none(trigger_sender_phone)
-    if sender_phone or (trigger_sender_masked and chat_available):
+    if chat_available and (sender_phone or trigger_sender_masked):
         return {
             "kind": "trigger_sender",
             "masked": mask_sender(trigger_sender_masked or "") or _mask_phone(sender_phone or ""),
             "phone": sender_phone,
-            "status": "awaiting_chat" if chat_available else "created",
+            "status": "awaiting_chat",
         }
-    contact = primary_emergency_contact(db, incident.user_id)
-    if contact is not None:
-        phone = _contact_phone(contact)
-        if phone:
-            return {
-                "kind": "trusted_contact",
-                "masked": contact.phone_masked,
-                "phone": phone,
-                "status": "created",
-            }
-    return {"kind": "none", "masked": None, "phone": None, "status": "created"}
+    if sender_phone and _trigger_origin_allows_sms(incident):
+        return {
+            "kind": "trigger_sender",
+            "masked": mask_sender(trigger_sender_masked or "") or _mask_phone(sender_phone),
+            "phone": sender_phone,
+            "status": "created",
+        }
+    return _trusted_contact_recipient(
+        db,
+        incident,
+        trigger_sender_masked=trigger_sender_masked,
+        trigger_sender_phone=trigger_sender_phone,
+    )
 
 
 def _retarget_link_if_needed(
@@ -537,8 +639,66 @@ async def deliver_link_sms(
     incident = _assert_link_usable(db, link)
     kind = "final" if submission is not None else "intake"
     label = "Final GD" if kind == "final" else "GD intake"
-    target = decrypt_sensitive(link.recipient_phone_encrypted)
-    if not target and link.recipient_kind == "trigger_sender":
+    trigger_sender_phone = decrypt_sensitive(incident.trigger_sender_phone_encrypted)
+    target = _normalize_phone_or_none(decrypt_sensitive(link.recipient_phone_encrypted))
+    targets_trigger_sender = (
+        link.recipient_kind == "trigger_sender"
+        or _phone_matches_trigger_sender(
+            target,
+            trigger_sender_masked=incident.trigger_sender_masked,
+            trigger_sender_phone=trigger_sender_phone,
+        )
+    )
+    if targets_trigger_sender and not _trigger_origin_allows_sms(incident):
+        recipient = _trusted_contact_recipient(
+            db,
+            incident,
+            trigger_sender_masked=incident.trigger_sender_masked,
+            trigger_sender_phone=trigger_sender_phone,
+        )
+        if not recipient["phone"]:
+            _message_row(
+                db,
+                link,
+                kind=kind,
+                status="failed",
+                masked=link.recipient_masked,
+                provider=_provider_name(),
+                error="sms_to_trigger_sender_blocked",
+                submission_id=submission.id if submission else None,
+            )
+            record_admin_alert(
+                db,
+                category="sms",
+                severity="warning",
+                title=f"{label} SMS to trigger sender blocked",
+                message=(
+                    f"{label} report link SMS for incident {incident.id[:8]} was blocked "
+                    "because chat-triggered alerts must never fall back to an SMS to the "
+                    "triggering sender and no other trusted emergency contact is available."
+                ),
+                resource_type="gd_intake_link",
+                resource_id=link.id,
+                details={
+                    "incident_id": incident.id,
+                    "kind": kind,
+                    "error_code": "sms_to_trigger_sender_blocked",
+                },
+            )
+            db.commit()
+            return {
+                "ok": False,
+                "error": "sms_to_trigger_sender_blocked",
+                "provider": _provider_name(),
+                "suppressed": True,
+            }
+        _apply_recipient_to_link(
+            link,
+            recipient,
+            update_status=submission is None,
+        )
+        target = recipient["phone"]
+    elif not target and link.recipient_kind == "trigger_sender":
         contact = primary_emergency_contact(db, incident.user_id)
         if contact is not None:
             target = _contact_phone(contact)
@@ -704,6 +864,8 @@ async def report_chat_delivery(
     db.commit()
     fallback = await deliver_link_sms(db, link, base_url=base_url)
     fallback_ok = bool(isinstance(fallback, dict) and fallback.get("ok"))
+    fallback_error = fallback.get("error") if isinstance(fallback, dict) else None
+    suppressed = fallback_error == "sms_to_trigger_sender_blocked"
     record_admin_alert(
         db,
         category="gd",
@@ -711,14 +873,19 @@ async def report_chat_delivery(
         title="GD report chat delivery failed",
         message=(
             f"Chat delivery of the GD report link failed ({error or 'unknown error'}). "
-            + ("SMS fallback succeeded." if fallback_ok else "SMS fallback also failed.")
+            + (
+                "SMS fallback to the triggering sender was suppressed."
+                if suppressed
+                else ("SMS fallback succeeded." if fallback_ok else "SMS fallback also failed.")
+            )
         ),
         resource_type="gd_intake_link",
         resource_id=link.id,
         details={
             "error": error,
             "sms_fallback_ok": fallback_ok,
-            "sms_fallback_error": fallback.get("error") if isinstance(fallback, dict) else None,
+            "sms_fallback_error": fallback_error,
+            "sms_fallback_suppressed": suppressed,
         },
     )
     db.commit()

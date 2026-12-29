@@ -61,6 +61,7 @@ object GuardCopy {
         "guard_contacts_alerted" -> if (bn) "পরিচিতদের সতর্কতা" else "Contacts alerted"
         "guard_intruder_photos" -> if (bn) "ট্রিগার ছবি" else "Alert photos"
         "guard_power_menu_dismissed" -> if (bn) "পাওয়ার মেনু বন্ধ" else "Power menu dismissed"
+        "guard_power_shield_bypassed" -> if (bn) "পাওয়ার-অফ সুরক্ষা বাইপাস" else "Power-off shield bypassed"
         "guard_hardware_button_blocked" -> if (bn) "হার্ডওয়্যার বাটন ব্লক" else "Hardware button blocked"
         "guard_volume_key_blocked" -> if (bn) "ভলিউম কী ব্লক" else "Volume key blocked"
         else -> eventType.replace('_', ' ').replaceFirstChar { it.uppercase() }

@@ -4248,6 +4248,20 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
     )
     assert reg.status_code == 201
     user_headers = _auth_header(reg.json()["access_token"])
+    primary = client.put(
+        "/api/v1/contacts/gd-intake-primary",
+        headers=user_headers,
+        json={
+            "client_contact_id": "gd-intake-primary",
+            "name": "GD Intake Primary",
+            "relationship_label": "Family",
+            "phone": "01555000333",
+            "preferred_language": "bn",
+            "emergency_consent": True,
+            "notify_sms_consent": True,
+        },
+    )
+    assert primary.status_code == 200, primary.text
 
     incident = client.post(
         "/api/v1/incidents",
@@ -4352,7 +4366,8 @@ def test_gd_intake_public_form_finalize_and_pdf(client: TestClient):
             .all()
         )
         assert final_messages
-        assert all(str(row.recipient_masked).endswith("5678") for row in final_messages)
+        assert all(str(row.recipient_masked).endswith("0333") for row in final_messages)
+        assert all("5678" not in str(row.recipient_masked) for row in final_messages)
         assert all("8888" not in str(row.recipient_masked) for row in final_messages)
     finally:
         db.close()
@@ -5023,6 +5038,276 @@ def test_gd_masked_sender_without_phone_uses_primary_only_for_sms(client: TestCl
     assert chat_link.json()["link"]["channel"] == "chat"
     assert chat_link.json()["link"]["status"] == "awaiting_chat"
     assert calls == ["+8801555000222"]
+
+
+def test_gd_chat_trigger_never_sms_trigger_sender_even_after_chat_failure(client: TestClient):
+    from app.services.emergency_contact import ProviderResult
+
+    calls: list[str] = []
+
+    async def fake_send(phone: str, body: str) -> ProviderResult:
+        calls.append(phone)
+        return ProviderResult(sid="SHOULD_NOT_SEND_CHAT_FAILURE")
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gd-chat-no-sms@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "GD Chat No SMS",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    user_headers = _auth_header(reg.json()["access_token"])
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=user_headers,
+        json={
+            "client_incident_id": "gd-chat-no-sms-001",
+            "category": "suspected_theft",
+            "status": "active",
+            "title": "Phone stolen for chat routing check",
+            "description": "The phone was stolen while travelling in Dhaka.",
+            "device_brand": "Xiaomi",
+            "device_model": "24115RA8EG",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+    incident_id = incident.json()["id"]
+
+    with patch("app.services.gd_intake.send_plain_sms", new=fake_send):
+        link_resp = client.post(
+            "/api/v1/guard/gd-intake/links",
+            headers=user_headers,
+            json={
+                "incident_id": incident_id,
+                "trigger_channel": "notification",
+                "trigger_sender_masked": "+8801712345678",
+                "trigger_sender_phone": "01712345678",
+                "trigger_package": "com.whatsapp",
+                "chat_available": True,
+            },
+        )
+        assert link_resp.status_code == 200, link_resp.text
+        link_data = link_resp.json()["link"]
+        link_id = link_data["id"]
+        assert link_data["channel"] == "chat"
+        assert link_data["recipient_kind"] == "trigger_sender"
+        assert link_data["status"] == "awaiting_chat"
+        assert calls == []
+
+        failed = client.post(
+            f"/api/v1/guard/gd-intake/links/{link_id}/delivery",
+            headers=user_headers,
+            json={"success": False, "error": "Reply action unavailable"},
+        )
+        assert failed.status_code == 200, failed.text
+        failed_data = failed.json()
+        assert failed_data["link"]["status"] == "chat_failed"
+        assert failed_data["sms_fallback"]["ok"] is False
+        assert failed_data["sms_fallback"]["error"] == "sms_to_trigger_sender_blocked"
+        assert failed_data["sms_fallback"]["suppressed"] is True
+        assert calls == []
+
+        admin_login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+        )
+        assert admin_login.status_code == 200, admin_login.text
+        admin_headers = _auth_header(admin_login.json()["access_token"])
+        resend = client.post(
+            f"/api/v1/admin/gd-intake/links/{link_id}/resend",
+            headers=admin_headers,
+        )
+        assert resend.status_code == 200, resend.text
+        assert resend.json()["sms"]["ok"] is False
+        assert resend.json()["sms"]["error"] == "sms_to_trigger_sender_blocked"
+        assert calls == []
+
+        second_incident = client.post(
+            "/api/v1/incidents",
+            headers=user_headers,
+            json={
+                "client_incident_id": "gd-chat-no-sms-002",
+                "category": "suspected_theft",
+                "status": "active",
+                "title": "Phone stolen for fallback routing check",
+                "description": "The phone was stolen while travelling in Dhaka.",
+                "device_brand": "Xiaomi",
+                "device_model": "24115RA8EG",
+            },
+        )
+        assert second_incident.status_code == 201, second_incident.text
+        fallback_create = client.post(
+            "/api/v1/guard/gd-intake/links",
+            headers=user_headers,
+            json={
+                "incident_id": second_incident.json()["id"],
+                "trigger_channel": "notification",
+                "trigger_sender_masked": "+8801712345678",
+                "trigger_sender_phone": "01712345678",
+                "trigger_package": "org.telegram.messenger",
+                "chat_available": False,
+            },
+        )
+        assert fallback_create.status_code == 200, fallback_create.text
+        create_data = fallback_create.json()
+        assert create_data["link"]["recipient_kind"] == "none"
+        assert create_data["sms"]["ok"] is False
+        assert create_data["sms"]["error"] == "no_recipient_phone"
+        assert calls == []
+
+
+def test_gd_chat_trigger_failure_falls_back_to_trusted_contact_not_sender(client: TestClient):
+    from app.services.emergency_contact import ProviderResult
+
+    calls: list[str] = []
+
+    async def fake_send(phone: str, body: str) -> ProviderResult:
+        calls.append(phone)
+        return ProviderResult(sid=f"CHATFALLBACK{len(calls)}")
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gd-chat-safe-fallback@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "GD Chat Safe Fallback",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    user_headers = _auth_header(reg.json()["access_token"])
+    primary = client.put(
+        "/api/v1/contacts/gd-chat-safe-primary",
+        headers=user_headers,
+        json={
+            "client_contact_id": "gd-chat-safe-primary",
+            "name": "Safe Primary",
+            "relationship_label": "Family",
+            "phone": "01555000444",
+            "preferred_language": "bn",
+            "emergency_consent": True,
+            "notify_sms_consent": True,
+        },
+    )
+    assert primary.status_code == 200, primary.text
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=user_headers,
+        json={
+            "client_incident_id": "gd-chat-safe-fallback-001",
+            "category": "suspected_theft",
+            "status": "active",
+            "title": "Phone stolen for trusted fallback check",
+            "description": "The phone was stolen while travelling in Dhaka.",
+            "device_brand": "Xiaomi",
+            "device_model": "24115RA8EG",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+
+    with patch("app.services.gd_intake.send_plain_sms", new=fake_send):
+        link_resp = client.post(
+            "/api/v1/guard/gd-intake/links",
+            headers=user_headers,
+            json={
+                "incident_id": incident.json()["id"],
+                "trigger_channel": "notification",
+                "trigger_sender_masked": "+8801712345678",
+                "trigger_sender_phone": "01712345678",
+                "trigger_package": "com.whatsapp",
+                "chat_available": True,
+            },
+        )
+        assert link_resp.status_code == 200, link_resp.text
+        link_id = link_resp.json()["link"]["id"]
+        assert calls == []
+
+        failed = client.post(
+            f"/api/v1/guard/gd-intake/links/{link_id}/delivery",
+            headers=user_headers,
+            json={"success": False, "error": "Reply action unavailable"},
+        )
+        assert failed.status_code == 200, failed.text
+        data = failed.json()
+        assert data["sms_fallback"]["ok"] is True
+        assert data["link"]["recipient_kind"] == "trusted_contact"
+        assert str(data["link"]["recipient_masked"]).endswith("0444")
+        assert data["link"]["status"] == "sms_sent"
+        assert calls == ["+8801555000444"]
+
+
+def test_gd_chat_trigger_excludes_trusted_contact_matching_trigger_sender(client: TestClient):
+    from app.services.emergency_contact import ProviderResult
+
+    calls: list[str] = []
+
+    async def fake_send(phone: str, body: str) -> ProviderResult:
+        calls.append(phone)
+        return ProviderResult(sid="SHOULD_NOT_SEND_SAME_CONTACT")
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "gd-chat-same-contact@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "GD Chat Same Contact",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    user_headers = _auth_header(reg.json()["access_token"])
+    primary = client.put(
+        "/api/v1/contacts/gd-chat-same-primary",
+        headers=user_headers,
+        json={
+            "client_contact_id": "gd-chat-same-primary",
+            "name": "Same Number Primary",
+            "relationship_label": "Family",
+            "phone": "01712345678",
+            "preferred_language": "bn",
+            "emergency_consent": True,
+            "notify_sms_consent": True,
+        },
+    )
+    assert primary.status_code == 200, primary.text
+    incident = client.post(
+        "/api/v1/incidents",
+        headers=user_headers,
+        json={
+            "client_incident_id": "gd-chat-same-contact-001",
+            "category": "suspected_theft",
+            "status": "active",
+            "title": "Phone stolen for sender exclusion check",
+            "description": "The phone was stolen while travelling in Dhaka.",
+            "device_brand": "Xiaomi",
+            "device_model": "24115RA8EG",
+        },
+    )
+    assert incident.status_code == 201, incident.text
+
+    with patch("app.services.gd_intake.send_plain_sms", new=fake_send):
+        link_resp = client.post(
+            "/api/v1/guard/gd-intake/links",
+            headers=user_headers,
+            json={
+                "incident_id": incident.json()["id"],
+                "trigger_channel": "whatsapp",
+                "trigger_sender_masked": "+8801712345678",
+                "trigger_sender_phone": "01712345678",
+                "trigger_package": "com.whatsapp",
+                "chat_available": True,
+            },
+        )
+        assert link_resp.status_code == 200, link_resp.text
+        link_id = link_resp.json()["link"]["id"]
+        failed = client.post(
+            f"/api/v1/guard/gd-intake/links/{link_id}/delivery",
+            headers=user_headers,
+            json={"success": False, "error": "Reply action unavailable"},
+        )
+        assert failed.status_code == 200, failed.text
+        assert failed.json()["sms_fallback"]["error"] == "sms_to_trigger_sender_blocked"
+        assert calls == []
 
 
 def test_gd_final_pdf_embeds_uploaded_proof_image(client: TestClient):

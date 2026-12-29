@@ -38,7 +38,7 @@ class GuardAccessibilityService : AccessibilityService() {
 
     // A plain short power press must keep its normal behavior (lock or wake the
     // screen). The fake-shutdown decoy is gated inside GuardFakeShutdown.show to
-    // the emergency PIN screen only.
+    // active lockdown/alarm shield only.
     private val powerWatchdog = object : Runnable {
         override fun run() {
             try {
@@ -47,7 +47,7 @@ class GuardAccessibilityService : AccessibilityService() {
                     return
                 }
                 if (isPowerMenuVisible()) {
-                    dismissPowerMenuNow()
+                    handlePowerMenuDetected("system_watchdog", "power_watchdog")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Power menu watchdog failed", e)
@@ -135,8 +135,7 @@ class GuardAccessibilityService : AccessibilityService() {
             startWatchdog()
         }
 
-        if (!shadeActive &&
-            potentialPowerMenu &&
+        if (potentialPowerMenu &&
             GuardPowerMenuDetector.looksLikePowerMenu(packageName, className, eventText)
         ) {
             handlePowerMenuDetected(packageName, className)
@@ -144,18 +143,23 @@ class GuardAccessibilityService : AccessibilityService() {
         }
 
         if (
-            !shadeActive &&
             potentialPowerMenu &&
             GuardPowerMenuDetector.isSystemUiLikePackage(packageName) &&
             (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED)
         ) {
             val rootText = readActiveWindowText()
-            if (rootText.isNotBlank() &&
-                GuardPowerMenuDetector.looksLikePowerMenu(packageName, className, rootText)
-            ) {
-                handlePowerMenuDetected(packageName, className)
-                return
+            if (rootText.isNotBlank()) {
+                val detected = if (shadeActive) {
+                    alarmActive &&
+                        GuardPowerMenuDetector.looksLikeShadePowerDialog(packageName, rootText)
+                } else {
+                    GuardPowerMenuDetector.looksLikePowerMenu(packageName, className, rootText)
+                }
+                if (detected) {
+                    handlePowerMenuDetected(packageName, className)
+                    return
+                }
             }
         }
 
@@ -205,7 +209,7 @@ class GuardAccessibilityService : AccessibilityService() {
                     if (powerGuardActive) {
                         logPowerKeyIntercepted(shieldActive)
                         // GuardFakeShutdown.show only launches while the emergency
-                        // PIN screen is active; other presses behave normally.
+                        // shield is active; other presses behave normally.
                         if (shieldActive) {
                             GuardFakeShutdown.show(this)
                         }
@@ -339,7 +343,6 @@ class GuardAccessibilityService : AccessibilityService() {
             GuardController.value.sirenActive
         val armed = alarmActive || GuardController.value.armed
         if (!armed) return
-        if (activeWindowIsNotificationShade()) return
 
         dismissPowerMenuNow()
         val fakeShutdownShown = GuardFakeShutdown.show(this@GuardAccessibilityService)
@@ -425,7 +428,14 @@ class GuardAccessibilityService : AccessibilityService() {
                 val root = window.root ?: continue
                 val pkg = root.packageName?.toString().orEmpty()
                 if (pkg == applicationContext.packageName) continue
-                if (isNotificationShadeWindow(window)) continue
+                if (isNotificationShadeWindow(window)) {
+                    if (GuardVolumeShield.isShieldActive(this) &&
+                        GuardPowerMenuDetector.looksLikeShadePowerDialog(pkg, collectText(root))
+                    ) {
+                        return true
+                    }
+                    continue
+                }
                 val title = window.title?.toString().orEmpty()
                 if (GuardPowerMenuDetector.isLockScreenLike(title, root.className?.toString().orEmpty())) {
                     continue
@@ -471,9 +481,16 @@ class GuardAccessibilityService : AccessibilityService() {
     private fun isNotificationShadeWindow(window: AccessibilityWindowInfo): Boolean {
         return try {
             val root = window.root ?: return false
+            val title = window.title?.toString().orEmpty()
+            val className = root.className?.toString().orEmpty()
+            if (GuardPowerMenuDetector.looksLikePowerWindowClass(className) ||
+                GuardPowerMenuDetector.looksLikePowerTitle(title)
+            ) {
+                return false
+            }
             GuardPowerMenuDetector.isNotificationShadeLike(
-                window.title?.toString().orEmpty(),
-                "${root.className?.toString().orEmpty()} ${root.viewIdResourceName.orEmpty()}",
+                title,
+                "$className ${root.viewIdResourceName.orEmpty()}",
             )
         } catch (_: Exception) {
             false

@@ -218,6 +218,34 @@ class GuardMediaUploadWorker(
             }
             Log.w(TAG, "Notification reply for photo link failed; falling back")
         }
+        val trigger = GuardTriggerContextStore(applicationContext).get(item.incidentId)
+        val chatTrigger = when {
+            trigger != null && trigger.channel.equals("notification", ignoreCase = true) ->
+                !GuardTriggerRouting.isSmsOrigin(trigger.channel, trigger.packageName)
+            trigger == null && replyContext != null && replyContext.packageName.isNotBlank() ->
+                !GuardTriggerRouting.isSmsOrigin("notification", replyContext.packageName)
+            else -> false
+        }
+        val triggerPackage = trigger?.packageName?.takeIf { it.isNotBlank() }
+            ?: replyContext?.packageName?.takeIf { it.isNotBlank() }
+            ?: ""
+        if (chatTrigger) {
+            GuardEventLogger.logAsync(
+                applicationContext,
+                GuardEventLogger.Types.CHAT_REPLY_FAILED,
+                "Intruder photo link chat delivery failed; SMS to trigger sender suppressed",
+            )
+            GuardTelemetryQueue(applicationContext).record(
+                eventType = "photo_link_failed",
+                severity = "warning",
+                source = "notification",
+                note = "Intruder photo link chat delivery failed; SMS to trigger sender suppressed",
+                incidentId = item.incidentId,
+                metadata = mapOf("package" to triggerPackage),
+            )
+            GuardTelemetryWorker.enqueue(applicationContext)
+            return LinkResult.DROP
+        }
         val recipient = item.recipient
         if (!GuardSmsSender.isValidPhone(recipient)) return LinkResult.DROP
         val dispatch = GuardSmsDispatcher.send(
