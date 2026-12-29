@@ -15,6 +15,7 @@ object GuardLockdownController {
         location: Location?,
     ) {
         val appContext = context.applicationContext
+        val deviceOwner = GuardDeviceAdmin.isDeviceOwner(appContext)
         val safeLocation = location.takeIf { GuardLocationConsent.isGranted(appContext) }
         GuardRuntimeStore(appContext).startAlarm(source, sender)
         GuardNotificationHelper.showAlarmNotification(appContext, source, sender, safeLocation)
@@ -59,6 +60,7 @@ object GuardLockdownController {
                 "siren_started" to sirenStarted.toString(),
                 "accessibility" to accessibilityReady.toString(),
                 "device_admin" to GuardDeviceAdmin.isActive(appContext).toString(),
+                "device_owner" to deviceOwner.toString(),
                 "secure_lock" to GuardDeviceAdmin.hasSecureLock(appContext).toString(),
                 "has_location" to (safeLocation != null).toString(),
             ),
@@ -74,6 +76,8 @@ object GuardLockdownController {
                 metadata = mapOf(
                     "accessibility" to accessibilityReady.toString(),
                     "device_admin" to GuardDeviceAdmin.isActive(appContext).toString(),
+                    "device_owner" to deviceOwner.toString(),
+                    "lock_task_global_actions_blocked" to deviceOwner.toString(),
                     "secure_lock" to GuardDeviceAdmin.hasSecureLock(appContext).toString(),
                     "power_menu_guard" to accessibilityReady.toString(),
                     "volume_key_shield" to accessibilityReady.toString(),
@@ -95,6 +99,12 @@ object GuardLockdownController {
         val appContext = context.applicationContext
         val runtime = GuardRuntimeStore(appContext)
         val incidentId = runtime.activeIncidentId
+        val shutdownObservedAction = runtime.shutdownObservedAction
+        val bypassKind = if (shutdownObservedAction != null) {
+            "shutdown_broadcast"
+        } else {
+            "power_off_or_reboot"
+        }
         GuardController.setAlarmActive(true)
         GuardController.setLockdownActive(true)
         GuardNotificationHelper.showAlarmNotification(appContext, source, sender, null)
@@ -119,6 +129,7 @@ object GuardLockdownController {
                 "source" to source.label,
                 "siren_started" to sirenStarted.toString(),
                 "power_shield_bypassed" to powerShieldBypassed.toString(),
+                "bypass_signal" to bypassKind,
             ),
         )
         if (powerShieldBypassed) {
@@ -128,6 +139,15 @@ object GuardLockdownController {
                 "Power-off shield was bypassed; active lockdown restored automatically after boot",
                 actorRole = source.label,
             )
+            val metadata = mutableMapOf(
+                "source" to source.label,
+                "restored" to "true",
+                "bypass" to bypassKind,
+            )
+            shutdownObservedAction?.let { metadata["shutdown_action"] = it }
+            if (GuardDeviceAdmin.isDeviceOwner(appContext)) {
+                metadata["device_owner"] = "true"
+            }
             runCatching {
                 GuardTelemetryQueue(appContext).record(
                     eventType = "power_shield_bypassed",
@@ -135,15 +155,12 @@ object GuardLockdownController {
                     source = "power",
                     note = "Power-off shield was bypassed; active lockdown restored automatically after boot",
                     incidentId = incidentId,
-                    metadata = mapOf(
-                        "source" to source.label,
-                        "restored" to "true",
-                        "bypass" to "power_off_or_reboot",
-                    ),
+                    metadata = metadata,
                 )
             }.onFailure { Log.w(TAG, "Unable to queue power-shield bypass telemetry", it) }
             GuardTelemetryWorker.enqueue(appContext)
         }
+        runtime.clearShutdownObserved()
     }
 
     fun release(context: Context, releasedBy: String = "owner") {

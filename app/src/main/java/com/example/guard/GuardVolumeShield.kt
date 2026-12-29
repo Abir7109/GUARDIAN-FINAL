@@ -2,6 +2,7 @@ package com.example.guard
 
 import android.content.Context
 import android.media.AudioManager
+import android.os.SystemClock
 import android.view.KeyEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +12,13 @@ import java.util.concurrent.atomic.AtomicLong
 
 object GuardVolumeShield {
     private const val LOG_COOLDOWN_MS = 10_000L
+    private const val CHORD_LOG_COOLDOWN_MS = 5_000L
+    private const val CHORD_KEY_STALE_MS = 15_000L
     private val lastBlockLogAt = AtomicLong(0L)
+    private val lastChordLogAt = AtomicLong(0L)
+    @Volatile
+    private var lastChordLogged = HardwareChord.NONE
+    private val heldChordKeys = mutableMapOf<Int, Long>()
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + GuardCoroutines.logHandler("GuardVolumeShield"),
     )
@@ -25,6 +32,13 @@ object GuardVolumeShield {
         val index: Int,
         val muted: Boolean,
     )
+
+    enum class HardwareChord(val id: String) {
+        NONE("none"),
+        POWER_VOLUME_UP("power_volume_up"),
+        POWER_VOLUME_DOWN("power_volume_down"),
+        THREE_BUTTON("power_volume_up_volume_down"),
+    }
 
     fun isShieldActive(context: Context): Boolean {
         val state = GuardController.value
@@ -69,6 +83,75 @@ object GuardVolumeShield {
                 source = "hardware",
                 note = "Hardware button blocked during an active alarm",
                 metadata = mapOf("key" to keyName),
+            )
+            GuardTelemetryWorker.enqueue(appContext)
+        }
+    }
+
+    @Synchronized
+    fun trackHardwareKey(
+        keyCode: Int,
+        action: Int,
+        nowMillis: Long = SystemClock.uptimeMillis(),
+    ): HardwareChord {
+        if (!isChordKey(keyCode)) return HardwareChord.NONE
+        when (action) {
+            KeyEvent.ACTION_DOWN -> {
+                if (!heldChordKeys.containsKey(keyCode)) heldChordKeys[keyCode] = nowMillis
+            }
+            KeyEvent.ACTION_UP -> heldChordKeys.remove(keyCode)
+        }
+        val iterator = heldChordKeys.entries.iterator()
+        while (iterator.hasNext()) {
+            if (nowMillis - iterator.next().value > CHORD_KEY_STALE_MS) iterator.remove()
+        }
+        val hasPower = heldChordKeys.containsKey(KeyEvent.KEYCODE_POWER)
+        val hasVolumeUp = heldChordKeys.containsKey(KeyEvent.KEYCODE_VOLUME_UP)
+        val hasVolumeDown = heldChordKeys.containsKey(KeyEvent.KEYCODE_VOLUME_DOWN)
+        return when {
+            hasPower && hasVolumeUp && hasVolumeDown -> HardwareChord.THREE_BUTTON
+            hasPower && hasVolumeUp -> HardwareChord.POWER_VOLUME_UP
+            hasPower && hasVolumeDown -> HardwareChord.POWER_VOLUME_DOWN
+            else -> HardwareChord.NONE
+        }
+    }
+
+    @Synchronized
+    fun resetHardwareChord() {
+        heldChordKeys.clear()
+    }
+
+    fun isChordKey(keyCode: Int): Boolean =
+        keyCode == KeyEvent.KEYCODE_POWER ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+
+    fun onChordBlocked(context: Context, chord: HardwareChord) {
+        if (chord == HardwareChord.NONE) return
+        val now = System.currentTimeMillis()
+        val last = lastChordLogAt.get()
+        if (chord == lastChordLogged && now - last < CHORD_LOG_COOLDOWN_MS) return
+        if (!lastChordLogAt.compareAndSet(last, now)) return
+        lastChordLogged = chord
+
+        val appContext = context.applicationContext
+        val description = "Power/volume hardware key combo (${chord.id}) blocked while the alarm is active"
+        GuardEventLogger.logAsync(
+            appContext,
+            GuardEventLogger.Types.HARDWARE_BUTTON_BLOCKED,
+            description,
+        )
+        scope.launch {
+            GuardTelemetryQueue(appContext).record(
+                eventType = "hardware_button_blocked",
+                severity = "critical",
+                source = "hardware",
+                note = description,
+                metadata = mapOf(
+                    "key" to chord.id,
+                    "chord" to chord.id,
+                    "three_button_combo" to (chord == HardwareChord.THREE_BUTTON).toString(),
+                ),
             )
             GuardTelemetryWorker.enqueue(appContext)
         }

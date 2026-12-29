@@ -10,8 +10,9 @@ moved to **Resolved** only after a verified fix.
 - **Reported:** 2026-12-29 during a live WhatsApp-triggered lockdown test on
   `Xiaomi 24115RA8EG` (Android 16, app `1.6.11` / versionCode 20, ADB serial
   `626d456`).
-- **Status:** Open — fix implemented in working tree; pending live device
-  verification (ADB device is currently disconnected).
+- **Status:** Open — software-path fix shipped in Android `1.6.12` (commit
+  `4e9c2f2`); pending live device verification (ADB device is disconnected).
+  The hardware all-three-button bypass is tracked separately as KI-003.
 - **Symptom:** While the alarm/lockdown was active, the user was able to turn
   the device off. Powering off stops the siren/lockdown and lets the user escape
   the emergency state.
@@ -42,8 +43,8 @@ moved to **Resolved** only after a verified fix.
 - **Follow-up checks:** Enable remote/local file logging, reproduce with ADB
   connected, capture logcat around the power key press, and confirm whether
   the service restarts armed after reboot. Test on other OEMs before closing.
-- **Fix implemented (uncommitted, pending live verification):**
-  - `GuardFakeShutdown.kt` now allows the decoy whenever the emergency shield
+- **Fix shipped in Android 1.6.12:**
+  - `GuardFakeShutdown.kt` allows the decoy whenever the emergency shield
     is active, without requiring `GuardAlarmActivity` to be the current screen.
   - `GuardPowerMenuDetector.kt` checks explicit power window classes before
     notification-shade exclusion and adds `looksLikeShadePowerDialog(...)` for
@@ -63,15 +64,16 @@ moved to **Resolved** only after a verified fix.
 - **Known platform limit:** A non-device-owner app still cannot prevent a
   kernel/hardware-enforced forced power-off, and direct-boot before first unlock
   is not supported. The fix hardens interception, persists state, and restores
-  plus reports the bypass after boot; full pre-unlock restore would require
-  device-owner/DPC provisioning.
+  plus reports the bypass after boot; full pre-unlock restore would require a
+  direct-boot-aware app using device-protected storage. Device-owner/DPC
+  provisioning only adds lock-task restrictions after Android starts.
 
 ### KI-002 - WhatsApp/Telegram trigger also sends SMS to the triggering number (High)
 
 - **Reported:** 2026-12-29 after triggering security from WhatsApp on the same
   live test device.
-- **Status:** Open — fix implemented in working tree; pending live device
-  verification (ADB device is currently disconnected).
+- **Status:** Open — fix shipped in Android `1.6.12` (commit `4e9c2f2`);
+  pending live device verification (ADB device is disconnected).
 - **Symptom:** The alert reply was delivered through WhatsApp, but an SMS was
   also sent to the same WhatsApp number that triggered the alert.
 - **Expected routing rules (from owner):**
@@ -111,7 +113,7 @@ moved to **Resolved** only after a verified fix.
   GD-link flows; for notification triggers, disable all SMS to the trigger
   sender (initial and periodic) while still uploading location to the backend.
   For SMS triggers, keep SMS reply/update behavior.
-- **Fix implemented (uncommitted, pending live verification):**
+- **Fix shipped in Android 1.6.12:**
   - Android: `GuardConstants.kt` adds `GuardTriggerRouting` and the SMS-app
     package set; `GuardEmergencyOrchestrator.kt` only uses the trigger sender
     for SMS replies/location SMS when the origin is an SMS conversation, and
@@ -129,11 +131,76 @@ moved to **Resolved** only after a verified fix.
     SMS-origin links.
 - **Regression tests:** Backend `backend/app/tests/test_guardian_backend.py`
   passes **63 tests** (including new chat-origin trigger-sender suppression and
-  trusted-contact fallback tests). Android `testDebugUnitTest` passes **89 tests**
+  trusted-contact fallback tests). Android `testDebugUnitTest` passes **93 tests**
   including `GuardPowerShieldTest.kt` coverage for routing, shade power-dialog
-  detection, fake-shutdown gating, and boot restore/bypass telemetry.
+  detection, fake-shutdown gating, hardware key-chord detection, device-owner
+  gating, and boot restore/bypass telemetry.
 - **Live verification still required:** Trigger from WhatsApp/Telegram and
   confirm only chat messages are sent to the triggering number, then trigger
   from an SMS app and confirm the SMS reply/updates still work.
+
+### KI-003 - All-three physical-button hardware force-off bypasses lockdown (Critical — platform limit)
+
+- **Reported:** 2026-12-29 by the owner after the `1.6.12` rollout (exact
+  installed version not confirmed; ADB serial `626d456` disconnected).
+- **Status:** Open — hardware/platform limit. Best-effort Android hardening
+  shipped in `1.6.13` (migration `028_seed_app_release_1613`); 93 unit tests
+  pass, pending live device verification.
+- **Symptom:** During an active lockdown, holding all three physical buttons
+  (`Power + Volume Up + Volume Down`) turns the device off immediately. The
+  siren and alarm UI stop and the lockdown state ends until the device boots
+  again.
+- **Diagnosis:** On the Redmi Note 14 Pro+ 5G (`24115RA8EG`, HyperOS/Android
+  16), this button chord is consistent with a low-level/PMIC or bootloader
+  forced power-off/reboot path. Xiaomi support material documents hardware
+  key combinations for forced reboot/recovery. Android apps do not receive
+  `KEYCODE_POWER` reliably from `AccessibilityService`, cannot consume the
+  chord before Android receives it, and standard Device Owner/MDM APIs do not
+  disable a PMIC-level hard-reset chord. This cannot be fixed by an ordinary
+  app.
+- **Hardening shipped in Android 1.6.13:**
+  - `GuardVolumeShield.kt` now tracks held `Power`/`Volume Up`/`Volume Down`
+    keys, detects power+volume and three-button chords, and logs a critical
+    `hardware_button_blocked` telemetry event (`chord`,
+    `three_button_combo=true`) when Android delivers the events. Stale held
+    keys expire after 15 seconds.
+  - `GuardAccessibilityService.onKeyEvent` consumes every key action while the
+    emergency shield is active, diverts delivered chords to the fake-shutdown
+    decoy, and resets chord state when the shield ends or the service dies.
+  - `GuardDeviceAdmin.kt` adds `isDeviceOwner(...)` and
+    `prepareLockTaskIfOwner(...)`. When Guardian is provisioned as Device Owner,
+    `GuardAlarmActivity` configures lock-task packages and
+    `LOCK_TASK_FEATURE_NONE` before `startLockTask()`, suppressing the software
+    global-actions/power menu while the alarm is in lock task.
+  - `GuardShutdownReceiver` synchronously persists the shutdown action in
+    `GuardRuntimeStore` during an active lockdown. After boot,
+    `GuardLockdownController.restoreAfterBoot` reports
+    `bypass=shutdown_broadcast` (with `shutdown_action`) instead of the
+    generic `power_off_or_reboot` when that marker exists, then clears it.
+    Existing `1.6.12` behavior still restores alarm notification, siren, alarm
+    UI, location sharing, and critical bypass telemetry after boot.
+- **Optional Device Owner provisioning:** On a spare/unprovisioned device with
+  no accounts, run:
+  `adb shell dpm set-device-owner com.aistudio.guardianai.bdrxmk/com.example.guard.GuardDeviceAdminReceiver`
+  A factory reset is normally required if accounts/setup already exist. This
+  blocks the software power/global-actions menu, not hardware button chords.
+- **What still cannot be prevented:** If the PMIC cuts power, the phone stays
+  off until manually restarted; the owner can keep it off to silence the
+  alarm. Bootloader recovery/fastboot combos can run before Android and are
+  outside app control. Direct-boot restore before first unlock is not
+  supported because runtime state and Room telemetry use credential-encrypted
+  storage; restore begins after `BOOT_COMPLETED` / first unlock.
+- **Practical mitigations outside the app:** A physical button-blocking case,
+  an OEM/MDM configuration that specifically exposes hardware-key/hard-reset
+  blocking (not available through standard Android APIs and not known to be
+  exposed on this consumer Xiaomi build), or a rooted/custom system/kernel
+  modification (out of scope and weakens device security). Treat a forced-off
+  device as a lost-device scenario and use remote device protection/FRP.
+- **Next verification:** Connect ADB, test single power press, software power
+  menu, power+volume combos, and all three buttons while armed and in active
+  lockdown; confirm normal key behavior when disarmed, that delivered chords
+  show fake shutdown + critical telemetry, and that a forced-off/reboot device
+  restores lockdown after boot with the correct bypass metadata. Verify Device
+  Owner lock-task behavior separately on a test-provisioned device.
 
 ## Resolved

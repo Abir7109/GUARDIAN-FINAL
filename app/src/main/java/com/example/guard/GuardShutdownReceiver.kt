@@ -11,10 +11,24 @@ import kotlinx.coroutines.launch
 
 class GuardShutdownReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action.orEmpty().ifBlank { "shutdown" }
+        val runtime = GuardRuntimeStore(context)
+        val lockdownActive = runtime.isAlarmActive || runtime.isLockdownActive
+        if (lockdownActive) {
+            runCatching { runtime.markShutdownObserved(action) }
+                .onFailure { Log.w(TAG, "Unable to persist shutdown bypass marker", it) }
+        }
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val app = context.applicationContext as? GuardianApplication ?: return@launch
+                if (lockdownActive) {
+                    GuardEventLogger.log(
+                        context,
+                        GuardEventLogger.Types.POWER_SHIELD_BYPASSED,
+                        "Shutdown broadcast ($action) observed during active lockdown; restore pending after boot",
+                    )
+                }
                 val settings = app.guardPreferencesRepository.snapshot()
                 if (settings.armed) {
                     val location = if (GuardLocationConsent.isGranted(context)) {

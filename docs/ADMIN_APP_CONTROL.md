@@ -733,3 +733,37 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
 - Unit coverage: backend 63 tests; Android 89 tests plus signed release assembly.
 - Known issues and platform limits for this release are tracked in
   `docs/KNOWN_ISSUES.md`.
+
+## 1.6.13 — hardware-key chord and immediate boot-restore hardening
+
+- Required security hardening for 1.6.12 and older:
+  - Delivered power/volume key chords during active lockdown are tracked with
+    stale-key expiry, diverted to the fake-shutdown screen, consumed across all
+    key actions, and reported as critical `hardware_button_blocked` telemetry
+    with `chord` / `three_button_combo` metadata.
+  - `GuardAlarmActivity` configures Device Owner lock-task packages and
+    `LOCK_TASK_FEATURE_NONE` before pinning when Guardian is provisioned as
+    Device Owner, suppressing the software global-actions/power menu. This is
+    gated on actual Device Owner state and does not affect normal devices.
+  - `GuardShutdownReceiver` persists shutdown broadcasts during active
+    lockdown; `GuardLockdownController.restoreAfterBoot` reports
+    `bypass=shutdown_broadcast` plus `shutdown_action` when present, otherwise
+    `bypass=power_off_or_reboot`.
+  - `GuardBootReceiver` restores the active alarm/lockdown immediately after
+    boot and before protection/notification/update recovery work, while still
+    running the armed auto-restore and recovery steps afterward.
+  - The all-three-button (`Power + Volume Up + Volume Down`) forced power-off on
+    the Redmi Note 14 Pro+ 5G is a firmware/PMIC-level path and cannot be blocked
+    by an ordinary Android app; see KI-003 in `docs/KNOWN_ISSUES.md` for the
+    platform limit and mitigation options.
+- Migration `028_seed_app_release_1613` activates `1.6.13` with
+  `min_supported_version_code = 22` (force update from 1.6.12 and older) and
+  `push_pending = true`, deactivating older Android releases.
+- Release APK: version code 22 / `1.6.13`, 51,807,637 bytes, SHA-256
+  `48f5d522b13f8531ef69f204a604c1b1cb5563c18343e5f2ed77ce7ac8d67d6c`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.13.apk`; older
+  `v1.2.*` through `v1.6.12` website APK paths 301-redirect to it.
+- Unit coverage: Android 93 tests; backend migration/head and tests verified
+  before deployment. Signed release assembly verified with `apksigner`.
+- Known issues and platform limits for this release are tracked in
+  `docs/KNOWN_ISSUES.md`.

@@ -1,9 +1,12 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
+import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
 import com.example.guard.GuardConstants
 import com.example.guard.GuardController
+import com.example.guard.GuardDeviceAdmin
 import com.example.guard.GuardEventLogger
 import com.example.guard.GuardFakeShutdown
 import com.example.guard.GuardFakeShutdownActivity
@@ -13,6 +16,7 @@ import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardTelemetryQueue
 import com.example.guard.GuardTriggerRouting
 import com.example.guard.GuardTriggerSource
+import com.example.guard.GuardVolumeShield
 import com.example.guard.service.GuardLocationSharingService
 import com.example.guard.service.GuardSirenService
 import kotlinx.coroutines.flow.first
@@ -151,6 +155,96 @@ class GuardPowerShieldTest {
         } finally {
             GuardController.setArmed(false)
         }
+    }
+
+    @Test
+    fun hardwareChordTrackerDetectsCombosAndEscalatesToThreeButtons() {
+        GuardVolumeShield.resetHardwareChord()
+        try {
+            assertEquals(
+                GuardVolumeShield.HardwareChord.NONE,
+                GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_POWER, KeyEvent.ACTION_DOWN, 1_000L),
+            )
+            assertEquals(
+                GuardVolumeShield.HardwareChord.POWER_VOLUME_UP,
+                GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 1_010L),
+            )
+            assertEquals(
+                GuardVolumeShield.HardwareChord.THREE_BUTTON,
+                GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_DOWN, 1_020L),
+            )
+            assertEquals(
+                GuardVolumeShield.HardwareChord.POWER_VOLUME_UP,
+                GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_UP, 1_100L),
+            )
+            assertEquals(
+                GuardVolumeShield.HardwareChord.NONE,
+                GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_UP, 1_110L),
+            )
+            assertEquals(
+                GuardVolumeShield.HardwareChord.NONE,
+                GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_POWER, KeyEvent.ACTION_UP, 1_120L),
+            )
+        } finally {
+            GuardVolumeShield.resetHardwareChord()
+        }
+    }
+
+    @Test
+    fun hardwareChordTrackerDropsStaleHeldKeys() {
+        GuardVolumeShield.resetHardwareChord()
+        try {
+            GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_POWER, KeyEvent.ACTION_DOWN, 1_000L)
+            assertEquals(
+                GuardVolumeShield.HardwareChord.NONE,
+                GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.ACTION_DOWN, 20_000L),
+            )
+            assertEquals(
+                GuardVolumeShield.HardwareChord.NONE,
+                GuardVolumeShield.trackHardwareKey(KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.ACTION_DOWN, 20_010L),
+            )
+        } finally {
+            GuardVolumeShield.resetHardwareChord()
+        }
+    }
+
+    @Test
+    fun deviceOwnerLockTaskHardeningIsGatedOnOwnerState() {
+        val app = ApplicationProvider.getApplicationContext<GuardianApplication>()
+        assertFalse(GuardDeviceAdmin.isDeviceOwner(app))
+        assertFalse(GuardDeviceAdmin.prepareLockTaskIfOwner(app))
+    }
+
+    @Test
+    fun shutdownBroadcastMarkerIsReportedAsShutdownBypassAfterBoot() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<GuardianApplication>()
+        val runtime = GuardRuntimeStore(app)
+        val queue = GuardTelemetryQueue(app)
+        queue.remove(queue.pending().map { it.clientEventId }.toSet())
+        app.database.guardEventDao().clear()
+        shadowOf(app).grantPermissions(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+        shadowOf(app).clearStartedServices()
+        runtime.clearAlarm()
+        runtime.startAlarm(GuardTriggerSource.POWER, "+8801712345678")
+        runtime.setActiveIncident("incident-shutdown-1")
+        runtime.markShutdownObserved(Intent.ACTION_SHUTDOWN)
+        assertEquals(Intent.ACTION_SHUTDOWN, runtime.shutdownObservedAction)
+
+        GuardLockdownController.restoreAfterBoot(
+            app,
+            GuardTriggerSource.POWER,
+            "+8801712345678",
+            powerShieldBypassed = true,
+        )
+
+        val bypass = queue.pending().lastOrNull { it.eventType == "power_shield_bypassed" }
+        assertNotNull(bypass)
+        assertEquals("shutdown_broadcast", bypass?.metadata?.get("bypass"))
+        assertEquals(Intent.ACTION_SHUTDOWN, bypass?.metadata?.get("shutdown_action"))
+        assertNull(runtime.shutdownObservedAction)
     }
 
     @Test

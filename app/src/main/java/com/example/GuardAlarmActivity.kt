@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.UserSessionPrefs
 import com.example.guard.GuardConstants
 import com.example.guard.GuardController
+import com.example.guard.GuardDeviceAdmin
 import com.example.guard.GuardEmergencyLauncher
 import com.example.guard.GuardEventLogger
 import com.example.guard.GuardFakeShutdown
@@ -45,6 +46,7 @@ class GuardAlarmActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var lockTaskStarted = false
     private var lockTaskAttempted = false
+    private var lockTaskOwnerHardened = false
     private var activityVisible = false
     private var alarmStoppedReceiverRegistered = false
     private val previewMode: Boolean by lazy {
@@ -229,6 +231,7 @@ class GuardAlarmActivity : ComponentActivity() {
                     "lockdown" to runtime().isLockdownActive.toString(),
                     "fake_shutdown" to GuardFakeShutdown.isShowing.toString(),
                     "lock_task" to lockTaskStarted.toString(),
+                    "lock_task_owner" to lockTaskOwnerHardened.toString(),
                 ),
             )
         } catch (_: Exception) {
@@ -247,6 +250,7 @@ class GuardAlarmActivity : ComponentActivity() {
         if (lockTaskStarted || lockTaskAttempted) return
         lockTaskAttempted = true
         try {
+            lockTaskOwnerHardened = GuardDeviceAdmin.prepareLockTaskIfOwner(this)
             startLockTask()
             lockTaskStarted = true
         } catch (e: Exception) {

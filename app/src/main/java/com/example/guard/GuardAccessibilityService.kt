@@ -1,5 +1,6 @@
 package com.example.guard
 
+import android.annotation.SuppressLint
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Intent
@@ -204,6 +205,7 @@ class GuardAccessibilityService : AccessibilityService() {
         return try {
             val powerGuardActive = GuardVolumeShield.isPowerGuardActive(this)
             val shieldActive = GuardVolumeShield.isShieldActive(this)
+            if (!shieldActive) GuardVolumeShield.resetHardwareChord()
             if (event.keyCode == KeyEvent.KEYCODE_POWER) {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     if (powerGuardActive) {
@@ -222,10 +224,17 @@ class GuardAccessibilityService : AccessibilityService() {
                         }, POWER_KEY_MENU_CHECK_DELAY_MS)
                     }
                 }
-                if (shieldActive && event.action == KeyEvent.ACTION_DOWN) {
+            }
+            if (shieldActive) {
+                val chord = GuardVolumeShield.trackHardwareKey(event.keyCode, event.action)
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     GuardVolumeShield.onConsumed(this, event.keyCode)
-                    return true
+                    if (chord != GuardVolumeShield.HardwareChord.NONE) {
+                        GuardFakeShutdown.show(this)
+                        GuardVolumeShield.onChordBlocked(this, chord)
+                    }
                 }
+                return true
             }
             if (!GuardVolumeShield.shouldConsume(this, event.keyCode)) return false
             if (event.action == KeyEvent.ACTION_DOWN) {
@@ -247,6 +256,7 @@ class GuardAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        GuardVolumeShield.resetHardwareChord()
         stopWatchdog()
         scope.cancel()
         super.onDestroy()
@@ -394,6 +404,7 @@ class GuardAccessibilityService : AccessibilityService() {
         }, 700L)
     }
 
+    @SuppressLint("MissingPermission")
     private fun sendCloseSystemDialogs() {
         try {
             sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))

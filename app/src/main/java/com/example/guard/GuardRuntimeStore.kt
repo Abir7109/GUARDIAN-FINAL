@@ -34,6 +34,9 @@ class GuardRuntimeStore(context: Context) {
     val failedPinAttempts: Int
         get() = prefs.getInt(KEY_PIN_ATTEMPTS, 0)
 
+    val shutdownObservedAction: String?
+        get() = prefs.getString(KEY_SHUTDOWN_OBSERVED_ACTION, null)?.takeIf { it.isNotBlank() }
+
     @Synchronized
     fun startAlarm(source: GuardTriggerSource, sender: String?) {
         val now = System.currentTimeMillis()
@@ -43,6 +46,7 @@ class GuardRuntimeStore(context: Context) {
             .putLong(KEY_LOCKDOWN_STARTED_AT, now)
             .putString(KEY_ACTIVE_SOURCE, source.name)
             .putString(KEY_ACTIVE_SENDER, sender.orEmpty())
+            .remove(KEY_SHUTDOWN_OBSERVED_ACTION)
             .commit()
         GuardController.setAlarmActive(true)
         GuardController.setLockdownActive(true)
@@ -77,12 +81,26 @@ class GuardRuntimeStore(context: Context) {
         prefs.getString(KEY_CONTACTS_ALERTED_FOR, "") == incidentId
 
     @Synchronized
+    fun markShutdownObserved(action: String) {
+        if (!isAlarmActive && !isLockdownActive) return
+        prefs.edit()
+            .putString(KEY_SHUTDOWN_OBSERVED_ACTION, action.ifBlank { "shutdown" })
+            .commit()
+    }
+
+    @Synchronized
+    fun clearShutdownObserved() {
+        prefs.edit().remove(KEY_SHUTDOWN_OBSERVED_ACTION).commit()
+    }
+
+    @Synchronized
     fun clearAlarm() {
         prefs.edit()
             .putBoolean(KEY_ALARM_ACTIVE, false)
             .putBoolean(KEY_LOCKDOWN_ACTIVE, false)
             .remove(KEY_ACTIVE_INCIDENT)
             .remove(KEY_LOCKDOWN_STARTED_AT)
+            .remove(KEY_SHUTDOWN_OBSERVED_ACTION)
             .commit()
         GuardController.resetAlarm()
     }
@@ -95,6 +113,7 @@ class GuardRuntimeStore(context: Context) {
             .remove(KEY_ACTIVE_INCIDENT)
             .remove(KEY_LOCKDOWN_STARTED_AT)
             .remove(KEY_ACTIVE_SENDER)
+            .remove(KEY_SHUTDOWN_OBSERVED_ACTION)
             .commit()
         GuardController.resetAlarm()
     }
@@ -140,6 +159,7 @@ class GuardRuntimeStore(context: Context) {
         private const val KEY_LAST_INCIDENT = "last_incident"
         private const val KEY_LAST_INCIDENT_AT = "last_incident_at"
         private const val KEY_CONTACTS_ALERTED_FOR = "contacts_alerted_for"
+        private const val KEY_SHUTDOWN_OBSERVED_ACTION = "shutdown_observed_action"
         private const val KEY_PIN_ATTEMPTS = "pin_failed_attempts"
         private const val KEY_PIN_LOCKED_UNTIL = "pin_locked_until"
         const val INCIDENT_DEDUPE_MS = 10 * 60 * 1000L

@@ -32,6 +32,34 @@ object GuardDeviceAdmin {
         }
     }
 
+    fun isDeviceOwner(context: Context): Boolean {
+        return try {
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                ?: return false
+            dpm.isDeviceOwnerApp(context.packageName)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to read device owner state", e)
+            false
+        }
+    }
+
+    fun prepareLockTaskIfOwner(context: Context): Boolean {
+        if (!isDeviceOwner(context)) return false
+        return try {
+            val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+                ?: return false
+            val admin = component(context)
+            dpm.setLockTaskPackages(admin, arrayOf(context.packageName))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                dpm.setLockTaskFeatures(admin, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+            }
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to configure device-owner lock task", e)
+            false
+        }
+    }
+
     fun hasSecureLock(context: Context): Boolean {
         return try {
             val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager

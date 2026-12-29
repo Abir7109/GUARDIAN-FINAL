@@ -30,6 +30,30 @@ class GuardBootReceiver : BroadcastReceiver() {
                 }
 
                 val settings = app.guardPreferencesRepository.snapshot()
+                if (restoreAlarm) {
+                    val source = GuardTriggerSource.values()
+                        .firstOrNull { it.name == runtime.activeSource }
+                        ?: GuardTriggerSource.MANUAL
+                    val sender = runtime.activeSender.ifBlank { null }
+                    val powerShieldBypassed =
+                        action == Intent.ACTION_BOOT_COMPLETED ||
+                            action == "android.intent.action.QUICKBOOT_POWERON"
+                    runCatching {
+                        GuardLockdownController.restoreAfterBoot(
+                            context,
+                            source,
+                            sender,
+                            powerShieldBypassed,
+                        )
+                    }.onFailure { error ->
+                        Log.e(TAG, "Immediate alarm restore after boot failed", error)
+                        GuardRemoteLogger.logError(
+                            context,
+                            "boot",
+                            "Immediate alarm restore failed: ${error.javaClass.simpleName}: ${error.message}",
+                        )
+                    }
+                }
                 GuardRemoteLogger.logInfo(
                     context,
                     "boot",
@@ -55,21 +79,6 @@ class GuardBootReceiver : BroadcastReceiver() {
                 }
                 GuardNotificationRecovery.recover(context, "boot_receiver:$action")
                 GuardUpdateRecovery.recover(context, "boot_receiver:$action")
-                if (restoreAlarm) {
-                    val source = GuardTriggerSource.values()
-                        .firstOrNull { it.name == runtime.activeSource }
-                        ?: GuardTriggerSource.MANUAL
-                    val sender = runtime.activeSender.ifBlank { null }
-                    val powerShieldBypassed =
-                        action == Intent.ACTION_BOOT_COMPLETED ||
-                            action == "android.intent.action.QUICKBOOT_POWERON"
-                    GuardLockdownController.restoreAfterBoot(
-                        context,
-                        source,
-                        sender,
-                        powerShieldBypassed,
-                    )
-                }
             } catch (e: Exception) {
                 Log.e(TAG, "Guard boot restart failed", e)
                 GuardRemoteLogger.logError(
