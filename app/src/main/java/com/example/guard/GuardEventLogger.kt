@@ -41,6 +41,10 @@ object GuardEventLogger {
         const val POWER_SHIELD_BYPASSED = "guard_power_shield_bypassed"
         const val HARDWARE_BUTTON_BLOCKED = "guard_hardware_button_blocked"
         const val VOLUME_BLOCKED = "guard_volume_key_blocked"
+        const val SIM_REMOVED = "guard_sim_removed"
+        const val SIM_CHANGED = "guard_sim_changed"
+        const val USB_CONNECTED = "guard_usb_connected"
+        const val USB_BLOCKED = "guard_usb_blocked"
     }
 
     fun logAsync(

@@ -767,3 +767,39 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
   before deployment. Signed release assembly verified with `apksigner`.
 - Known issues and platform limits for this release are tracked in
   `docs/KNOWN_ISSUES.md`.
+
+## 1.6.14 — armed power-menu, shutdown, SIM-swap, and USB data guard
+
+- Required protection update for 1.6.13 and older:
+  - While Guard is armed, the software power/global-actions menu is dismissed
+    immediately and `power_menu_dismissed` is logged (non-critical unless
+    lockdown is active).
+  - Armed-device shutdowns are recorded and queued as
+    `power_shutdown_observed` telemetry; severity is `critical` during an active
+    lockdown and `warning` otherwise.
+  - SIM removal/change while armed is detected even inside a safe zone or trigger
+    cooldown and triggers an immediate protection response. Serial-restricted
+    devices fall back to carrier/country/display-name fingerprints.
+  - On supported Device Owner devices, `GuardUsbMonitor` blocks USB data
+    signaling while armed and restores signaling/restrictions on disarm and
+    startup cleanup. Any data-capable USB connection still detected triggers
+    `usb_connected` / `usb_blocked` telemetry and an alert; charging-only
+    connections are ignored. USB and SIM protections return to normal when Guard
+    is disarmed.
+  - The forced-update screen now shows the release's `release_notes` in a styled
+    "What's New" card above the team message.
+- Migration `029_seed_app_release_1614` activates `1.6.14` with
+  `min_supported_version_code = 23` (force update from 1.6.13 and older),
+  `push_pending = true`, and multi-line release notes, deactivating older Android
+  releases.
+- Release APK: version code 23 / `1.6.14`, 51,824,021 bytes, SHA-256
+  `523f482048a18d716e17850d72398cc2769a47bde30d9fa84ba3df0060e8fffd`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.14.apk`; older
+  `v1.2.*` through `v1.6.13` website APK paths 301-redirect to it. The APK is
+  signed with the same Guardian AI upload certificate as 1.6.13 (certificate
+  SHA-256 `5687f0d2724babc7c26d13988f3739e462e9a42532cc4d24e9b983a8ea7957d6`).
+- Unit coverage: Android 95 tests; signed release assembly verified with
+  `apksigner`; backend migration/head and tests verified before deployment.
+- Platform limits remain in `docs/KNOWN_ISSUES.md`: USB blocking requires Device
+  Owner provisioning and OEM support; SIM serial access can be restricted; the
+  all-three-button hardware forced power-off cannot be blocked by an app.

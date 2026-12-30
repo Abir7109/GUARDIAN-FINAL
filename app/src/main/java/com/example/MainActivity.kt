@@ -709,6 +709,108 @@ private fun WellnessNavBarItem(
 }
 
 @Composable
+private fun ForceUpdateReleaseNotes(
+    versionName: String,
+    notes: String,
+) {
+    val lines = remember(notes) {
+        notes.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = SoftCreamSurface,
+        border = BorderStroke(1.dp, SoftOutline),
+        shadowElevation = 1.dp,
+    ) {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = CircleShape,
+                    color = ButterYellow,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = SoftCharcoal,
+                        modifier = Modifier
+                            .padding(6.dp)
+                            .size(15.dp),
+                    )
+                }
+                Spacer(Modifier.size(9.dp))
+                Text(
+                    text = "WHAT'S NEW IN ${versionName.uppercase()}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SoftCharcoal.copy(alpha = 0.76f),
+                    letterSpacing = 0.9.sp,
+                )
+            }
+            lines.forEachIndexed { index, line ->
+                val isBullet = line.startsWith("- ") || line.startsWith("• ") || line.startsWith("* ")
+                if (isBullet) {
+                    Row(
+                        modifier = Modifier.padding(top = 12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 7.dp)
+                                .size(6.dp)
+                                .background(ButterYellow, CircleShape),
+                        )
+                        Spacer(Modifier.size(9.dp))
+                        val bullet = line.drop(2).trim()
+                        val separator = bullet.indexOf(':')
+                        if (separator in 1..40) {
+                            Column {
+                                Text(
+                                    text = bullet.substring(0, separator + 1),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SoftCharcoal,
+                                    lineHeight = 18.sp,
+                                )
+                                Text(
+                                    text = bullet.substring(separator + 1).trim(),
+                                    fontSize = 13.sp,
+                                    color = SoftCharcoal.copy(alpha = 0.78f),
+                                    lineHeight = 18.sp,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = bullet,
+                                fontSize = 13.sp,
+                                color = SoftCharcoal.copy(alpha = 0.82f),
+                                lineHeight = 18.sp,
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = line,
+                        modifier = Modifier.padding(top = if (index == 0) 10.dp else 12.dp),
+                        fontSize = if (index == 0) 13.sp else 11.sp,
+                        fontWeight = if (index == 0) FontWeight.Medium else FontWeight.Normal,
+                        color = if (index == 0) {
+                            SoftCharcoal.copy(alpha = 0.86f)
+                        } else {
+                            SoftCharcoal.copy(alpha = 0.62f)
+                        },
+                        lineHeight = if (index == 0) 19.sp else 16.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ForceUpdateScreen(
     app: GuardianApplication,
     update: GuardUpdateManager.AvailableUpdate,
@@ -830,33 +932,7 @@ private fun ForceUpdateScreen(
                 color = SoftCharcoal.copy(alpha = 0.82f),
                 textAlign = TextAlign.Center,
             )
-            if (update.message.isNotBlank()) {
-                Spacer(Modifier.height(14.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = SoftCreamSurface,
-                    border = BorderStroke(1.dp, SoftOutline),
-                ) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text(
-                            text = "From the Guardian AI team",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TextMuted,
-                            letterSpacing = 0.8.sp,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = update.message,
-                            fontSize = 13.sp,
-                            color = SoftCharcoal.copy(alpha = 0.82f),
-                            textAlign = TextAlign.Start,
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(24.dp))
             Button(
                 onClick = {
                     downloadStarted = true
@@ -912,7 +988,7 @@ private fun ForceUpdateScreen(
                 color = SoftCharcoal.copy(alpha = 0.62f),
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             TextButton(
                 onClick = onRecheck,
                 modifier = Modifier.testTag("force_update_recheck"),
@@ -929,6 +1005,39 @@ private fun ForceUpdateScreen(
                     fontSize = 12.sp,
                     color = SoftCharcoal.copy(alpha = 0.72f),
                 )
+            }
+            if (update.releaseNotes.isNotBlank()) {
+                Spacer(Modifier.height(16.dp))
+                ForceUpdateReleaseNotes(
+                    versionName = update.versionName,
+                    notes = update.releaseNotes,
+                )
+            }
+            if (update.message.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = SoftCreamSurface,
+                    border = BorderStroke(1.dp, SoftOutline),
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text(
+                            text = "FROM THE GUARDIAN AI TEAM",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextMuted,
+                            letterSpacing = 0.8.sp,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = update.message,
+                            fontSize = 13.sp,
+                            color = SoftCharcoal.copy(alpha = 0.82f),
+                            textAlign = TextAlign.Start,
+                        )
+                    }
+                }
             }
         }
     }

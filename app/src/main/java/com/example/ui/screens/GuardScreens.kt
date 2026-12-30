@@ -615,11 +615,6 @@ fun GuardScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 GuardSwitchRow(
-                    label = if (bn) "সিম পরিবর্তন সতর্কতা" else "SIM change detection",
-                    checked = settings.sensorSim,
-                    onCheckedChange = viewModel::setSensorSim,
-                )
-                GuardSwitchRow(
                     label = if (bn) "রিবুটের পর গার্ড চালু" else "Restart Guard after reboot",
                     checked = settings.autoStart,
                     onCheckedChange = viewModel::setAutoStart,

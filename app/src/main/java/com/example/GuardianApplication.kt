@@ -20,6 +20,7 @@ import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardUpdateManager
 import com.example.guard.GuardUpdateRecovery
+import com.example.guard.GuardUsbMonitor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -131,6 +132,9 @@ class GuardianApplication : Application() {
         appScope.launch {
             guardPreferencesRepository.settingsFlow.collect { settings ->
                 GuardController.setArmed(settings.armed)
+                if (!settings.armed) {
+                    GuardUsbMonitor.restorePolicy(this@GuardianApplication)
+                }
                 GuardRemoteLogger.setTesterName(this@GuardianApplication, settings.testerName)
             }
         }

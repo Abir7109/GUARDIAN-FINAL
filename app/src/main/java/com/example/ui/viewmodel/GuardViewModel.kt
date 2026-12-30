@@ -21,8 +21,10 @@ import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardServiceController
 import com.example.guard.GuardSettings
+import com.example.guard.GuardSimMonitor
 import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardTriggerManager
+import com.example.guard.GuardUsbMonitor
 import com.example.guard.GuardWatchdog
 import com.example.security.KeystoreCryptoManager
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -324,12 +326,14 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             GuardNotificationHelper.createChannels(app)
+            GuardSimMonitor.rememberBaseline(app, force = true)
             repository.setArmed(true)
             GuardController.setArmed(true)
             val started = GuardServiceController.startProtection(app)
             if (!started) {
                 repository.setArmed(false)
                 GuardController.setArmed(false)
+                GuardUsbMonitor.restorePolicy(app)
                 GuardWatchdog.cancel(app)
                 GuardEventLogger.log(
                     app,
@@ -357,6 +361,7 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
                 GuardController.setArmed(false)
                 GuardWatchdog.cancel(app)
                 GuardServiceController.stopProtection(app)
+                GuardUsbMonitor.restorePolicy(app)
                 GuardLockdownController.release(app)
                 GuardTriggerManager.clearCooldown()
                 GuardEventLogger.log(app, GuardEventLogger.Types.DISARMED, "Guard disarmed", actorRole = "owner")
@@ -409,10 +414,6 @@ class GuardViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         return ok
-    }
-
-    fun setSensorSim(enabled: Boolean) {
-        viewModelScope.launch { repository.setSensorSim(enabled) }
     }
 
     fun setAutoStart(enabled: Boolean) {

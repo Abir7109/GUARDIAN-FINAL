@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.hardware.usb.UsbManager
 import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
@@ -34,11 +35,14 @@ import com.example.guard.GuardPermissions
 import com.example.guard.GuardPhotoCapture
 import com.example.guard.GuardPhotoDelivery
 import com.example.guard.GuardRemoteLogger
+import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardSettings
 import com.example.guard.GuardSimMonitor
+import com.example.guard.GuardTelemetryQueue
 import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardTriggerManager
 import com.example.guard.GuardTriggerSource
+import com.example.guard.GuardUsbMonitor
 import com.example.guard.GuardWatchdog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,8 +58,12 @@ class GuardProtectionService : Service() {
     )
     private var foregroundStarted = false
     private var registered = false
+    private var usbReceiverRegistered = false
     private var locationReceiverRegistered = false
     @Volatile private var settings = GuardSettings()
+    @Volatile private var tamperTriggering = false
+    private var lastUsbConnectedAt = 0L
+    private var lastUsbBlockedAt = 0L
     private var lastNotifiedArmed: Boolean? = null
     private var lastNotifiedPhotoCapture: Boolean? = null
     @Volatile private var cameraFgsActive = false
@@ -68,9 +76,19 @@ class GuardProtectionService : Service() {
     private val simReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != "android.intent.action.SIM_STATE_CHANGED") return
-            if (GuardSimMonitor.detectTamper(context, settings)) {
-                trigger(GuardTriggerSource.SIM)
+            handleSimTamper()
+        }
+    }
+
+    private val usbReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val action = intent.action ?: return
+            val state = if (action == GuardUsbMonitor.ACTION_USB_STATE) {
+                GuardUsbMonitor.stateFromIntent(context, intent)
+            } else {
+                GuardUsbMonitor.currentState(context)
             }
+            handleUsbState(state)
         }
     }
 
@@ -99,14 +117,22 @@ class GuardProtectionService : Service() {
                     stopSelf()
                     return@launch
                 }
+                GuardUsbMonitor.applyArmedPolicy(applicationContext)
                 settings = snapshot
                 startForegroundNotification(snapshot)
                 GuardSimMonitor.rememberBaseline(applicationContext)
                 GuardLocationAlertController.evaluate(this@GuardProtectionService, snapshot.armed)
+                scope.launch {
+                    delay(USB_INITIAL_CHECK_DELAY_MS)
+                    if (settings.armed) {
+                        handleUsbState(GuardUsbMonitor.currentState(applicationContext))
+                    }
+                }
                 prefs.settingsFlow.collect { updated ->
                     settings = updated
                     GuardLocationAlertController.evaluate(this@GuardProtectionService, updated.armed)
                     if (!updated.armed) {
+                        GuardUsbMonitor.restorePolicy(applicationContext)
                         stopSelf()
                     } else if (lastNotifiedArmed != updated.armed ||
                         lastNotifiedPhotoCapture != updated.photoCaptureEnabled
@@ -240,14 +266,113 @@ class GuardProtectionService : Service() {
         delay(SIM_TAMPER_INITIAL_DELAY_MS)
         while (true) {
             try {
-                if (settings.armed && GuardSimMonitor.detectTamper(this, settings)) {
-                    trigger(GuardTriggerSource.SIM)
-                }
+                handleSimTamper()
             } catch (e: Exception) {
                 Log.w(TAG, "SIM tamper check failed", e)
             }
             delay(SIM_TAMPER_INTERVAL_MS)
         }
+    }
+
+    private fun handleSimTamper() {
+        if (!settings.armed) return
+        val result = GuardSimMonitor.detectTamperResult(applicationContext, settings)
+        if (!result.tampered) return
+        val removed = result.kind == GuardSimMonitor.TamperKind.REMOVED
+        val eventType = if (removed) "sim_removed" else "sim_change"
+        val localType = if (removed) {
+            GuardEventLogger.Types.SIM_REMOVED
+        } else {
+            GuardEventLogger.Types.SIM_CHANGED
+        }
+        val note = if (removed) {
+            "SIM card removed while Guard was armed"
+        } else {
+            "SIM card changed while Guard was armed"
+        }
+        val metadata = mapOf(
+            "kind" to result.kind.name.lowercase(),
+            "was_present" to result.wasPresent.toString(),
+            "present" to result.present.toString(),
+            "fingerprint_changed" to result.fingerprintChanged.toString(),
+        )
+        GuardEventLogger.logAsync(applicationContext, localType, note, actorRole = "sim")
+        runCatching {
+            GuardTelemetryQueue(applicationContext).record(
+                eventType = eventType,
+                severity = "critical",
+                source = "sim",
+                note = note,
+                incidentId = GuardRuntimeStore(applicationContext).activeIncidentId,
+                metadata = metadata,
+            )
+            GuardTelemetryWorker.enqueue(applicationContext)
+        }.onFailure { Log.w(TAG, "Unable to queue SIM tamper telemetry", it) }
+        GuardRemoteLogger.logWarn(applicationContext, "sim", note, metadata)
+        triggerTamper(GuardTriggerSource.SIM)
+    }
+
+    @Synchronized
+    private fun handleUsbState(state: GuardUsbMonitor.UsbState) {
+        if (!settings.armed) return
+        val signalingBlocked = GuardUsbMonitor.isSignalingBlocked(applicationContext)
+        val action = GuardUsbMonitor.classify(state, signalingBlocked)
+        val now = System.currentTimeMillis()
+        when (action) {
+            GuardUsbMonitor.Action.CONNECTED -> {
+                if (now - lastUsbConnectedAt < USB_CONNECTED_EVENT_COOLDOWN_MS) return
+                lastUsbConnectedAt = now
+                logUsbEvent(state, blocked = false, signalingBlocked = signalingBlocked)
+                triggerTamper(GuardTriggerSource.USB)
+            }
+            GuardUsbMonitor.Action.BLOCKED -> {
+                if (now - lastUsbBlockedAt < USB_BLOCKED_EVENT_COOLDOWN_MS) return
+                lastUsbBlockedAt = now
+                logUsbEvent(state, blocked = true, signalingBlocked = signalingBlocked)
+            }
+            GuardUsbMonitor.Action.IGNORE -> Unit
+        }
+    }
+
+    private fun logUsbEvent(
+        state: GuardUsbMonitor.UsbState,
+        blocked: Boolean,
+        signalingBlocked: Boolean,
+    ) {
+        val note = if (blocked) {
+            "USB connection attempted while Guard was armed; USB data is blocked"
+        } else {
+            "USB data connection detected while Guard was armed"
+        }
+        val eventType = if (blocked) "usb_blocked" else "usb_connected"
+        val localType = if (blocked) {
+            GuardEventLogger.Types.USB_BLOCKED
+        } else {
+            GuardEventLogger.Types.USB_CONNECTED
+        }
+        val severity = if (blocked) "warning" else "critical"
+        val metadata = mapOf(
+            "connected" to state.connected.toString(),
+            "configured" to state.configured.toString(),
+            "host_connected" to state.hostConnected.toString(),
+            "device_count" to state.deviceCount.toString(),
+            "functions" to state.functions.joinToString(","),
+            "battery_plugged" to (state.batteryPlugged?.toString() ?: "unknown"),
+            "signaling_blocked" to signalingBlocked.toString(),
+        )
+        GuardEventLogger.logAsync(applicationContext, localType, note, actorRole = "usb")
+        runCatching {
+            GuardTelemetryQueue(applicationContext).record(
+                eventType = eventType,
+                severity = severity,
+                source = "usb",
+                note = note,
+                incidentId = GuardRuntimeStore(applicationContext).activeIncidentId,
+                metadata = metadata,
+            )
+            GuardTelemetryWorker.enqueue(applicationContext)
+        }.onFailure { Log.w(TAG, "Unable to queue USB telemetry", it) }
+        GuardRemoteLogger.logWarn(applicationContext, "usb", note, metadata)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -347,6 +472,15 @@ class GuardProtectionService : Service() {
             val simFilter = IntentFilter("android.intent.action.SIM_STATE_CHANGED")
             registerReceiver(simReceiver, simFilter)
         }
+        if (!usbReceiverRegistered) {
+            usbReceiverRegistered = true
+            val usbFilter = IntentFilter().apply {
+                addAction(GuardUsbMonitor.ACTION_USB_STATE)
+                addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+                addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
+            }
+            registerReceiver(usbReceiver, usbFilter)
+        }
         if (!locationReceiverRegistered) {
             locationReceiverRegistered = true
             val locationFilter = IntentFilter().apply {
@@ -357,13 +491,21 @@ class GuardProtectionService : Service() {
         }
     }
 
-    private fun trigger(source: GuardTriggerSource) {
-        if (GuardController.value.alarmActive) return
+    @Synchronized
+    private fun triggerTamper(source: GuardTriggerSource) {
+        if (GuardController.value.alarmActive || tamperTriggering) return
+        tamperTriggering = true
         scope.launch {
             try {
-                GuardTriggerManager.triggerFromSensor(this@GuardProtectionService, source)
+                GuardTriggerManager.triggerFromSensor(
+                    this@GuardProtectionService,
+                    source,
+                    tamper = true,
+                )
             } catch (e: Exception) {
-                Log.e(TAG, "Guard trigger failed for ${source.label}", e)
+                Log.e(TAG, "Guard tamper trigger failed for ${source.label}", e)
+            } finally {
+                tamperTriggering = false
             }
         }
     }
@@ -394,6 +536,13 @@ class GuardProtectionService : Service() {
             }
             registered = false
         }
+        if (usbReceiverRegistered) {
+            try {
+                unregisterReceiver(usbReceiver)
+            } catch (_: Exception) {
+            }
+            usbReceiverRegistered = false
+        }
         if (locationReceiverRegistered) {
             try {
                 unregisterReceiver(locationReceiver)
@@ -402,6 +551,7 @@ class GuardProtectionService : Service() {
             locationReceiverRegistered = false
         }
         if (!settings.armed || !GuardController.value.armed) {
+            GuardUsbMonitor.restorePolicy(applicationContext)
             GuardLocationAlertController.cancel(this)
             GuardNotificationHelper.cancelTriggerWarning(this)
         }
@@ -498,6 +648,9 @@ class GuardProtectionService : Service() {
         private const val LOCATION_ALERT_INTERVAL_MS = 15_000L
         private const val SIM_TAMPER_INITIAL_DELAY_MS = 8_000L
         private const val SIM_TAMPER_INTERVAL_MS = 10_000L
+        private const val USB_INITIAL_CHECK_DELAY_MS = 1_500L
+        private const val USB_CONNECTED_EVENT_COOLDOWN_MS = 30_000L
+        private const val USB_BLOCKED_EVENT_COOLDOWN_MS = 15_000L
         private const val TRIGGER_ACCESS_INTERVAL_MS = 30_000L
         private const val CAMERA_PROMOTION_RETRY_MS = 60_000L
     }

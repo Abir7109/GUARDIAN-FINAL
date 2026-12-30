@@ -64,6 +64,10 @@ object GuardCopy {
         "guard_power_shield_bypassed" -> if (bn) "পাওয়ার-অফ সুরক্ষা বাইপাস" else "Power-off shield bypassed"
         "guard_hardware_button_blocked" -> if (bn) "হার্ডওয়্যার বাটন ব্লক" else "Hardware button blocked"
         "guard_volume_key_blocked" -> if (bn) "ভলিউম কী ব্লক" else "Volume key blocked"
+        "guard_sim_removed" -> if (bn) "সিম খুলে ফেলা হয়েছে" else "SIM removed"
+        "guard_sim_changed" -> if (bn) "সিম পরিবর্তন" else "SIM changed"
+        "guard_usb_connected" -> if (bn) "ইউএসবি সংযোগ শনাক্ত" else "USB connection detected"
+        "guard_usb_blocked" -> if (bn) "ইউএসবি সংযোগ ব্লক" else "USB connection blocked"
         else -> eventType.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 
@@ -73,7 +77,7 @@ object GuardCopy {
         "pocket" -> if (bn) "পকেট সেন্সর" else "Pocket sensor"
         "charger" -> if (bn) "চার্জার খুলে ফেলা" else "Charger removed"
         "sim" -> if (bn) "সিম পরিবর্তন" else "SIM changed"
-        "usb" -> if (bn) "USB খুলে ফেলা" else "USB removed"
+        "usb" -> if (bn) "ইউএসবি সংযোগ" else "USB connection"
         "power" -> if (bn) "পাওয়ার মেনু" else "Power menu"
         "manual" -> if (bn) "ম্যানুয়াল" else "Manual"
         else -> source

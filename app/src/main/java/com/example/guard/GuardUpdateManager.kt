@@ -17,6 +17,7 @@ object GuardUpdateManager {
     private const val KEY_APK_URL = "apk_url"
     private const val KEY_SHA256 = "sha256"
     private const val KEY_MESSAGE = "message"
+    private const val KEY_RELEASE_NOTES = "release_notes"
 
     data class AvailableUpdate(
         val required: Boolean,
@@ -25,6 +26,7 @@ object GuardUpdateManager {
         val apkUrl: String,
         val sha256: String?,
         val message: String,
+        val releaseNotes: String = "",
     )
 
     fun requiredUpdate(context: Context): AvailableUpdate? {
@@ -44,6 +46,7 @@ object GuardUpdateManager {
             apkUrl = apkUrl,
             sha256 = prefs.getString(KEY_SHA256, null),
             message = prefs.getString(KEY_MESSAGE, "").orEmpty(),
+            releaseNotes = prefs.getString(KEY_RELEASE_NOTES, "").orEmpty(),
         )
     }
 
@@ -129,6 +132,7 @@ object GuardUpdateManager {
             .putString(KEY_APK_URL, update.apkUrl)
             .putString(KEY_SHA256, update.sha256)
             .putString(KEY_MESSAGE, resolvedMessage)
+            .putString(KEY_RELEASE_NOTES, update.releaseNotes)
             .apply()
     }
 

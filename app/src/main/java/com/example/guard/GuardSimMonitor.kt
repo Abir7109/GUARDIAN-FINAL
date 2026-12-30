@@ -18,6 +18,23 @@ object GuardSimMonitor {
         val fingerprint: String,
     )
 
+    enum class TamperKind {
+        NONE,
+        REMOVED,
+        CHANGED,
+    }
+
+    data class TamperResult(
+        val kind: TamperKind,
+        val wasPresent: Boolean,
+        val present: Boolean,
+        val fingerprintChanged: Boolean,
+    ) {
+        val tampered: Boolean
+            get() = kind != TamperKind.NONE
+    }
+
+    @Synchronized
     fun rememberBaseline(context: Context, force: Boolean = false) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!force && prefs.getBoolean(KEY_BASELINE_SET, false)) return
@@ -30,15 +47,17 @@ object GuardSimMonitor {
             .apply()
     }
 
-    fun detectTamper(context: Context, settings: GuardSettings): Boolean {
-        if (!settings.armed || !settings.sensorSim) return false
+    @Synchronized
+    fun detectTamperResult(context: Context, settings: GuardSettings): TamperResult {
+        val none = TamperResult(TamperKind.NONE, wasPresent = false, present = false, fingerprintChanged = false)
+        if (!settings.armed) return none
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_BASELINE_SET, false)) {
             rememberBaseline(context)
-            return false
+            return none
         }
         val snapshot = snapshot(context)
-        val present = snapshot.present ?: return false
+        val present = snapshot.present ?: return none
         val wasPresent = prefs.getBoolean(KEY_PRESENT, true)
         val storedFingerprint = prefs.getString(KEY_FINGERPRINT, "") ?: ""
         val removed = wasPresent && !present
@@ -50,8 +69,21 @@ object GuardSimMonitor {
             .putBoolean(KEY_PRESENT, present)
             .putString(KEY_FINGERPRINT, snapshot.fingerprint)
             .apply()
-        return removed || changed
+        val kind = when {
+            removed -> TamperKind.REMOVED
+            changed -> TamperKind.CHANGED
+            else -> TamperKind.NONE
+        }
+        return TamperResult(
+            kind = kind,
+            wasPresent = wasPresent,
+            present = present,
+            fingerprintChanged = changed,
+        )
     }
+
+    fun detectTamper(context: Context, settings: GuardSettings): Boolean =
+        detectTamperResult(context, settings).tampered
 
     private fun snapshot(context: Context): Snapshot {
         return try {
@@ -68,7 +100,11 @@ object GuardSimMonitor {
                 Manifest.permission.READ_PHONE_STATE,
             ) == PackageManager.PERMISSION_GRANTED
             @Suppress("DEPRECATION")
-            val serial = if (serialAvailable) tm.simSerialNumber?.takeIf { it.isNotBlank() } else null
+            val serial = if (serialAvailable) {
+                runCatching { tm.simSerialNumber }.getOrNull()?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
             val fingerprint = serial ?: buildList {
                 tm.simOperator?.takeIf { it.isNotBlank() }?.let(::add)
                 tm.simCountryIso?.takeIf { it.isNotBlank() }?.let(::add)

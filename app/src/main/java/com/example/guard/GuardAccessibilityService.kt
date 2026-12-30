@@ -117,6 +117,7 @@ class GuardAccessibilityService : AccessibilityService() {
             runtimeStore.isLockdownActive ||
             GuardController.value.alarmActive ||
             GuardController.value.sirenActive
+        val powerGuardActive = GuardVolumeShield.isPowerGuardActive(this)
         val shadeActive = activeWindowIsNotificationShade()
         val potentialPowerMenu = GuardPowerMenuDetector.isPotentialPowerMenuPackage(packageName)
         val eventText = if (potentialPowerMenu) {
@@ -152,7 +153,7 @@ class GuardAccessibilityService : AccessibilityService() {
             val rootText = readActiveWindowText()
             if (rootText.isNotBlank()) {
                 val detected = if (shadeActive) {
-                    alarmActive &&
+                    powerGuardActive &&
                         GuardPowerMenuDetector.looksLikeShadePowerDialog(packageName, rootText)
                 } else {
                     GuardPowerMenuDetector.looksLikePowerMenu(packageName, className, rootText)
@@ -219,7 +220,7 @@ class GuardAccessibilityService : AccessibilityService() {
                     if (powerGuardActive && !shieldActive) {
                         mainHandler.postDelayed({
                             if (isPowerMenuVisible()) {
-                                dismissPowerMenuNow()
+                                handlePowerMenuDetected("power_key", "short_power_press")
                             }
                         }, POWER_KEY_MENU_CHECK_DELAY_MS)
                     }
@@ -440,7 +441,7 @@ class GuardAccessibilityService : AccessibilityService() {
                 val pkg = root.packageName?.toString().orEmpty()
                 if (pkg == applicationContext.packageName) continue
                 if (isNotificationShadeWindow(window)) {
-                    if (GuardVolumeShield.isShieldActive(this) &&
+                    if (GuardVolumeShield.isPowerGuardActive(this) &&
                         GuardPowerMenuDetector.looksLikeShadePowerDialog(pkg, collectText(root))
                     ) {
                         return true

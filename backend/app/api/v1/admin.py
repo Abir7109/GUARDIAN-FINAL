@@ -1303,9 +1303,12 @@ async def get_emergency_brief(
         "lockdown_engaged",
         "power_menu_dismissed",
         "power_shield_bypassed",
+        "power_shutdown_observed",
         "guard_trigger",
         "sim_change",
         "sim_removed",
+        "usb_connected",
+        "usb_blocked",
     }
 
     incident: Incident | None = None
@@ -2150,7 +2153,10 @@ def get_guard_live_map(
             "lockdown_engaged",
             "power_menu_dismissed",
             "power_shield_bypassed",
+            "power_shutdown_observed",
             "guard_trigger",
+            "usb_connected",
+            "usb_blocked",
         }:
             continue
         device = db.get(GuardDevice, event.device_id)

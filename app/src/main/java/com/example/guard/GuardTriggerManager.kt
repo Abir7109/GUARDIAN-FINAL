@@ -142,7 +142,11 @@ object GuardTriggerManager {
         return triggered
     }
 
-    suspend fun triggerFromSensor(context: Context, source: GuardTriggerSource): Boolean {
+    suspend fun triggerFromSensor(
+        context: Context,
+        source: GuardTriggerSource,
+        tamper: Boolean = false,
+    ): Boolean {
         val app = context.applicationContext as? GuardianApplication ?: return false
         val settings = app.guardPreferencesRepository.snapshot()
         if (!settings.armed) {
@@ -154,28 +158,35 @@ object GuardTriggerManager {
             return false
         }
 
-        val location = if (GuardLocationConsent.isGranted(context)) {
-            GuardLocationHelper.getCurrentLocation(context)
-        } else {
-            null
-        }
-        if (GuardSafeZone.isInside(settings, location)) {
-            GuardEventLogger.log(
-                context,
-                GuardEventLogger.Types.TRIGGER,
-                "${source.label} detected inside configured safe zone; siren suppressed",
-                location = location,
-            )
-            GuardRemoteLogger.logInfo(
-                context,
-                "trigger",
-                "${source.label} sensor event suppressed inside safe zone",
-                mapOf("source" to source.label),
-            )
-            return false
+        if (!tamper) {
+            val location = if (GuardLocationConsent.isGranted(context)) {
+                GuardLocationHelper.getCurrentLocation(context)
+            } else {
+                null
+            }
+            if (GuardSafeZone.isInside(settings, location)) {
+                GuardEventLogger.log(
+                    context,
+                    GuardEventLogger.Types.TRIGGER,
+                    "${source.label} detected inside configured safe zone; siren suppressed",
+                    location = location,
+                )
+                GuardRemoteLogger.logInfo(
+                    context,
+                    "trigger",
+                    "${source.label} sensor event suppressed inside safe zone",
+                    mapOf("source" to source.label),
+                )
+                return false
+            }
         }
 
-        return trigger(context, source, settings.lastTriggerSender.ifBlank { null }, bypassCooldown = false)
+        return trigger(
+            context = context,
+            source = source,
+            sender = settings.lastTriggerSender.ifBlank { null },
+            bypassCooldown = tamper,
+        )
     }
 
     suspend fun trigger(

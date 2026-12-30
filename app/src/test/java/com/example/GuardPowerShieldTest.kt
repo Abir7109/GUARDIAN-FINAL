@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.os.BatteryManager
 import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
 import com.example.guard.GuardConstants
@@ -16,6 +17,7 @@ import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardTelemetryQueue
 import com.example.guard.GuardTriggerRouting
 import com.example.guard.GuardTriggerSource
+import com.example.guard.GuardUsbMonitor
 import com.example.guard.GuardVolumeShield
 import com.example.guard.service.GuardLocationSharingService
 import com.example.guard.service.GuardSirenService
@@ -117,6 +119,73 @@ class GuardPowerShieldTest {
                 "com.android.systemui",
                 "Notifications Quick settings",
             ),
+        )
+    }
+
+    @Test
+    fun usbMonitorIgnoresChargersBlocksPreventedAttemptsAndDetectsData() {
+        val charger = Intent().apply {
+            putExtra("connected", true)
+            putExtra("configured", false)
+        }
+        val chargerAc = GuardUsbMonitor.parseState(
+            charger,
+            deviceCount = 0,
+            batteryPlugged = BatteryManager.BATTERY_PLUGGED_AC,
+        )
+        assertTrue(chargerAc.plugged)
+        assertFalse(chargerAc.dataCapable)
+        assertEquals(
+            GuardUsbMonitor.Action.IGNORE,
+            GuardUsbMonitor.classify(chargerAc, signalingBlocked = false),
+        )
+        assertEquals(
+            GuardUsbMonitor.Action.IGNORE,
+            GuardUsbMonitor.classify(chargerAc, signalingBlocked = true),
+        )
+
+        val chargerUsb = GuardUsbMonitor.parseState(
+            charger,
+            deviceCount = 0,
+            batteryPlugged = BatteryManager.BATTERY_PLUGGED_USB,
+        )
+        assertEquals(
+            GuardUsbMonitor.Action.IGNORE,
+            GuardUsbMonitor.classify(chargerUsb, signalingBlocked = false),
+        )
+        assertEquals(
+            GuardUsbMonitor.Action.BLOCKED,
+            GuardUsbMonitor.classify(chargerUsb, signalingBlocked = true),
+        )
+
+        val data = Intent().apply {
+            putExtra("connected", true)
+            putExtra("configured", true)
+            putExtra("mtp", true)
+        }
+        val dataState = GuardUsbMonitor.parseState(
+            data,
+            deviceCount = 0,
+            batteryPlugged = BatteryManager.BATTERY_PLUGGED_USB,
+        )
+        assertTrue(dataState.dataCapable)
+        assertEquals(listOf("mtp"), dataState.functions)
+        assertEquals(
+            GuardUsbMonitor.Action.CONNECTED,
+            GuardUsbMonitor.classify(dataState, signalingBlocked = false),
+        )
+        assertEquals(
+            GuardUsbMonitor.Action.CONNECTED,
+            GuardUsbMonitor.classify(dataState, signalingBlocked = true),
+        )
+
+        val host = GuardUsbMonitor.parseState(
+            Intent().apply { putExtra("host_connected", true) },
+        )
+        assertTrue(host.dataCapable)
+        assertEquals(
+            GuardUsbMonitor.Action.CONNECTED,
+            GuardUsbMonitor.classify(host, signalingBlocked = false),
         )
     }
 

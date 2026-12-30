@@ -144,8 +144,9 @@ moved to **Resolved** only after a verified fix.
 - **Reported:** 2026-12-29 by the owner after the `1.6.12` rollout (exact
   installed version not confirmed; ADB serial `626d456` disconnected).
 - **Status:** Open — hardware/platform limit. Best-effort Android hardening
-  shipped in `1.6.13` (migration `028_seed_app_release_1613`); 93 unit tests
-  pass, pending live device verification.
+  shipped in `1.6.13` (migration `028_seed_app_release_1613`), with armed
+  shutdown observation added in `1.6.14` (migration `029_seed_app_release_1614`);
+  95 unit tests pass, pending live device verification.
 - **Symptom:** During an active lockdown, holding all three physical buttons
   (`Power + Volume Up + Volume Down`) turns the device off immediately. The
   siren and alarm UI stop and the lockdown state ends until the device boots
@@ -202,5 +203,34 @@ moved to **Resolved** only after a verified fix.
   show fake shutdown + critical telemetry, and that a forced-off/reboot device
   restores lockdown after boot with the correct bypass metadata. Verify Device
   Owner lock-task behavior separately on a test-provisioned device.
+
+### KI-004 - Armed SIM/USB/power-menu protections are best-effort on some devices (Medium — platform limits)
+
+- **Status:** Open — shipped in Android `1.6.14` (migration
+  `029_seed_app_release_1614`); 95 unit tests pass, pending live device
+  verification with ADB disconnected.
+- **Armed power menu:** `GuardAccessibilityService` dismisses detected software
+  power/global-actions dialogs while Guard is armed and logs
+  `power_menu_dismissed`. OEM dialogs with unrecognized window/text structure
+  may not be detected, and an accessibility service cannot suppress a
+  hardware/PMIC power cut.
+- **Armed shutdown:** `GuardShutdownReceiver` records
+  `power_shutdown_observed` (`critical` during lockdown, `warning` otherwise)
+  when Android broadcasts the shutdown. A firmware/PMIC forced-off path may not
+  deliver that broadcast; boot-restore bypass reporting remains the fallback.
+- **SIM swap:** Removal/change detection runs while armed without safe-zone or
+  cooldown suppression. On Android 10+ devices where SIM serial/ICC access is
+  restricted, matching falls back to carrier/country/display-name fingerprints,
+  so a swap between SIMs with identical fingerprints may not be distinguishable.
+- **USB data guard:** Device Owner policy blocks USB data signaling while armed
+  (`GuardUsbMonitor`), and detected data-capable connections are alerted, while
+  charging-only connections are ignored. The block requires Device Owner
+  provisioning plus OEM/API support; on non-Device-Owner or unsupported devices
+  only detection/alerting is available. Normal USB behavior is restored on
+  disarm and startup cleanup.
+- **Verification still required:** On a provisioned test device, arm Guard,
+  attempt the software power menu, insert a data-capable USB cable and a
+  charging-only cable, remove/swap the SIM, disarm Guard and confirm normal
+  behavior, and confirm the expected telemetry appears in the admin feed.
 
 ## Resolved

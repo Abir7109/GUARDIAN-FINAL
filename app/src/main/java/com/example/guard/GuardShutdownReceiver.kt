@@ -42,6 +42,22 @@ class GuardShutdownReceiver : BroadcastReceiver() {
                         "Device shutting down while Guard was armed",
                         location = location,
                     )
+                    runCatching {
+                        GuardTelemetryQueue(context).record(
+                            eventType = "power_shutdown_observed",
+                            severity = if (lockdownActive) "critical" else "warning",
+                            source = "power",
+                            note = "Device shutdown observed while Guard was armed",
+                            incidentId = runtime.activeIncidentId,
+                            latitude = location?.latitude,
+                            longitude = location?.longitude,
+                            metadata = mapOf(
+                                "action" to action,
+                                "lockdown_active" to lockdownActive.toString(),
+                            ),
+                        )
+                        GuardTelemetryWorker.enqueue(context)
+                    }.onFailure { Log.w(TAG, "Unable to queue shutdown telemetry", it) }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Guard shutdown logging failed", e)

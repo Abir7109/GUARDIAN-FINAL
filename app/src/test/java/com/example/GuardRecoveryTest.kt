@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.ComponentName
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Looper
 import android.provider.Settings
@@ -8,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.guard.GuardController
 import com.example.guard.GuardNotificationListenerService
 import com.example.guard.GuardNotificationRecovery
+import com.example.guard.GuardUpdateManager
 import com.example.guard.GuardUpdateRecovery
 import java.time.Duration
 import kotlinx.coroutines.runBlocking
@@ -38,6 +40,10 @@ class GuardRecoveryTest {
             PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
             PackageManager.DONT_KILL_APP,
         )
+        app.getSharedPreferences("guard_update_state", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
     }
 
     @Test
@@ -126,5 +132,26 @@ class GuardRecoveryTest {
         GuardUpdateRecovery.recover(app, "test")
 
         assertTrue(GuardUpdateRecovery.isPending(app))
+    }
+
+    @Test
+    fun storedForceUpdateKeepsReleaseNotesForUpdateScreen() {
+        val app = ApplicationProvider.getApplicationContext<GuardianApplication>()
+        val notes = "Guardian AI 1.6.14 - smarter protection\n\n- SIM-swap defense: alerts immediately"
+        app.getSharedPreferences("guard_update_state", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("required", true)
+            .putInt("version_code", BuildConfig.VERSION_CODE + 1)
+            .putString("version_name", "1.6.14")
+            .putString("apk_url", "https://guardianlock.netlify.app/apk/guardian-ai-v1.6.14.apk")
+            .putString("sha256", "abc123")
+            .putString("message", "Install this update to continue.")
+            .putString("release_notes", notes)
+            .commit()
+
+        val update = GuardUpdateManager.requiredUpdate(app)
+
+        assertEquals("1.6.14", update?.versionName)
+        assertEquals(notes, update?.releaseNotes)
     }
 }
