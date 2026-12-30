@@ -803,3 +803,36 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
 - Platform limits remain in `docs/KNOWN_ISSUES.md`: USB blocking requires Device
   Owner provisioning and OEM support; SIM serial access can be restricted; the
   all-three-button hardware forced power-off cannot be blocked by an app.
+
+## 1.6.15 — HyperOS power-menu detection and dismissal fix
+
+- Required fix for 1.6.14 and older on Xiaomi / HyperOS (Android 16) devices:
+  - `GuardPowerMenuDetector` now recognizes the observed
+    `miui.systemui.plugin` / `com.miui.systemui.plugin` SystemUI dialog packages
+    and any package containing `systemui`, so armed detection no longer ignores
+    the HyperOS `android.app.Dialog` power menu.
+  - `GuardAccessibilityService` now sends `ACTION_DISMISS` and clicks
+    dismiss/cancel labels across recognized power-menu windows instead of only
+    `rootInActiveWindow`.
+  - Dismissal is retried, and if a power menu is still visible while Guard is
+    armed or shielded, the service falls back to `GLOBAL_ACTION_LOCK_SCREEN` so
+    the menu cannot remain available for selecting Power off. Short power
+    presses and disarmed behavior remain normal.
+  - Regression coverage added for `miui.systemui.plugin` dialogs and false
+    positives; `power_menu_dismissed` telemetry now records the HyperOS plugin
+    package when the dialog is detected.
+- Migration `030_seed_app_release_1615` activates `1.6.15` with
+  `min_supported_version_code = 24` (force update from 1.6.14 and older),
+  `push_pending = true`, and multi-line release notes, deactivating older Android
+  releases.
+- Release APK: version code 24 / `1.6.15`, 51,824,017 bytes, SHA-256
+  `47e27fab66ef4f076156af8357d3b888fd98b007a00a876547865884c7c056f0`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.15.apk`; older
+  `v1.2.*` through `v1.6.14` website APK paths 301-redirect to it. The APK is
+  signed with the same Guardian AI upload certificate as 1.6.14 (certificate
+  SHA-256 `5687f0d2724babc7c26d13988f3739e462e9a42532cc4d24e9b983a8ea7957d6`).
+- Unit coverage: Android 96 tests; signed release assembly verified with
+  `apksigner`; backend migration/head and tests verified before deployment.
+- Platform limits remain in `docs/KNOWN_ISSUES.md`: power-menu interception is
+  best-effort via AccessibilityService; hardware/PMIC forced power-off cannot be
+  blocked by an app.

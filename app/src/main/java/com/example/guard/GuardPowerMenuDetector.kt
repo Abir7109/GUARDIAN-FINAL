@@ -6,6 +6,8 @@ object GuardPowerMenuDetector {
         "com.android.internal.systemui",
         "com.google.android.systemui",
         "com.miui.systemui",
+        "miui.systemui.plugin",
+        "com.miui.systemui.plugin",
         "com.oplus.systemui",
         "com.coloros.systemui",
         "com.oneplus.systemui",
@@ -263,8 +265,10 @@ object GuardPowerMenuDetector {
         "kanselahin",
     )
 
-    fun isSystemUiLikePackage(packageName: String): Boolean =
-        packageName.lowercase() in systemUiPackages
+    fun isSystemUiLikePackage(packageName: String): Boolean {
+        val pkg = packageName.lowercase()
+        return pkg in systemUiPackages || pkg.contains("systemui")
+    }
 
     fun isNotificationShadeLike(title: String, className: String): Boolean {
         val value = "$title $className".lowercase()
@@ -273,7 +277,7 @@ object GuardPowerMenuDetector {
 
     fun isPotentialPowerMenuPackage(packageName: String): Boolean {
         val pkg = packageName.lowercase()
-        return pkg in systemUiPackages || pkg in ambiguousPowerPackages || pkg in unambiguousPowerPackages
+        return isSystemUiLikePackage(pkg) || pkg in ambiguousPowerPackages || pkg in unambiguousPowerPackages
     }
 
     fun isSafeWindowPackage(packageName: String): Boolean =
@@ -311,7 +315,7 @@ object GuardPowerMenuDetector {
     fun isProbablePowerWindow(packageName: String, className: String): Boolean {
         val pkg = packageName.lowercase()
         if (pkg in unambiguousPowerPackages) return true
-        if (pkg !in systemUiPackages && pkg !in ambiguousPowerPackages) return false
+        if (!isSystemUiLikePackage(pkg) && pkg !in ambiguousPowerPackages) return false
         val classLower = className.lowercase()
         if (nonPowerClassMarkers.any { classLower.contains(it) }) return false
         return classMarkers.any { classLower.contains(it) }
@@ -325,7 +329,7 @@ object GuardPowerMenuDetector {
     ): Boolean {
         val pkg = packageName.lowercase()
         if (pkg in unambiguousPowerPackages) return true
-        if (pkg !in systemUiPackages && pkg !in ambiguousPowerPackages) return false
+        if (!isSystemUiLikePackage(pkg) && pkg !in ambiguousPowerPackages) return false
 
         val classLower = className.lowercase()
         val textLower = "$text $windowTitle".lowercase()
@@ -349,7 +353,7 @@ object GuardPowerMenuDetector {
 
     fun looksLikeShadePowerDialog(packageName: String, text: String): Boolean {
         val pkg = packageName.lowercase()
-        if (pkg !in systemUiPackages && pkg !in ambiguousPowerPackages) return false
+        if (!isSystemUiLikePackage(pkg) && pkg !in ambiguousPowerPackages) return false
         val textLower = text.lowercase()
         if (textLower.isBlank()) return false
         val strongHits = strongTextMarkers.count { textLower.contains(it) }

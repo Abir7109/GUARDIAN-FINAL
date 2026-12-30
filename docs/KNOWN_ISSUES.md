@@ -207,13 +207,24 @@ moved to **Resolved** only after a verified fix.
 ### KI-004 - Armed SIM/USB/power-menu protections are best-effort on some devices (Medium — platform limits)
 
 - **Status:** Open — shipped in Android `1.6.14` (migration
-  `029_seed_app_release_1614`); 95 unit tests pass, pending live device
-  verification with ADB disconnected.
+  `029_seed_app_release_1614`); Xiaomi / HyperOS detection and dismissal gap
+  fixed in `1.6.15` (migration `030_seed_app_release_1615`); 96 unit tests pass,
+  pending live device verification with ADB disconnected.
 - **Armed power menu:** `GuardAccessibilityService` dismisses detected software
   power/global-actions dialogs while Guard is armed and logs
-  `power_menu_dismissed`. OEM dialogs with unrecognized window/text structure
-  may not be detected, and an accessibility service cannot suppress a
-  hardware/PMIC power cut.
+  `power_menu_dismissed`. `1.6.15` adds `miui.systemui.plugin` /
+  SystemUI-plugin package detection (observed on the owner's Xiaomi
+  `24115RA8EG` running Android 16), `ACTION_DISMISS` across recognized power
+  windows, retries, and a `GLOBAL_ACTION_LOCK_SCREEN` fallback if a menu remains
+  visible. OEM dialogs with unrecognized window/text structure may still evade
+  detection, and an accessibility service cannot suppress a hardware/PMIC power
+  cut. Guard must be armed for this protection; the latest owner heartbeat after
+  the report was disarmed with the protection service stopped, so the test may
+  have run with Guard off.
+- **Diagnostics from the 2026-12-30 report:** no `power_menu_dismissed` events
+  were queued on `1.6.14`, consistent with `miui.systemui.plugin` being excluded
+  from the detector's known SystemUI packages; earlier telemetry showed that
+  package owning the HyperOS power dialog during lockdown.
 - **Armed shutdown:** `GuardShutdownReceiver` records
   `power_shutdown_observed` (`critical` during lockdown, `warning` otherwise)
   when Android broadcasts the shutdown. A firmware/PMIC forced-off path may not

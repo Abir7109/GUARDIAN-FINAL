@@ -231,6 +231,38 @@ class GuardCoreTest {
     }
 
     @Test
+    fun hyperOsPowerPluginDialogIsRecognizedOnlyWithPowerText() {
+        assertTrue(GuardPowerMenuDetector.isSystemUiLikePackage("miui.systemui.plugin"))
+        assertTrue(GuardPowerMenuDetector.isPotentialPowerMenuPackage("miui.systemui.plugin"))
+        assertTrue(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "miui.systemui.plugin",
+                "android.app.Dialog",
+                "Power off\nReboot\nEmergency",
+            ),
+        )
+        assertTrue(
+            GuardPowerMenuDetector.looksLikeShadePowerDialog(
+                "miui.systemui.plugin",
+                "Power off\nRestart\nEmergency",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.isProbablePowerWindow(
+                "miui.systemui.plugin",
+                "android.app.Dialog",
+            ),
+        )
+        assertFalse(
+            GuardPowerMenuDetector.looksLikePowerMenu(
+                "miui.systemui.plugin",
+                "android.app.Dialog",
+                "Choose input method",
+            ),
+        )
+    }
+
+    @Test
     fun broadPowerDetectionCoversGenericSystemWindowsWithoutFalsePositives() {
         assertFalse(
             GuardPowerMenuDetector.isProbablePowerWindow(

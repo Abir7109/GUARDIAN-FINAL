@@ -385,13 +385,14 @@ class GuardAccessibilityService : AccessibilityService() {
 
         mainHandler.postDelayed({
             if (!isPowerMenuVisible()) return@postDelayed
+            sendCloseSystemDialogs()
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            clickDismissNode()
             if (GuardVolumeShield.isShieldActive(this@GuardAccessibilityService)) {
                 performGlobalAction(GLOBAL_ACTION_HOME)
                 GuardEmergencyLauncher.bringToFront(this@GuardAccessibilityService)
-            } else {
-                sendCloseSystemDialogs()
-                performGlobalAction(GLOBAL_ACTION_BACK)
             }
+            scheduleLockScreenFallback()
         }, 380L)
 
         mainHandler.postDelayed({
@@ -402,7 +403,19 @@ class GuardAccessibilityService : AccessibilityService() {
             if (GuardVolumeShield.isShieldActive(this@GuardAccessibilityService)) {
                 GuardEmergencyLauncher.bringToFront(this@GuardAccessibilityService)
             }
+            scheduleLockScreenFallback()
         }, 700L)
+    }
+
+    private fun scheduleLockScreenFallback() {
+        mainHandler.postDelayed({
+            if (GuardVolumeShield.isPowerGuardActive(this@GuardAccessibilityService) &&
+                isPowerMenuVisible() &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+            ) {
+                performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            }
+        }, 140L)
     }
 
     @SuppressLint("MissingPermission")
@@ -414,21 +427,51 @@ class GuardAccessibilityService : AccessibilityService() {
     }
 
     private fun clickDismissNode() {
-        val root = rootInActiveWindow ?: return
-        GuardPowerMenuDetector.dismissLabels().forEach { label ->
-            val nodes = try {
-                root.findAccessibilityNodeInfosByText(label)
-            } catch (_: Exception) {
-                emptyList()
+        val roots = mutableListOf<Pair<AccessibilityNodeInfo, String>>()
+        try {
+            rootInActiveWindow?.let { roots.add(it to "") }
+        } catch (_: Exception) {
+        }
+        try {
+            windows.orEmpty().forEach { window ->
+                val root = window.root ?: return@forEach
+                roots.add(root to window.title?.toString().orEmpty())
             }
-            nodes.orEmpty().forEach { node ->
-                val clickable = if (node.isClickable) {
-                    node
-                } else {
-                    generateSequence(node.parent) { it.parent }
-                        .firstOrNull { it.isClickable }
+        } catch (_: Exception) {
+        }
+
+        roots.forEach { (root, title) ->
+            val pkg = root.packageName?.toString().orEmpty()
+            if (pkg == applicationContext.packageName) return@forEach
+            if (!GuardPowerMenuDetector.isPotentialPowerMenuPackage(pkg)) return@forEach
+            val className = root.className?.toString().orEmpty()
+            val text = collectText(root)
+            val looksLikePowerMenu =
+                GuardPowerMenuDetector.looksLikePowerMenu(pkg, className, text, title) ||
+                    GuardPowerMenuDetector.looksLikePowerWindowClass(className) ||
+                    GuardPowerMenuDetector.looksLikePowerText(text) ||
+                    GuardPowerMenuDetector.looksLikeShadePowerDialog(pkg, text)
+            if (!looksLikePowerMenu) return@forEach
+
+            try {
+                root.performAction(AccessibilityNodeInfo.ACTION_DISMISS)
+            } catch (_: Exception) {
+            }
+            GuardPowerMenuDetector.dismissLabels().forEach { label ->
+                val nodes = try {
+                    root.findAccessibilityNodeInfosByText(label)
+                } catch (_: Exception) {
+                    emptyList()
                 }
-                clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                nodes.orEmpty().forEach { node ->
+                    val clickable = if (node.isClickable) {
+                        node
+                    } else {
+                        generateSequence(node.parent) { it.parent }
+                            .firstOrNull { it.isClickable }
+                    }
+                    clickable?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
             }
         }
     }
