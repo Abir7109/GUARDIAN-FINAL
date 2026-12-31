@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -94,6 +94,11 @@ from app.services.emergency_contact import (
     sms_failure_reason,
 )
 from app.services.guard_devices import has_location_consent
+from app.services.shutdown_alerts import (
+    SHUTDOWN_EVENT_TYPES,
+    latest_capture_for,
+    public_media_urls,
+)
 
 router = APIRouter(prefix="/admin", tags=["Administration & Reviewer"])
 rag_pipeline = HybridRAGPipeline()
@@ -1304,6 +1309,8 @@ async def get_emergency_brief(
         "power_menu_dismissed",
         "power_shield_bypassed",
         "power_shutdown_observed",
+        "shutdown_alert",
+        "shutdown_detected",
         "guard_trigger",
         "sim_change",
         "sim_removed",
@@ -2083,10 +2090,12 @@ def guard_device_emergency_contact_call_intent(
 
 @router.get("/guard/live-map")
 def get_guard_live_map(
+    request: Request,
     admin: User = Depends(require_roles("reviewer", "admin")),
     db: Session = Depends(get_db),
 ):
     now = datetime.now(timezone.utc)
+    media_base = (get_settings().public_base_url or str(request.base_url)).rstrip("/")
     devices = db.query(GuardDevice).order_by(GuardDevice.last_seen_at.desc()).all()
     device_items = []
     for device in devices:
@@ -2154,6 +2163,8 @@ def get_guard_live_map(
             "power_menu_dismissed",
             "power_shield_bypassed",
             "power_shutdown_observed",
+            "shutdown_alert",
+            "shutdown_detected",
             "guard_trigger",
             "usb_connected",
             "usb_blocked",
@@ -2166,6 +2177,15 @@ def get_guard_live_map(
         if sharing:
             latitude = event.latitude if event.latitude is not None else device.last_latitude
             longitude = event.longitude if event.longitude is not None else device.last_longitude
+        photo_session, photo_media = latest_capture_for(
+            db, device_id=event.device_id, incident_id=incident.id, now=now
+        )
+        photo_url = None
+        photo_captured_at = None
+        if photo_session is not None and photo_media is not None:
+            _, photo_url = public_media_urls(media_base, photo_session, photo_media)
+            captured = _as_utc(photo_media.captured_at)
+            photo_captured_at = captured.isoformat() if captured else None
         emergencies[incident.id] = {
             "incident_id": incident.id,
             "device_id": event.device_id,
@@ -2174,6 +2194,7 @@ def get_guard_live_map(
             "category": incident.category,
             "status": incident.status,
             "severity": event.severity,
+            "event_type": event.event_type,
             "source": event.source or event.event_type,
             "note": event.note,
             "latitude": latitude,
@@ -2181,12 +2202,78 @@ def get_guard_live_map(
             "occurred_at": event.occurred_at.isoformat(),
             "case_file_status": case_file_status(db, incident.id),
             "emergency_contact": incident_contact_summary(db, incident),
+            "photo_url": photo_url,
+            "photo_captured_at": photo_captured_at,
         }
+
+    shutdown_events = (
+        db.query(GuardEvent)
+        .filter(
+            GuardEvent.occurred_at >= cutoff,
+            GuardEvent.event_type.in_(SHUTDOWN_EVENT_TYPES),
+        )
+        .order_by(GuardEvent.occurred_at.desc())
+        .limit(200)
+        .all()
+    )
+    shutdown_alerts: list[dict] = []
+    seen_shutdown_devices: set[str] = set()
+    for event in shutdown_events:
+        if event.device_id in seen_shutdown_devices:
+            continue
+        seen_shutdown_devices.add(event.device_id)
+        device = db.get(GuardDevice, event.device_id)
+        if device is None:
+            continue
+        owner = db.get(User, device.user_id)
+        if owner is None or owner.deleted_at is not None:
+            continue
+        sharing = bool(device.location_sharing)
+        latitude = None
+        longitude = None
+        if sharing:
+            latitude = event.latitude if event.latitude is not None else device.last_latitude
+            longitude = event.longitude if event.longitude is not None else device.last_longitude
+        photo_session, photo_media = latest_capture_for(
+            db, device_id=device.id, incident_id=event.incident_id, now=now
+        )
+        photo_url = None
+        view_url = None
+        photo_captured_at = None
+        if photo_session is not None and photo_media is not None:
+            view_url, photo_url = public_media_urls(media_base, photo_session, photo_media)
+            captured = _as_utc(photo_media.captured_at)
+            photo_captured_at = captured.isoformat() if captured else None
+        owner_name = (owner.profile.full_name if owner.profile else None) or owner.email
+        shutdown_alerts.append(
+            {
+                "id": event.id,
+                "event_id": event.id,
+                "event_type": event.event_type,
+                "device_id": device.id,
+                "device_label": device.label,
+                "user_id": device.user_id,
+                "owner_label": owner_name,
+                "incident_id": event.incident_id,
+                "title": "Device was switched off while Guard was ON",
+                "severity": event.severity,
+                "source": event.source or event.event_type,
+                "note": event.note,
+                "latitude": latitude,
+                "longitude": longitude,
+                "occurred_at": event.occurred_at.isoformat(),
+                "photo_url": photo_url,
+                "photo_captured_at": photo_captured_at,
+                "view_url": view_url,
+                "detected_by": (event.metadata_json or {}).get("detected_by"),
+            }
+        )
 
     return {
         "generated_at": now.isoformat(),
         "devices": device_items,
         "emergencies": list(emergencies.values()),
+        "shutdown_alerts": shutdown_alerts,
     }
 
 

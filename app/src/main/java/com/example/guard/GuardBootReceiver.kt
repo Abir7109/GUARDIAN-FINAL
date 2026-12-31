@@ -19,6 +19,7 @@ class GuardBootReceiver : BroadcastReceiver() {
         ) {
             return
         }
+        runCatching { NewYearCelebration.schedule(context) }
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {

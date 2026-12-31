@@ -34,6 +34,7 @@ import com.example.guard.GuardNotificationRecovery
 import com.example.guard.GuardPermissions
 import com.example.guard.GuardPhotoCapture
 import com.example.guard.GuardPhotoDelivery
+import com.example.guard.GuardPresenceReporter
 import com.example.guard.GuardRemoteLogger
 import com.example.guard.GuardRuntimeStore
 import com.example.guard.GuardSettings
@@ -51,6 +52,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class GuardProtectionService : Service() {
     private val scope = CoroutineScope(
@@ -133,6 +135,11 @@ class GuardProtectionService : Service() {
                     GuardLocationAlertController.evaluate(this@GuardProtectionService, updated.armed)
                     if (!updated.armed) {
                         GuardUsbMonitor.restorePolicy(applicationContext)
+                        CoroutineScope(Dispatchers.IO).launch {
+                            withTimeoutOrNull(5_000L) {
+                                GuardPresenceReporter.send(applicationContext, false, false)
+                            }
+                        }
                         stopSelf()
                     } else if (lastNotifiedArmed != updated.armed ||
                         lastNotifiedPhotoCapture != updated.photoCaptureEnabled
@@ -149,6 +156,7 @@ class GuardProtectionService : Service() {
         scope.launch { locationAlertLoop() }
         scope.launch { simTamperLoop() }
         scope.launch { triggerAccessLoop() }
+        scope.launch { presenceLoop() }
         GuardRemoteLogger.logInfo(
             this,
             "service",
@@ -247,6 +255,29 @@ class GuardProtectionService : Service() {
                 Log.w(TAG, "Routine location update failed", e)
             }
             delay(GuardConstants.ROUTINE_LOCATION_INTERVAL_MS)
+        }
+    }
+
+    private suspend fun presenceLoop() {
+        delay(2_000L)
+        var lastReportedArmed: Boolean? = null
+        while (true) {
+            val armed = runCatching { prefs?.snapshot()?.armed }.getOrNull() ?: settings.armed
+            val lockdown = armed &&
+                runCatching { GuardRuntimeStore(this).isLockdownActive }.getOrDefault(false)
+            if (armed) {
+                if (GuardPresenceReporter.send(this, armed = true, lockdownActive = lockdown)) {
+                    lastReportedArmed = true
+                }
+                delay(if (lockdown) PRESENCE_LOCKDOWN_INTERVAL_MS else PRESENCE_ARMED_INTERVAL_MS)
+            } else {
+                if (lastReportedArmed != false) {
+                    if (GuardPresenceReporter.send(this, armed = false, lockdownActive = false)) {
+                        lastReportedArmed = false
+                    }
+                }
+                delay(PRESENCE_IDLE_POLL_MS)
+            }
         }
     }
 
@@ -653,5 +684,8 @@ class GuardProtectionService : Service() {
         private const val USB_BLOCKED_EVENT_COOLDOWN_MS = 15_000L
         private const val TRIGGER_ACCESS_INTERVAL_MS = 30_000L
         private const val CAMERA_PROMOTION_RETRY_MS = 60_000L
+        private const val PRESENCE_ARMED_INTERVAL_MS = 45_000L
+        private const val PRESENCE_LOCKDOWN_INTERVAL_MS = 15_000L
+        private const val PRESENCE_IDLE_POLL_MS = 15_000L
     }
 }

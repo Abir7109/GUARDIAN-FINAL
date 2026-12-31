@@ -11,6 +11,7 @@ import {
   Map as MapIcon,
   MapPin,
   PhoneCall,
+  PowerOff,
   Radio,
   RefreshCw,
   ShieldAlert,
@@ -300,9 +301,11 @@ export default function LockdownAlertDialog({
 
   const dialogTitle = !selected
     ? "Security alert resolved"
-    : isLockdown
-      ? "Security lockdown triggered"
-      : "Guard emergency triggered";
+    : selected.kind === "shutdown"
+      ? "Device switched off while Guard was ON"
+      : isLockdown
+        ? "Security lockdown triggered"
+        : "Guard emergency triggered";
 
   return (
     <Modal
@@ -354,13 +357,19 @@ export default function LockdownAlertDialog({
                   >
                     {item.kind === "lockdown" ? (
                       <Lock className="h-4 w-4 shrink-0" />
+                    ) : item.kind === "shutdown" ? (
+                      <PowerOff className="h-4 w-4 shrink-0" />
                     ) : (
                       <ShieldAlert className="h-4 w-4 shrink-0" />
                     )}
                     <span className="min-w-0">
                       <span className="block truncate">{item.deviceLabel}</span>
                       <span className="block truncate font-normal opacity-80">
-                        {item.kind === "lockdown" ? "Lockdown active" : item.title}
+                        {item.kind === "lockdown"
+                          ? "Lockdown active"
+                          : item.kind === "shutdown"
+                            ? "Switched off while Guard was ON"
+                            : item.title}
                       </span>
                     </span>
                   </button>
@@ -375,6 +384,8 @@ export default function LockdownAlertDialog({
                 <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-danger/12 text-danger-fg">
                   {selected.kind === "lockdown" ? (
                     <Lock className="h-5 w-5" />
+                  ) : selected.kind === "shutdown" ? (
+                    <PowerOff className="h-5 w-5" />
                   ) : (
                     <ShieldAlert className="h-5 w-5" />
                   )}
@@ -395,7 +406,11 @@ export default function LockdownAlertDialog({
               </div>
               <div className="flex flex-col items-end gap-1 text-right">
                 <span className="text-xs font-semibold text-danger-fg">
-                  {selected.kind === "emergency" ? "Live emergency" : "Persisted lockdown"}
+                  {selected.kind === "emergency"
+                    ? "Live emergency"
+                    : selected.kind === "shutdown"
+                      ? "Forced power-off"
+                      : "Persisted lockdown"}
                 </span>
                 {selectedEmergency?.source && (
                   <span className="text-xs text-muted">
@@ -465,7 +480,11 @@ export default function LockdownAlertDialog({
                         ? humanize(selectedEmergency.source)
                         : selected.kind === "lockdown"
                           ? "Device heartbeat (persisted lockdown)"
-                          : "Guard telemetry"}
+                          : selected.kind === "shutdown"
+                            ? selected.eventType === "shutdown_alert"
+                              ? "Device shutdown broadcast"
+                              : "Backend presence watch (forced power-off)"
+                            : "Guard telemetry"}
                     </dd>
                   </div>
                   <div>
@@ -731,6 +750,29 @@ export default function LockdownAlertDialog({
             </div>
 
             <div className="space-y-4">
+              {selected.photoUrl && (
+                <section className="panel-soft p-3">
+                  <div className="mb-2 px-1">
+                    <p className="flex items-center gap-2 text-sm font-semibold text-ink">
+                      <PowerOff className="h-4 w-4 text-danger-fg" />
+                      Intruder photo
+                    </p>
+                    <p className="mt-0.5 text-xs leading-5 text-muted">
+                      Latest capture from the device
+                      {selected.photoCapturedAt
+                        ? ` • captured ${formatDateTime(selected.photoCapturedAt)}`
+                        : ""}
+                      .
+                    </p>
+                  </div>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={selected.photoUrl}
+                    alt="Latest intruder photo captured by the device"
+                    className="max-h-96 w-full rounded-xl border border-line bg-black/5 object-contain"
+                  />
+                </section>
+              )}
               <section className="panel-soft p-3">
                 <div className="mb-2 flex flex-wrap items-start justify-between gap-2 px-1">
                   <div>

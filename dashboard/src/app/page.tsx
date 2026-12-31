@@ -122,7 +122,12 @@ export default function AdminDashboardPage() {
 
   const isAdmin = role === "admin";
   const criticalItems = useMemo<CriticalItem[]>(
-    () => buildCriticalItems(liveMap?.emergencies ?? [], guardDevices),
+    () =>
+      buildCriticalItems(
+        liveMap?.emergencies ?? [],
+        guardDevices,
+        liveMap?.shutdown_alerts ?? []
+      ),
     [liveMap, guardDevices]
   );
 
@@ -504,7 +509,7 @@ export default function AdminDashboardPage() {
       pushToast(
         "danger",
         "Another security alert triggered",
-        `${target.deviceLabel} — ${target.kind === "lockdown" ? "lockdown is active" : target.title}.`
+        `${target.deviceLabel} — ${target.kind === "lockdown" ? "lockdown is active" : target.kind === "shutdown" ? "device was switched off while Guard was on" : target.title}.`
       );
       return;
     }
@@ -522,7 +527,7 @@ export default function AdminDashboardPage() {
       pushToast(
         "danger",
         "Another security alert triggered",
-        `${target.deviceLabel} — ${target.kind === "lockdown" ? "lockdown is active" : target.title}.`
+        `${target.deviceLabel} — ${target.kind === "lockdown" ? "lockdown is active" : target.kind === "shutdown" ? "device was switched off while Guard was on" : target.title}.`
       );
       return;
     }

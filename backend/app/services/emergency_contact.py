@@ -742,6 +742,188 @@ async def notify_contacts_about_lockdown(
     return summary
 
 
+def shutdown_sms_body(
+    contact: TrustedContact,
+    owner_name: str,
+    *,
+    maps_url: str = "",
+    photo_url: str = "",
+) -> str:
+    name = (owner_name or "").strip()
+    subject = f"{name}'s device" if name else "Your emergency contact's device"
+    location_line = (
+        f" Last known location: {maps_url}"
+        if maps_url
+        else " Last known location is not available."
+    )
+    photo_line = (
+        f" Intruder photo: {photo_url}" if photo_url else " No intruder photo is available."
+    )
+    return (
+        f"Guardian AI: {subject} was switched off while Guard protection was ON. "
+        f"Please contact them now.{location_line}{photo_line} "
+        "Call 999 if it is an emergency. Automated alert."
+    )
+
+
+async def notify_contacts_about_shutdown(
+    db: Session,
+    device: GuardDevice,
+    *,
+    maps_url: str = "",
+    photo_url: str = "",
+    view_url: str = "",
+    event_id: Optional[str] = None,
+    detected_by: str = "",
+    action: str = "",
+) -> dict[str, Any]:
+    """Immediately SMS consented emergency contacts after a forced power-off."""
+    owner = db.get(User, device.user_id)
+    owner_name = owner_display_name(owner)
+    contacts = sms_consenting_contacts(db, device.user_id)
+    targets: list[tuple[TrustedContact, str]] = []
+    skipped: list[dict[str, Any]] = []
+    for contact in contacts:
+        phone = contact_phone(contact)
+        if phone is None:
+            skipped.append(
+                {"contact_id": contact.id, "name": contact.name, "reason": "invalid_phone"}
+            )
+            continue
+        targets.append((contact, phone))
+    results: list[dict[str, Any]] = []
+    if targets:
+        results = list(
+            await asyncio.gather(
+                *(
+                    _send_contact_sms(
+                        contact,
+                        phone,
+                        shutdown_sms_body(
+                            contact,
+                            owner_name,
+                            maps_url=maps_url,
+                            photo_url=photo_url,
+                        ),
+                    )
+                    for contact, phone in targets
+                )
+            )
+        )
+    sent = sum(1 for item in results if item["ok"])
+    summary: dict[str, Any] = {
+        "contacts": len(contacts),
+        "sent": sent,
+        "failed": len(results) - sent,
+        "skipped": len(skipped),
+        "provider": _provider_name(),
+        "results": results,
+        "skipped_contacts": skipped,
+    }
+    context = {
+        "device_id": device.id,
+        "user_id": device.user_id,
+        "event_id": event_id,
+        "detected_by": detected_by,
+        "action": action,
+        "maps_url": maps_url,
+        "photo_url": photo_url,
+        "view_url": view_url,
+    }
+    if not contacts:
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="warning",
+            title="Shutdown SMS not sent",
+            message=(
+                "The device was switched off while Guard was armed, but no consented "
+                "emergency contact is saved for SMS alerts."
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={**context, "reason_code": "no_consented_contacts"},
+        )
+    for item in results:
+        if item["ok"]:
+            continue
+        why = sms_failure_reason(item.get("error_code"), item.get("error_detail"))
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="error",
+            title=f"Shutdown SMS failed: {item['name']}",
+            message=(
+                f"Could not send the forced-shutdown SMS to {item['name']} "
+                f"({item['to_masked']}) via {item['provider']}. {why}"
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                **context,
+                "contact_id": item["contact_id"],
+                "to_masked": item["to_masked"],
+                "provider": item["provider"],
+                "error_code": item.get("error_code"),
+                "error_detail": item.get("error_detail"),
+            },
+        )
+    for item in skipped:
+        record_admin_alert(
+            db,
+            category="sms",
+            severity="warning",
+            title=f"Shutdown SMS skipped: {item['name']}",
+            message=(
+                f"Shutdown SMS was not sent to {item['name']} because the saved "
+                "phone number is invalid."
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                **context,
+                "contact_id": item["contact_id"],
+                "reason_code": item.get("reason"),
+            },
+        )
+    record_audit(
+        db,
+        actor_user_id=None,
+        actor_role="system",
+        action="guard.shutdown_emergency_sms",
+        resource_type="guard_device",
+        resource_id=device.id,
+        details={
+            **context,
+            "contacts": summary["contacts"],
+            "sent": summary["sent"],
+            "failed": summary["failed"],
+            "skipped": summary["skipped"],
+            "provider": summary["provider"],
+            "results": [
+                {
+                    "contact_id": item["contact_id"],
+                    "to_masked": item["to_masked"],
+                    "ok": item["ok"],
+                    "error": item["error"],
+                    "error_detail": item.get("error_detail"),
+                }
+                for item in results
+            ],
+        },
+    )
+    db.commit()
+    logger.info(
+        "Shutdown SMS for device %s: contacts=%s sent=%s failed=%s skipped=%s",
+        device.id,
+        summary["contacts"],
+        summary["sent"],
+        summary["failed"],
+        summary["skipped"],
+    )
+    return summary
+
+
 async def notify_contact_saved(
     db: Session,
     contact: TrustedContact,

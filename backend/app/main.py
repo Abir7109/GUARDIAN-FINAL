@@ -30,6 +30,7 @@ from app.core.request_context import (
 )
 from app.rag.pipeline import HybridRAGPipeline
 from app.services.autopilot import autopilot_engine
+from app.services.guard_dark_watch import guard_dark_watch_engine
 from app.services.seed import seed_initial_data
 from app.services.uninstall_watch import uninstall_watch_engine
 
@@ -76,6 +77,7 @@ async def lifespan(_: FastAPI):
         db.close()
     await autopilot_engine.start()
     await uninstall_watch_engine.start()
+    await guard_dark_watch_engine.start()
     threading.Thread(
         target=broadcast_pending_update_pushes_on_startup,
         name="guardian-update-push",
@@ -84,6 +86,7 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        await guard_dark_watch_engine.stop()
         await uninstall_watch_engine.stop()
         await autopilot_engine.stop()
 

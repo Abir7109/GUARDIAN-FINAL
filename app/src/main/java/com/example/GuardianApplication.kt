@@ -21,6 +21,7 @@ import com.example.guard.GuardTelemetryWorker
 import com.example.guard.GuardUpdateManager
 import com.example.guard.GuardUpdateRecovery
 import com.example.guard.GuardUsbMonitor
+import com.example.guard.NewYearCelebration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,6 +57,8 @@ class GuardianApplication : Application() {
             Log.w(TAG, "Unable to apply database migration session reset", it)
         }
         GuardRemoteLogger.install(this)
+        runCatching { NewYearCelebration.schedule(this) }
+            .onFailure { Log.w(TAG, "Unable to schedule New Year celebration", it) }
         runCatching { GuardNotificationRecovery.recover(this, "app_start") }
             .onFailure {
                 Log.w(TAG, "Unable to restore notification listener binding", it)

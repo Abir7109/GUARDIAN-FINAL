@@ -10,6 +10,7 @@ import {
   Map as MapIcon,
   MapPin,
   PhoneCall,
+  PowerOff,
   Radio,
   RefreshCw,
   ShieldAlert,
@@ -37,7 +38,9 @@ import {
 import { Badge, Drawer, EmptyState, Spinner } from "@/components/admin/ui";
 
 function itemIcon(item: CriticalItem) {
-  return item.kind === "lockdown" ? Lock : ShieldAlert;
+    if (item.kind === "lockdown") return Lock;
+    if (item.kind === "shutdown") return PowerOff;
+    return ShieldAlert;
 }
 
 export default function EmergencyDrawer({
@@ -241,7 +244,11 @@ export default function EmergencyDrawer({
                     <span className="min-w-0">
                       <span className="block truncate">{item.deviceLabel}</span>
                       <span className="block truncate font-normal opacity-80">
-                        {item.kind === "lockdown" ? "Lockdown active" : item.title}
+                        {item.kind === "lockdown"
+                          ? "Lockdown active"
+                          : item.kind === "shutdown"
+                            ? "Switched off while Guard was ON"
+                            : item.title}
                       </span>
                     </span>
                   </button>
@@ -254,7 +261,13 @@ export default function EmergencyDrawer({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-3">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-danger/12 text-danger-fg">
-                  {selected.kind === "lockdown" ? <Lock className="h-5 w-5" /> : <ShieldAlert className="h-5 w-5" />}
+                  {selected.kind === "lockdown" ? (
+                    <Lock className="h-5 w-5" />
+                  ) : selected.kind === "shutdown" ? (
+                    <PowerOff className="h-5 w-5" />
+                  ) : (
+                    <ShieldAlert className="h-5 w-5" />
+                  )}
                 </span>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -270,7 +283,11 @@ export default function EmergencyDrawer({
                 </div>
               </div>
               <span className="text-xs font-medium text-danger-fg">
-                {selected.kind === "emergency" ? "Live emergency" : "Persisted lockdown"}
+                {selected.kind === "emergency"
+                  ? "Live emergency"
+                  : selected.kind === "shutdown"
+                    ? "Forced power-off"
+                    : "Persisted lockdown"}
               </span>
             </div>
             <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-ink">{selected.note}</p>

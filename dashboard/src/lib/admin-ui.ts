@@ -1,9 +1,11 @@
+import { mediaUrl } from "@/lib/api";
 import type {
   AdminGuardDevice,
   AdminIncident,
   EmergencyContactSummary,
   GuardCommand,
   LiveMapEmergency,
+  LiveMapShutdownAlert,
 } from "@/lib/api";
 
 export function classNames(...values: Array<string | false | null | undefined>): string {
@@ -135,7 +137,7 @@ export function isStaleArmedDevice(device: AdminGuardDevice): boolean {
 
 export type CriticalItem = {
   key: string;
-  kind: "emergency" | "lockdown";
+  kind: "emergency" | "lockdown" | "shutdown";
   incidentId?: string;
   deviceId: string;
   title: string;
@@ -149,11 +151,21 @@ export type CriticalItem = {
   caseFileStatus?: string;
   emergencyContact?: EmergencyContactSummary | null;
   device?: AdminGuardDevice;
+  photoUrl?: string | null;
+  photoCapturedAt?: string | null;
+  eventType?: string | null;
+};
+
+const CRITICAL_KIND_ORDER: Record<CriticalItem["kind"], number> = {
+  emergency: 0,
+  shutdown: 1,
+  lockdown: 2,
 };
 
 export function buildCriticalItems(
   emergencies: LiveMapEmergency[],
-  devices: AdminGuardDevice[]
+  devices: AdminGuardDevice[],
+  shutdownAlerts: LiveMapShutdownAlert[] = []
 ): CriticalItem[] {
   const deviceMap = new Map(devices.map((device) => [device.id, device]));
   const emergencyDeviceIds = new Set<string>();
@@ -178,6 +190,31 @@ export function buildCriticalItems(
       caseFileStatus: emergency.case_file_status,
       emergencyContact: emergency.emergency_contact,
       device,
+      photoUrl: mediaUrl(emergency.photo_url),
+      photoCapturedAt: emergency.photo_captured_at ?? null,
+      eventType: emergency.event_type ?? null,
+    });
+  }
+
+  for (const alert of shutdownAlerts) {
+    const device = deviceMap.get(alert.device_id);
+    items.push({
+      key: `shutdown:${alert.id}`,
+      kind: "shutdown",
+      incidentId: alert.incident_id || undefined,
+      deviceId: alert.device_id,
+      title: alert.title || "Device switched off while Guard was ON",
+      deviceLabel: alert.device_label || deviceName(device),
+      ownerLabel: alert.owner_label || ownerLabel(device),
+      category: "forced_shutdown",
+      severity: "critical",
+      status: alert.event_type === "shutdown_alert" ? "device_reported" : "presence_lost",
+      note: alert.note,
+      occurredAt: alert.occurred_at,
+      device,
+      photoUrl: mediaUrl(alert.photo_url),
+      photoCapturedAt: alert.photo_captured_at ?? null,
+      eventType: alert.event_type,
     });
   }
 
@@ -202,7 +239,8 @@ export function buildCriticalItems(
   }
 
   return items.sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind === "emergency" ? -1 : 1;
+    const rank = CRITICAL_KIND_ORDER[a.kind] - CRITICAL_KIND_ORDER[b.kind];
+    if (rank !== 0) return rank;
     return (normalizeDate(b.occurredAt)?.getTime() ?? 0) - (normalizeDate(a.occurredAt)?.getTime() ?? 0);
   });
 }

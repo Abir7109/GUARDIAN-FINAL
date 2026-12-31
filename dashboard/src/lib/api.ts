@@ -1,5 +1,11 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "/api/backend";
 
+export function mediaUrl(url?: string | null): string | null {
+  if (!url) return null;
+  if (/^https?:\/\//i.test(url)) return url;
+  return `${API_BASE}${url.startsWith("/") ? "" : "/"}${url}`;
+}
+
 export const TOKEN_STORAGE_KEY = "guardian_admin_token";
 export const REFRESH_STORAGE_KEY = "guardian_admin_refresh";
 
@@ -627,6 +633,7 @@ export interface LiveMapEmergency {
   category: string;
   status: string;
   severity: string;
+  event_type?: string | null;
   source?: string;
   note: string;
   latitude?: number;
@@ -634,12 +641,37 @@ export interface LiveMapEmergency {
   occurred_at: string;
   case_file_status: string;
   emergency_contact?: EmergencyContactSummary | null;
+  photo_url?: string | null;
+  photo_captured_at?: string | null;
+}
+
+export interface LiveMapShutdownAlert {
+  id: string;
+  event_id: string;
+  event_type: string;
+  device_id: string;
+  device_label?: string | null;
+  user_id: string;
+  owner_label?: string | null;
+  incident_id?: string | null;
+  title: string;
+  severity: string;
+  source?: string | null;
+  note: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  occurred_at: string;
+  photo_url?: string | null;
+  photo_captured_at?: string | null;
+  view_url?: string | null;
+  detected_by?: string | null;
 }
 
 export interface LiveMapResponse {
   generated_at: string;
   devices: LiveMapDevice[];
   emergencies: LiveMapEmergency[];
+  shutdown_alerts?: LiveMapShutdownAlert[];
 }
 
 export interface EmergencyBriefFreshness {

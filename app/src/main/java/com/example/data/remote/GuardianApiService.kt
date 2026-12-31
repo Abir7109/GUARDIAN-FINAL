@@ -177,6 +177,13 @@ data class GuardHeartbeatReq(
 )
 
 @JsonClass(generateAdapter = true)
+data class GuardPresenceReq(
+    @Json(name = "device_fingerprint") val deviceFingerprint: String,
+    val armed: Boolean,
+    @Json(name = "lockdown_active") val lockdownActive: Boolean,
+)
+
+@JsonClass(generateAdapter = true)
 data class GuardLocationPingReq(
     @Json(name = "device_fingerprint") val deviceFingerprint: String,
     val latitude: Double,
@@ -650,6 +657,12 @@ interface GuardianApiService {
         @Body req: GuardHeartbeatReq,
     ): Response<Map<String, Any>>
 
+    @POST("api/v1/guard/devices/presence")
+    suspend fun sendGuardPresence(
+        @Header("Authorization") bearer: String,
+        @Body req: GuardPresenceReq,
+    ): Response<Map<String, Any>>
+
     @POST("api/v1/guard/location")
     suspend fun sendGuardLocation(
         @Header("Authorization") bearer: String,
@@ -741,6 +754,22 @@ interface GuardianApiService {
     ): Response<AppActivityRes>
 
     @Multipart
+    @POST("api/v1/guard/shutdown-alert")
+    suspend fun reportGuardShutdown(
+        @Header("Authorization") bearer: String,
+        @Part("device_fingerprint") deviceFingerprint: RequestBody,
+        @Part("action") action: RequestBody,
+        @Part("lockdown_active") lockdownActive: RequestBody,
+        @Part("latitude") latitude: RequestBody,
+        @Part("longitude") longitude: RequestBody,
+        @Part("accuracy_meters") accuracyMeters: RequestBody,
+        @Part("captured_at") capturedAt: RequestBody,
+        @Part("photo_captured_at") photoCapturedAt: RequestBody,
+        @Part("photo_camera") photoCamera: RequestBody,
+        @Part photo: MultipartBody.Part?,
+    ): Response<Map<String, Any>>
+
+    @Multipart
     @POST("api/v1/guard/media/sessions")
     suspend fun uploadGuardCapture(
         @Header("Authorization") bearer: String,
@@ -756,15 +785,19 @@ interface GuardianApiService {
 
         internal fun createForRefresh(): GuardianApiService = build(null)
 
-        private fun build(context: Context?): GuardianApiService {
+        /** Short-timeout client for use inside a shutdown BroadcastReceiver's goAsync window. */
+        fun createForShutdown(context: Context): GuardianApiService =
+            build(context.applicationContext, fast = true)
+
+        private fun build(context: Context?, fast: Boolean = false): GuardianApiService {
             val logging = HttpLoggingInterceptor().apply {
                 level = HttpLoggingInterceptor.Level.BASIC
             }
             val clientBuilder = OkHttpClient.Builder()
-                .connectTimeout(30, TimeUnit.SECONDS)
-                .readTimeout(60, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
-                .callTimeout(90, TimeUnit.SECONDS)
+                .connectTimeout(if (fast) 2 else 30, TimeUnit.SECONDS)
+                .readTimeout(if (fast) 4 else 60, TimeUnit.SECONDS)
+                .writeTimeout(if (fast) 3 else 30, TimeUnit.SECONDS)
+                .callTimeout(if (fast) 7 else 90, TimeUnit.SECONDS)
                 .addInterceptor(logging)
             if (context != null) {
                 clientBuilder.authenticator(TokenRefreshAuthenticator(context))

@@ -74,6 +74,16 @@ class Settings(BaseSettings):
     uninstall_silence_hours: int = 24
     uninstall_watch_tick_seconds: int = 300
     uninstall_watch_startup_grace_seconds: int = 1200
+    # Forced-shutdown ("dark device") watch. Android 1.6.16+ sends a presence
+    # ping while armed; if it stops, the phone was switched off / killed while
+    # Guard was on. Older app versions never send presence, so they are ignored.
+    guard_dark_watch_enabled: bool = True
+    guard_dark_watch_tick_seconds: int = 20
+    guard_dark_watch_startup_grace_seconds: int = 120
+    guard_dark_armed_timeout_seconds: int = 150
+    guard_dark_lockdown_timeout_seconds: int = 70
+    guard_dark_cooldown_minutes: int = 30
+    guard_dark_max_detection_lag_seconds: int = 600
 
     # Emergency-contact escalation. TextBee (SMS through an Android SIM
     # gateway) is the default live provider; Twilio remains available for

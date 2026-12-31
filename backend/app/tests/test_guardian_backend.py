@@ -6410,3 +6410,322 @@ def test_uninstall_watch_flags_silence_and_presence_check(client: TestClient):
         assert stored_run is not None
     finally:
         db.close()
+
+def test_guard_shutdown_alert_photos_sms_admin_and_live_map(client: TestClient):
+    from urllib.parse import urlparse
+
+    from app.models.entities import AdminAlert, GuardEvent
+    from app.services.emergency_contact import ProviderResult
+
+    admin_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = _auth_header(admin_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "shutdown-alert-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Shutdown Owner",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    owner_headers = _auth_header(reg.json()["access_token"])
+    _set_guard_location_consent(client, owner_headers, True)
+
+    sent: list[dict[str, str]] = []
+
+    async def fake_send(phone: str, body: str) -> ProviderResult:
+        sent.append({"phone": phone, "body": body})
+        return ProviderResult(sid=f"SHUTDOWNSMS{len(sent)}")
+
+    fingerprint = "shutdown-alert-device-0001"
+    jpeg = b"\xff\xd8\xff\xe0" + b"intruder" * 64
+
+    with patch("app.services.emergency_contact.send_plain_sms", new=fake_send):
+        contact = client.put(
+            "/api/v1/contacts/shutdown-sms-primary-001",
+            headers=owner_headers,
+            json={
+                "client_contact_id": "shutdown-sms-primary-001",
+                "name": "Primary Contact",
+                "relationship_label": "Family",
+                "phone": "01712345678",
+                "preferred_language": "en",
+                "emergency_consent": True,
+                "notify_sms_consent": True,
+            },
+        )
+        assert contact.status_code == 200, contact.text
+        sent.clear()
+
+        heartbeat = client.post(
+            "/api/v1/guard/devices/heartbeat",
+            headers=owner_headers,
+            json={
+                "device_fingerprint": fingerprint,
+                "label": "Shutdown Phone",
+                "armed": True,
+                "protection_service_running": True,
+                "app_version": "1.6.16",
+            },
+        )
+        assert heartbeat.status_code == 200, heartbeat.text
+        device_id = heartbeat.json()["device_id"]
+
+        payload = {
+            "device_fingerprint": fingerprint,
+            "action": "android.intent.action.ACTION_SHUTDOWN",
+            "lockdown_active": "false",
+            "latitude": "23.8103",
+            "longitude": "90.4125",
+            "accuracy_meters": "12.5",
+            "captured_at": "2026-12-31T10:00:00Z",
+            "photo_captured_at": "2026-12-31T09:59:30Z",
+            "photo_camera": "front",
+        }
+        response = client.post(
+            "/api/v1/guard/shutdown-alert",
+            headers=owner_headers,
+            data=payload,
+            files={"photo": ("intruder.jpg", jpeg, "image/jpeg")},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["status"] == "accepted"
+        assert body["event_type"] == "shutdown_alert"
+        assert body["photo_stored"] is True
+        assert body["sms"]["sent"] == 1
+        assert body["photo_url"]
+
+        assert len(sent) == 1
+        sms_body = sent[0]["body"]
+        assert "switched off while Guard protection was ON" in sms_body
+        assert "https://maps.google.com/?q=23.810300,90.412500" in sms_body
+        assert "/api/v1/guard/media/" in sms_body
+        assert sent[0]["phone"] == "+8801712345678"
+
+        duplicate = client.post(
+            "/api/v1/guard/shutdown-alert",
+            headers=owner_headers,
+            data=payload,
+            files={"photo": ("intruder.jpg", jpeg, "image/jpeg")},
+        )
+        assert duplicate.status_code == 200, duplicate.text
+        assert duplicate.json()["status"] == "duplicate"
+        assert len(sent) == 1
+
+    live = client.get("/api/v1/admin/guard/live-map", headers=admin_headers)
+    assert live.status_code == 200, live.text
+    live_data = live.json()
+    alert = next(item for item in live_data["shutdown_alerts"] if item["device_id"] == device_id)
+    assert alert["event_type"] == "shutdown_alert"
+    assert alert["detected_by"] == "device_shutdown"
+    assert alert["latitude"] == pytest.approx(23.8103)
+    assert alert["longitude"] == pytest.approx(90.4125)
+    assert alert["photo_url"]
+    assert alert["photo_captured_at"] is not None
+
+    photo_resp = client.get(urlparse(alert["photo_url"]).path)
+    assert photo_resp.status_code == 200
+    assert photo_resp.headers["content-type"] == "image/jpeg"
+    assert photo_resp.content == jpeg
+
+    db = SessionLocal()
+    try:
+        alerts = (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "guard_shutdown",
+                AdminAlert.resource_id == device_id,
+            )
+            .all()
+        )
+        assert len(alerts) == 1
+        assert alerts[0].details["photo_stored"] is True
+        assert alerts[0].details["maps_url"] == "https://maps.google.com/?q=23.810300,90.412500"
+        events = (
+            db.query(GuardEvent)
+            .filter(
+                GuardEvent.device_id == device_id,
+                GuardEvent.event_type == "shutdown_alert",
+            )
+            .all()
+        )
+        assert len(events) == 1
+        assert events[0].latitude == pytest.approx(23.8103)
+    finally:
+        db.close()
+
+
+def test_dark_watch_detects_forced_power_off_once(client: TestClient):
+    from urllib.parse import urlparse
+
+    from app.models.entities import AdminAlert, GuardDevice, GuardEvent
+    from app.services import guard_dark_watch
+    from app.services.emergency_contact import ProviderResult
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "dark-watch-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Dark Watch Owner",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    owner_headers = _auth_header(reg.json()["access_token"])
+    _set_guard_location_consent(client, owner_headers, True)
+
+    sent: list[dict[str, str]] = []
+
+    async def fake_send(phone: str, body: str) -> ProviderResult:
+        sent.append({"phone": phone, "body": body})
+        return ProviderResult(sid=f"DARKWATCHSMS{len(sent)}")
+
+    with patch("app.services.emergency_contact.send_plain_sms", new=fake_send):
+        contact = client.put(
+            "/api/v1/contacts/dark-watch-primary-001",
+            headers=owner_headers,
+            json={
+                "client_contact_id": "dark-watch-primary-001",
+                "name": "Dark Watch Contact",
+                "relationship_label": "Family",
+                "phone": "01812345678",
+                "preferred_language": "en",
+                "emergency_consent": True,
+                "notify_sms_consent": True,
+            },
+        )
+        assert contact.status_code == 200, contact.text
+        sent.clear()
+
+        new_fp = "dark-watch-device-1616"
+        old_fp = "dark-watch-device-1615"
+        device_id = ""
+        for fp, label, version in (
+            (new_fp, "Dark Watch Phone", "1.6.16"),
+            (old_fp, "Old Version Phone", "1.6.15"),
+        ):
+            heartbeat = client.post(
+                "/api/v1/guard/devices/heartbeat",
+                headers=owner_headers,
+                json={
+                    "device_fingerprint": fp,
+                    "label": label,
+                    "armed": True,
+                    "protection_service_running": True,
+                    "app_version": version,
+                },
+            )
+            assert heartbeat.status_code == 200, heartbeat.text
+            if fp == new_fp:
+                device_id = heartbeat.json()["device_id"]
+            presence = client.post(
+                "/api/v1/guard/devices/presence",
+                headers=owner_headers,
+                json={
+                    "device_fingerprint": fp,
+                    "armed": True,
+                    "lockdown_active": False,
+                },
+            )
+            assert presence.status_code == 200, presence.text
+        assert device_id
+
+
+        location = client.post(
+            "/api/v1/guard/location",
+            headers=owner_headers,
+            json={
+                "device_fingerprint": new_fp,
+                "latitude": 23.7001,
+                "longitude": 90.4002,
+                "accuracy_meters": 9.0,
+                "source": "routine",
+            },
+        )
+        assert location.status_code == 200, location.text
+
+        front_jpeg = b"\xff\xd8\xff\xe0" + b"darkwatch" * 64
+        capture = client.post(
+            "/api/v1/guard/media/sessions",
+            headers=owner_headers,
+            data={
+                "device_fingerprint": new_fp,
+                "captured_at": "2026-12-31T09:00:00Z",
+            },
+            files={"front": ("front.jpg", front_jpeg, "image/jpeg")},
+        )
+        assert capture.status_code == 201, capture.text
+
+        now = datetime.now(timezone.utc)
+        db = SessionLocal()
+        try:
+            new_device = db.get(GuardDevice, device_id)
+            assert new_device is not None
+            assert new_device.last_presence_at is not None
+            new_device.last_presence_at = now - timedelta(seconds=200)
+            for old_device in (
+                db.query(GuardDevice)
+                .filter(GuardDevice.device_fingerprint == old_fp)
+                .all()
+            ):
+                old_device.last_presence_at = now - timedelta(seconds=200)
+            db.commit()
+
+            outcome = asyncio.run(
+                guard_dark_watch.scan_dark_devices(db, now=now)
+            )
+            assert outcome["alerts"] >= 1
+            alerted = next(
+                event for event in outcome["events"] if event["device_id"] == device_id
+            )
+            assert alerted["sms_sent"] == 1
+            assert all(event["device_id"] != old_fp for event in outcome["events"])
+
+            repeat = asyncio.run(
+                guard_dark_watch.scan_dark_devices(
+                    db, now=now + timedelta(seconds=30)
+                )
+            )
+            assert all(event["device_id"] != device_id for event in repeat["events"])
+
+            db.refresh(new_device)
+            events = (
+                db.query(GuardEvent)
+                .filter(
+                    GuardEvent.device_id == device_id,
+                    GuardEvent.event_type == "shutdown_detected",
+                )
+                .all()
+            )
+            assert len(events) == 1
+            assert events[0].metadata_json["detected_by"] == "dark_watch"
+            assert events[0].latitude == pytest.approx(23.7001)
+            alerts = (
+                db.query(AdminAlert)
+                .filter(
+                    AdminAlert.category == "guard_shutdown",
+                    AdminAlert.resource_id == device_id,
+                )
+                .all()
+            )
+            assert len(alerts) == 1
+        finally:
+            db.close()
+
+        assert len(sent) == 1
+        sms_body = sent[0]["body"]
+        assert "switched off while Guard protection was ON" in sms_body
+        assert "https://maps.google.com/?q=23.700100,90.400200" in sms_body
+        photo_path = urlparse(
+            sms_body.split("Intruder photo: ", 1)[1].split(" ", 1)[0].rstrip(".")
+        ).path
+        assert "/api/v1/guard/media/" in photo_path
+        photo_resp = client.get(photo_path)
+        assert photo_resp.status_code == 200
+        assert photo_resp.content == front_jpeg

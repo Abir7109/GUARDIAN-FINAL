@@ -111,6 +111,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IncidentDetailScreen
 import com.example.ui.screens.IncidentsScreen
 import com.example.ui.screens.NewIncidentScreen
+import com.example.ui.screens.NewYearCelebrationHost
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.guard.GuardActivityReporter
@@ -176,7 +177,10 @@ class MainActivity : ComponentActivity() {
         handleNotificationIntent(intent)
         setContent {
             GuardianAITheme {
-                GuardianAppRoot()
+                Box(modifier = Modifier.fillMaxSize()) {
+                    GuardianAppRoot()
+                    NewYearCelebrationHost()
+                }
             }
         }
         SplashBrandedView.attach(this, splash)

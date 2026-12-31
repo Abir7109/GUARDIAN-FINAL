@@ -630,6 +630,12 @@ class GuardHeartbeatRequest(BaseModel):
     location_sharing: bool = False
 
 
+class GuardPresenceRequest(BaseModel):
+    device_fingerprint: str = Field(min_length=8, max_length=96)
+    armed: bool = False
+    lockdown_active: bool = False
+
+
 class GuardLocationPingRequest(BaseModel):
     device_fingerprint: str = Field(min_length=8, max_length=96)
     latitude: float = Field(ge=-90.0, le=90.0)

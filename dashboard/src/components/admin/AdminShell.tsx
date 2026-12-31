@@ -207,7 +207,7 @@ export default function AdminShell({
   const criticalCount = criticalItems.length;
   const firstNames = criticalItems
     .slice(0, 2)
-    .map((item) => `${item.deviceLabel}${item.kind === "emergency" ? ` — ${item.title}` : ""}`)
+    .map((item) => `${item.deviceLabel}${item.kind !== "lockdown" ? ` — ${item.title}` : ""}`)
     .join(" • ");
 
   useEffect(() => {

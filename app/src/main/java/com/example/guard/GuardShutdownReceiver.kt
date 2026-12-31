@@ -8,6 +8,7 @@ import com.example.GuardianApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class GuardShutdownReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -58,6 +59,16 @@ class GuardShutdownReceiver : BroadcastReceiver() {
                         )
                         GuardTelemetryWorker.enqueue(context)
                     }.onFailure { Log.w(TAG, "Unable to queue shutdown telemetry", it) }
+                    runCatching {
+                        withTimeoutOrNull(SHUTDOWN_REPORT_TIMEOUT_MS) {
+                            GuardShutdownAlertReporter.report(
+                                context = context,
+                                action = action,
+                                lockdownActive = lockdownActive,
+                                location = location,
+                            )
+                        }
+                    }.onFailure { Log.w(TAG, "Unable to send fast shutdown alert", it) }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Guard shutdown logging failed", e)
@@ -69,5 +80,6 @@ class GuardShutdownReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "GuardShutdownReceiver"
+        private const val SHUTDOWN_REPORT_TIMEOUT_MS = 8_000L
     }
 }

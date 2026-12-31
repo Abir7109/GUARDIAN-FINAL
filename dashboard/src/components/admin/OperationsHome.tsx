@@ -10,6 +10,7 @@ import {
   FileWarning,
   Lock,
   MapPin,
+  PowerOff,
   Radio,
   ShieldAlert,
   Smartphone,
@@ -184,12 +185,22 @@ export default function OperationsHome({
           <div className="flex flex-wrap items-start justify-between gap-4 p-5">
             <div className="flex min-w-0 items-start gap-4">
               <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-danger/12 text-danger-fg">
-                {primaryCritical.kind === "lockdown" ? <Lock className="h-6 w-6" /> : <ShieldAlert className="h-6 w-6" />}
+                {primaryCritical.kind === "lockdown" ? (
+                  <Lock className="h-6 w-6" />
+                ) : primaryCritical.kind === "shutdown" ? (
+                  <PowerOff className="h-6 w-6" />
+                ) : (
+                  <ShieldAlert className="h-6 w-6" />
+                )}
               </span>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="g-label text-danger-fg">
-                    {primaryCritical.kind === "lockdown" ? "Persisted lockdown" : "Live emergency"}
+                    {primaryCritical.kind === "lockdown"
+                      ? "Persisted lockdown"
+                      : primaryCritical.kind === "shutdown"
+                        ? "Forced power-off"
+                        : "Live emergency"}
                   </p>
                   <Badge className="border-danger/30 bg-surface/70 text-danger-fg">
                     Active {elapsedLabel(primaryCritical.occurredAt)}
@@ -245,6 +256,8 @@ export default function OperationsHome({
                 >
                   {item.kind === "lockdown" ? (
                     <Lock className="h-4 w-4 shrink-0 text-danger" />
+                  ) : item.kind === "shutdown" ? (
+                    <PowerOff className="h-4 w-4 shrink-0 text-danger" />
                   ) : (
                     <ShieldAlert className="h-4 w-4 shrink-0 text-danger" />
                   )}

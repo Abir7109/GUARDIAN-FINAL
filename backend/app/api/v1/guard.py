@@ -36,6 +36,7 @@ from app.schemas.dto import (
     GuardEventBatchRequest,
     GuardHeartbeatRequest,
     GuardLocationPingRequest,
+    GuardPresenceRequest,
 )
 from app.services.admin_alerts import record_admin_alert
 from app.services.guard_devices import (
@@ -44,6 +45,7 @@ from app.services.guard_devices import (
     get_owned_guard_device,
     has_location_consent,
 )
+from app.services.shutdown_alerts import SHUTDOWN_EVENT_TYPES, dispatch_shutdown_alert
 from app.services.uninstall_watch import clear_uninstall_suspicion
 
 router = APIRouter(prefix="/guard", tags=["Guard Device Telemetry"])
@@ -164,6 +166,150 @@ def guard_heartbeat(
             "volume_key_shield": device.accessibility_enabled,
             "alarm_ui_volume_shield": True,
         },
+    }
+
+
+@router.post("/devices/presence")
+def guard_presence(
+    body: GuardPresenceRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    now = _utcnow()
+    device = _device_for_user_or_register(db, user, body.device_fingerprint)
+    clear_uninstall_suspicion(device)
+    device.armed = body.armed
+    device.lockdown_active = bool(body.lockdown_active) if body.armed else False
+    device.last_seen_at = now
+    device.last_heartbeat_at = now
+    device.last_presence_at = now
+    db.commit()
+    return {
+        "device_id": device.id,
+        "status": "accepted",
+        "server_time": now.isoformat(),
+    }
+
+
+def _parse_optional_float(raw: str) -> float | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+@router.post("/shutdown-alert")
+async def report_guard_shutdown(
+    request: Request,
+    device_fingerprint: str = Form(...),
+    action: str = Form(default=""),
+    lockdown_active: str = Form(default="false"),
+    latitude: str = Form(default=""),
+    longitude: str = Form(default=""),
+    accuracy_meters: str = Form(default=""),
+    captured_at: str = Form(default=""),
+    photo_captured_at: str = Form(default=""),
+    photo_camera: str = Form(default="front"),
+    photo: UploadFile | None = File(default=None),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    now = _utcnow()
+    device = _device_for_user_or_register(db, user, device_fingerprint.strip())
+    clear_uninstall_suspicion(device)
+    lockdown = (lockdown_active or "").strip().lower() in {"1", "true", "yes"}
+    if not (device.armed or device.lockdown_active or lockdown):
+        raise HTTPException(status_code=409, detail="Guard is not armed on this device")
+
+    recent = (
+        db.query(GuardEvent)
+        .filter(
+            GuardEvent.device_id == device.id,
+            GuardEvent.event_type.in_(SHUTDOWN_EVENT_TYPES),
+            GuardEvent.occurred_at >= now - timedelta(minutes=2),
+        )
+        .order_by(GuardEvent.occurred_at.desc())
+        .first()
+    )
+    device.last_seen_at = now
+    device.last_heartbeat_at = now
+    if recent is not None:
+        db.commit()
+        return {
+            "status": "duplicate",
+            "event_id": recent.id,
+            "event_type": recent.event_type,
+            "server_time": now.isoformat(),
+        }
+
+    consent = has_location_consent(db, user.id)
+    lat = _parse_optional_float(latitude)
+    lng = _parse_optional_float(longitude)
+    accuracy = _parse_optional_float(accuracy_meters)
+    location_at = _parse_captured_at(captured_at)
+    has_coords = (
+        consent
+        and lat is not None
+        and lng is not None
+        and -90.0 <= lat <= 90.0
+        and -180.0 <= lng <= 180.0
+    )
+    if has_coords:
+        _apply_location(
+            device,
+            latitude=lat,
+            longitude=lng,
+            accuracy_meters=accuracy,
+            source="shutdown",
+            captured_at=location_at or now,
+        )
+        device.location_sharing = True
+
+    photo_bytes: bytes | None = None
+    if photo is not None:
+        try:
+            photo_bytes, _, _ = _read_capture_upload(photo, "shutdown")
+        except HTTPException:
+            photo_bytes = None
+    camera = photo_camera.strip().lower()
+    if camera not in {"front", "rear"}:
+        camera = "front"
+
+    result = await dispatch_shutdown_alert(
+        db,
+        device,
+        detected_by="device_shutdown",
+        action=(action or "").strip()[:64],
+        lockdown_active=lockdown,
+        latitude=lat if has_coords else None,
+        longitude=lng if has_coords else None,
+        accuracy_meters=accuracy if has_coords else None,
+        location_at=location_at if has_coords else None,
+        photo_bytes=photo_bytes,
+        photo_camera=camera,
+        photo_captured_at=_parse_captured_at(photo_captured_at) if photo_bytes else None,
+        request_base_url=str(request.base_url),
+        now=now,
+    )
+    sms = result.get("sms") or {}
+    return {
+        "status": "accepted",
+        "event_id": result["event_id"],
+        "event_type": result["event_type"],
+        "alert_id": result.get("alert_id"),
+        "incident_id": result.get("incident_id"),
+        "photo_stored": bool(result.get("photo_stored")),
+        "photo_url": result.get("photo_url"),
+        "sms": {
+            "contacts": sms.get("contacts", 0),
+            "sent": sms.get("sent", 0),
+            "failed": sms.get("failed", 0),
+            "skipped": sms.get("skipped", 0),
+        },
+        "server_time": now.isoformat(),
     }
 
 

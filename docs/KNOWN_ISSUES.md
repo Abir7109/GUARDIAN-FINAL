@@ -145,8 +145,11 @@ moved to **Resolved** only after a verified fix.
   installed version not confirmed; ADB serial `626d456` disconnected).
 - **Status:** Open — hardware/platform limit. Best-effort Android hardening
   shipped in `1.6.13` (migration `028_seed_app_release_1613`), with armed
-  shutdown observation added in `1.6.14` (migration `029_seed_app_release_1614`);
-  95 unit tests pass, pending live device verification.
+  shutdown observation added in `1.6.14` (migration `029_seed_app_release_1614`)
+  and forced-shutdown intrusion photo/location alerting added in `1.6.16`
+  (migrations `031_guard_presence_tracking`, `032_seed_app_release_1616`).
+  Server-side tests pass; pending live device verification of the end-to-end
+  alert.
 - **Symptom:** During an active lockdown, holding all three physical buttons
   (`Power + Volume Up + Volume Down`) turns the device off immediately. The
   siren and alarm UI stop and the lockdown state ends until the device boots
@@ -185,10 +188,27 @@ moved to **Resolved** only after a verified fix.
   `adb shell dpm set-device-owner com.aistudio.guardianai.bdrxmk/com.example.guard.GuardDeviceAdminReceiver`
   A factory reset is normally required if accounts/setup already exist. This
   blocks the software power/global-actions menu, not hardware button chords.
+- **Forced-shutdown alerting added in 1.6.16:** The power-off cannot be
+  blocked, but it is now reported. On a graceful `ACTION_SHUTDOWN`,
+  `GuardShutdownReceiver` posts `POST /api/v1/guard/shutdown-alert` (8-second
+  timeout) with the latest fresh intruder capture and last consented location;
+  the backend creates a `shutdown_alert` event, texts consented emergency
+  contacts the last location, photo link, and incident view link, and raises a
+  `guard_shutdown` admin alert shown on the dashboard pop-up and Guard live map
+  for 30 minutes. If the PMIC cut delivers no broadcast, 1.6.16+ devices report
+  Guard presence every 45 seconds armed (15 seconds in lockdown) to
+  `POST /api/v1/guard/devices/presence`, and the backend dark-device watch
+  raises a `shutdown_detected` alert with the same photo/location/SMS/dashboard
+  flow after 150 seconds without presence (70 seconds in lockdown), once per
+  30-minute cooldown. Devices older than 1.6.16 do not send presence and are not
+  dark-watch eligible.
 - **What still cannot be prevented:** If the PMIC cuts power, the phone stays
   off until manually restarted; the owner can keep it off to silence the
   alarm. Bootloader recovery/fastboot combos can run before Android and are
-  outside app control. Direct-boot restore before first unlock is not
+  outside app control. SMS delivery also requires connectivity before power
+  loss or when the backend dark-device watch fires; an offline phone cannot
+  send a graceful-shutdown report and the backend cannot reach contacts while
+  the phone is off until the dark-watch timeout fires. Direct-boot restore before first unlock is not
   supported because runtime state and Room telemetry use credential-encrypted
   storage; restore begins after `BOOT_COMPLETED` / first unlock.
 - **Practical mitigations outside the app:** A physical button-blocking case,
@@ -208,8 +228,11 @@ moved to **Resolved** only after a verified fix.
 
 - **Status:** Open — shipped in Android `1.6.14` (migration
   `029_seed_app_release_1614`); Xiaomi / HyperOS detection and dismissal gap
-  fixed in `1.6.15` (migration `030_seed_app_release_1615`); 96 unit tests pass,
-  pending live device verification with ADB disconnected.
+  fixed in `1.6.15` (migration `030_seed_app_release_1615`); armed shutdown
+  photo/location alerts added in `1.6.16` (migrations
+  `031_guard_presence_tracking`, `032_seed_app_release_1616`); 103 Android unit
+  tests and 65 backend tests pass, pending live device verification with ADB
+  disconnected.
 - **Armed power menu:** `GuardAccessibilityService` dismisses detected software
   power/global-actions dialogs while Guard is armed and logs
   `power_menu_dismissed`. `1.6.15` adds `miui.systemui.plugin` /

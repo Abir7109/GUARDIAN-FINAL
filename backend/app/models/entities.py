@@ -600,6 +600,7 @@ class GuardDevice(Base):
     location_sharing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     last_heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_presence_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     fcm_token: Mapped[Optional[str]] = mapped_column(String(512), index=True)
     push_token_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     uninstall_suspected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.GuardAlarmActivity
 import com.example.MainActivity
+import com.example.NewYearGiftActivity
 import com.example.R
 
 object GuardNotificationHelper {
@@ -105,8 +106,28 @@ object GuardNotificationHelper {
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
         }
 
+        val celebration = NotificationChannel(
+            GuardConstants.CHANNEL_CELEBRATION,
+            "Guardian celebrations",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Festive moments and New Year surprises from Guardian AI"
+            enableVibration(true)
+            lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        }
+
         nm.createNotificationChannels(
-            listOf(protection, siren, location, locationAlert, triggerAlert, alarm, admin, update),
+            listOf(
+                protection,
+                siren,
+                location,
+                locationAlert,
+                triggerAlert,
+                alarm,
+                admin,
+                update,
+                celebration,
+            ),
         )
     }
 
@@ -546,6 +567,46 @@ object GuardNotificationHelper {
     fun cancelAlarmNotification(context: Context) {
         try {
             NotificationManagerCompat.from(context).cancel(GuardConstants.NOTIFICATION_ID_ALARM)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun showNewYearNotification(context: Context) {
+        createChannels(context)
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            GuardConstants.NOTIFICATION_ID_CELEBRATION,
+            NewYearGiftActivity.intent(context),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val title = "Happy New Year 2027 from Guardian AI"
+        val body = "A little gift is waiting for you. Tap to unwrap your New Year surprise."
+        val notification = NotificationCompat.Builder(context, GuardConstants.CHANNEL_CELEBRATION)
+            .setSmallIcon(R.drawable.ic_guard_shield)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setTimeoutAfter(12L * 60L * 60L * 1000L)
+            .setFullScreenIntent(pendingIntent, true)
+            .setContentIntent(pendingIntent)
+            .addAction(0, "Unwrap gift", pendingIntent)
+            .build()
+        try {
+            NotificationManagerCompat.from(context)
+                .notify(GuardConstants.NOTIFICATION_ID_CELEBRATION, notification)
+        } catch (e: SecurityException) {
+            Log.w("GuardNotification", "Unable to post New Year notification", e)
+        }
+    }
+
+    fun cancelNewYearNotification(context: Context) {
+        try {
+            NotificationManagerCompat.from(context)
+                .cancel(GuardConstants.NOTIFICATION_ID_CELEBRATION)
         } catch (_: SecurityException) {
         }
     }

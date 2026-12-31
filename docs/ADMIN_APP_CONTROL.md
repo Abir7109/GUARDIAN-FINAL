@@ -836,3 +836,57 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
 - Platform limits remain in `docs/KNOWN_ISSUES.md`: power-menu interception is
   best-effort via AccessibilityService; hardware/PMIC forced power-off cannot be
   blocked by an app.
+
+## 1.6.16 - forced-shutdown intrusion photo/location alerts and New Year 2027 gift card
+
+- Required protection update for 1.6.15 and older:
+  - When Guard is armed or in lockdown and the device shuts down, the Android
+    app reports the shutdown to `POST /api/v1/guard/shutdown-alert` with the
+    latest fresh intruder capture (within 24 hours, preferring the front camera
+    from the same capture pair), last consented location, and shutdown action.
+  - The backend creates a `shutdown_alert` Guard event, sends an English SMS
+    alert with last location, intruder photo link, and incident view link to
+    emergency contacts who have SMS alert consent, and raises a
+    `guard_shutdown` admin alert.
+  - If the phone dies without delivering a shutdown broadcast, the backend
+    dark-device watch (`guard_dark_watch_enabled`, 20-second tick, startup
+    grace 120 seconds) detects armed devices running 1.6.16+ whose presence
+    stops for 150 seconds (70 seconds in lockdown) and raises the same photo,
+    location, SMS, and admin alerts once per 30-minute cooldown.
+  - Android devices on 1.6.16+ report Guard presence from
+    `GuardProtectionService` (`POST /api/v1/guard/devices/presence`, 45 seconds
+    armed / 15 seconds lockdown), so the backend can distinguish a powered-off
+    phone from an idle one. Presence is sent as disarmed on disarm to prevent
+    false alarms.
+  - The admin dashboard live map and emergency notifications now include
+    forced-shutdown pop-ups for 30 minutes with the intruder photo, source
+    (device shutdown broadcast or backend presence watch), time, and location;
+    photo URLs are tokenized under `/api/v1/guard/media/`.
+- Migration `031_guard_presence_tracking` adds `guard_devices.last_presence_at`
+  for the dark-device watch. Migration `032_seed_app_release_1616` activates
+  `1.6.16` with `min_supported_version_code = 25` (force update from 1.6.15 and
+  older), `push_pending = true`, and multi-line release notes, deactivating
+  older Android releases.
+- Happy New Year 2027 surprise:
+  - At local `2027-01-01 00:00:00`, an exact `AlarmManager` broadcast posts a
+    high-importance notification with a full-screen intent and, when overlay
+    permission is granted, opens `NewYearGiftActivity` directly. If the app is
+    open, a top-level Compose dialog overlay shows the same card immediately.
+  - The interactive gift card reveals a bilingual greeting
+    (`Happy New Year 2027` / `শুভ নববর্ষ ২০২৭`), a personal note, a tappable
+    rotating blessing, a share action, and a dismiss action. It remains
+    available through New Year's Day and is remembered as dismissed.
+  - `NewYearCelebration` reschedules the midnight alarm from application start
+    and boot/package-replace handling; `USE_EXACT_ALARM` and
+    `SCHEDULE_EXACT_ALARM` are declared with an inexact fallback.
+- Release APK: version code 25 / `1.6.16`, 51,840,637 bytes, SHA-256
+  `8f6882e64960d33f768f9713e78382493968f469190df15b52949c931c096d66`, hosted at
+  `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.16.apk`; older website
+  APK paths 301-redirect to it. Signed with the same Guardian AI upload
+  certificate as 1.6.15.
+- Unit coverage: backend 65 tests; Android 103 tests plus signed release
+  assembly.
+- Platform note: the all-three-button hardware forced power-off cannot be
+  blocked by an Android app (KI-003), but 1.6.16 now reports it through the
+  graceful shutdown path or the backend dark-device watch when connectivity
+  allows.
