@@ -880,7 +880,7 @@ Extend `_purge_user_account_data` to delete `app_activity_events` for the user
     and boot/package-replace handling; `USE_EXACT_ALARM` and
     `SCHEDULE_EXACT_ALARM` are declared with an inexact fallback.
 - Release APK: version code 25 / `1.6.16`, 51,840,637 bytes, SHA-256
-  `8f6882e64960d33f768f9713e78382493968f469190df15b52949c931c096d66`, hosted at
+  `e3c495c329be5369189641fc5b74f16dfa437e38971e8ebc71d0c1a18de1a36e`, hosted at
   `https://guardianlock.netlify.app/apk/guardian-ai-v1.6.16.apk`; older website
   APK paths 301-redirect to it. Signed with the same Guardian AI upload
   certificate as 1.6.15.

@@ -18,7 +18,7 @@ branch_labels = None
 depends_on = None
 
 APK_URL = "https://guardianlock.netlify.app/apk/guardian-ai-v1.6.16.apk"
-APK_SHA256 = "8f6882e64960d33f768f9713e78382493968f469190df15b52949c931c096d66"
+APK_SHA256 = "e3c495c329be5369189641fc5b74f16dfa437e38971e8ebc71d0c1a18de1a36e"
 APK_SIZE_BYTES = 51840637
 
 RELEASE_NOTES = (
