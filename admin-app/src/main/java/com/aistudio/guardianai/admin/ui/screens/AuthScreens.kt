@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.aistudio.guardianai.admin.BuildConfig
 import com.aistudio.guardianai.admin.data.AdminSession
 import com.aistudio.guardianai.admin.data.remote.MfaSetupResponse
 import com.aistudio.guardianai.admin.ui.AdminUiState
@@ -139,8 +140,8 @@ fun LoginScreen(
     state: AdminUiState,
     onLogin: (email: String, password: String) -> Unit,
 ) {
-    var email by rememberSaveable { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf(BuildConfig.PREFILLED_ADMIN_EMAIL) }
+    var password by remember { mutableStateOf(BuildConfig.PREFILLED_ADMIN_PASSWORD) }
     var passwordVisible by remember { mutableStateOf(false) }
 
     AuthPage {

@@ -19,6 +19,18 @@ fun localOrEnv(localKey: String, envKey: String): String? =
   localProperties.getProperty(localKey)?.takeIf { it.isNotBlank() }
     ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
 
+fun buildConfigString(value: String): String =
+  "\"" + value
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+    .replace("\r", "")
+    .replace("\n", "\\n") + "\""
+
+val prefilledAdminEmail =
+  localOrEnv("guardian.temp.admin.email", "GUARDIAN_TEMP_ADMIN_EMAIL") ?: ""
+val prefilledAdminPassword =
+  localOrEnv("guardian.temp.admin.password", "GUARDIAN_TEMP_ADMIN_PASSWORD") ?: ""
+
 val debugBackendUrl =
   localOrEnv("guardian.backend.url.debug", "GUARDIAN_BACKEND_URL_DEBUG") ?: "http://10.0.2.2:8000"
 val releaseBackendUrl =
@@ -40,8 +52,11 @@ android {
     applicationId = "com.aistudio.guardianai.admin"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.1.0"
+    versionCode = 2
+    versionName = "0.1.1"
+
+    buildConfigField("String", "PREFILLED_ADMIN_EMAIL", buildConfigString(prefilledAdminEmail))
+    buildConfigField("String", "PREFILLED_ADMIN_PASSWORD", buildConfigString(prefilledAdminPassword))
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
