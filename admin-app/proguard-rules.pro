@@ -1,3 +1,3 @@
--keep class com.aistudio.guardianai.admin.data.remote.** { *; }
+-keep class com.aistudio.guardianai.admin.data.** { *; }
 -keep class com.aistudio.guardianai.admin.security.** { *; }
 -keep class com.aistudio.guardianai.admin.push.** { *; }
