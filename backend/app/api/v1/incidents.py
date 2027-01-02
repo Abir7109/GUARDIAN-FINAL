@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.permissions import role_satisfies
 from app.core.security import encrypt_sensitive, get_current_user
 from app.models.entities import (
     ChecklistItem,
@@ -204,7 +205,7 @@ def get_incident(
     inc = db.get(Incident, incident_id)
     if not inc or inc.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Incident not found")
-    if inc.user_id != user.id and user.role not in {"reviewer", "admin"}:
+    if inc.user_id != user.id and not role_satisfies(user.role, ("reviewer", "admin")):
         raise HTTPException(status_code=403, detail="Not authorized to access this incident")
     return _to_incident_response(inc)
 
@@ -349,7 +350,7 @@ def get_timeline(
     inc = db.get(Incident, incident_id)
     if not inc or inc.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Incident not found")
-    if inc.user_id != user.id and user.role not in {"reviewer", "admin"}:
+    if inc.user_id != user.id and not role_satisfies(user.role, ("reviewer", "admin")):
         raise HTTPException(status_code=403, detail="Forbidden")
     events = sorted(inc.events, key=lambda e: e.event_timestamp)
     return [

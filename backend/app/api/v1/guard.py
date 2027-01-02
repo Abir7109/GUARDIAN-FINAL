@@ -62,6 +62,52 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
+def _record_lockdown_transition(
+    db: Session,
+    device: GuardDevice,
+    was_lockdown: bool,
+    is_lockdown: bool,
+) -> None:
+    if bool(was_lockdown) == bool(is_lockdown):
+        return
+    label = (device.label or "Guard device").strip()
+    if is_lockdown:
+        record_admin_alert(
+            db,
+            category="lockdown",
+            severity="critical",
+            title="Lockdown confirmed on Guard device",
+            message=(
+                f"{label} reported that lockdown is active. "
+                "Review the device, location, and emergency contacts now."
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "status": "confirmed",
+                "device_id": device.id,
+                "user_id": device.user_id,
+                "device_label": label,
+            },
+        )
+    else:
+        record_admin_alert(
+            db,
+            category="lockdown",
+            severity="warning",
+            title="Lockdown ended on Guard device",
+            message=f"{label} reported that lockdown is no longer active.",
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "status": "ended",
+                "device_id": device.id,
+                "user_id": device.user_id,
+                "device_label": label,
+            },
+        )
+
+
 def _parse_captured_at(raw: str) -> datetime | None:
     text = (raw or "").strip()
     if not text:
@@ -141,7 +187,9 @@ def guard_heartbeat(
     device.overlay_enabled = body.overlay_enabled
     device.notification_listener = body.notification_listener
     device.armed = body.armed
-    device.lockdown_active = body.lockdown_active
+    was_lockdown = bool(device.lockdown_active)
+    device.lockdown_active = bool(body.lockdown_active)
+    _record_lockdown_transition(db, device, was_lockdown, device.lockdown_active)
     device.protection_service_running = body.protection_service_running
     device.sim_state = body.sim_state
     device.battery_percent = body.battery_percent
@@ -178,8 +226,10 @@ def guard_presence(
     now = _utcnow()
     device = _device_for_user_or_register(db, user, body.device_fingerprint)
     clear_uninstall_suspicion(device)
+    was_lockdown = bool(device.lockdown_active)
     device.armed = body.armed
     device.lockdown_active = bool(body.lockdown_active) if body.armed else False
+    _record_lockdown_transition(db, device, was_lockdown, device.lockdown_active)
     device.last_seen_at = now
     device.last_heartbeat_at = now
     device.last_presence_at = now

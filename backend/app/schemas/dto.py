@@ -592,7 +592,7 @@ class AdminReviewRequest(BaseModel):
 
 
 class RoleUpdateRequest(BaseModel):
-    role: Literal["user", "reviewer", "admin"]
+    role: Literal["user", "reviewer", "operator", "admin", "super_admin"]
     is_active: Optional[bool] = None
 
 
@@ -682,6 +682,7 @@ class AdminGuardCommandCreate(BaseModel):
     ] = "request_checkin"
     payload: dict[str, Any] = Field(default_factory=dict)
     reason: str = Field(min_length=3, max_length=500)
+    confirmation_phrase: Optional[str] = Field(default=None, max_length=64)
     expires_in_minutes: int = Field(default=30, ge=1, le=1440)
 
 

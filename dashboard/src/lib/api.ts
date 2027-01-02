@@ -146,16 +146,22 @@ export interface AdminIncident {
   updated_at: string;
 }
 
+export type AdminRole = "user" | "reviewer" | "operator" | "admin" | "super_admin";
+
 export interface AdminUser {
   id: string;
   email: string;
-  role: "user" | "reviewer" | "admin";
+  role: AdminRole;
   is_active: boolean;
   full_name: string;
   preferred_language: string;
   created_at: string;
   blocked_at?: string | null;
   blocked_reason?: string | null;
+  deleted_at?: string | null;
+  purge_after?: string | null;
+  deleted_by_user_id?: string | null;
+  last_login_at?: string | null;
 }
 
 export interface AdminUserUsage {

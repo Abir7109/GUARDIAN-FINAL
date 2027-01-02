@@ -45,6 +45,13 @@ class User(Base):
     blocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     blocked_reason: Mapped[Optional[str]] = mapped_column(String(500))
     blocked_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
+    auth_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="0", nullable=False
+    )
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    deleted_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
+    purge_after: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
 
     profile: Mapped[Optional["UserProfile"]] = relationship(back_populates="user", uselist=False)
 
@@ -852,3 +859,156 @@ class AdminAlert(Base):
     )
     read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     read_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
+
+
+class AdminDevice(Base):
+    """A biometric-bound Android device enrolled by a privileged admin."""
+
+    __tablename__ = "admin_devices"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    device_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(120), default="Android device", nullable=False)
+    platform: Mapped[str] = mapped_column(String(24), default="android", nullable=False)
+    public_key_pem: Mapped[Optional[str]] = mapped_column(Text)
+    key_algorithm: Mapped[str] = mapped_column(String(24), default="ES256", nullable=False)
+    hardware_backed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    strongbox: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    attestation_summary: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(24), default="pending", index=True, nullable=False)
+    enrollment_nonce: Mapped[Optional[str]] = mapped_column(String(128))
+    enrollment_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    approved_by_user_id: Mapped[Optional[str]] = mapped_column(String(36))
+    fcm_token: Mapped[Optional[str]] = mapped_column(String(512), index=True)
+    fcm_token_updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    push_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notify_categories: Mapped[list] = mapped_column(JSON, default=list)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    revoked_reason: Mapped[Optional[str]] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        Index("ux_admin_devices_user_device", "user_id", "device_id", unique=True),
+    )
+
+
+class AuthSession(Base):
+    """Revocable admin session with a rotating refresh token."""
+
+    __tablename__ = "auth_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    admin_device_id: Mapped[Optional[str]] = mapped_column(
+        ForeignKey("admin_devices.id", ondelete="SET NULL"), index=True
+    )
+    refresh_jti: Mapped[str] = mapped_column(String(64), nullable=False)
+    refresh_token_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    ip: Mapped[Optional[str]] = mapped_column(String(64))
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    idle_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    absolute_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
+    revoked_reason: Mapped[Optional[str]] = mapped_column(String(64))
+
+
+class AdminMfaCredential(Base):
+    __tablename__ = "admin_mfa_credentials"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=False
+    )
+    totp_secret_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+    is_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    last_used_step: Mapped[Optional[str]] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class AdminRecoveryCode(Base):
+    __tablename__ = "admin_recovery_codes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class StepUpChallenge(Base):
+    __tablename__ = "step_up_challenges"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("auth_sessions.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    admin_device_id: Mapped[str] = mapped_column(
+        ForeignKey("admin_devices.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    action: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    target: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    body_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AdminPushOutbox(Base):
+    """One transactional outbox row per alert and target admin."""
+
+    __tablename__ = "admin_push_outbox"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    alert_id: Mapped[str] = mapped_column(
+        ForeignKey("admin_alerts.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    admin_user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(
+        String(16), default="pending", index=True, nullable=False
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_error: Mapped[Optional[str]] = mapped_column(String(255))
+    next_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), index=True)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
+class AuthThrottle(Base):
+    """DB-backed failure counter and lockout for privileged auth flows."""
+
+    __tablename__ = "auth_throttles"
+
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

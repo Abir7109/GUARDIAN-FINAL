@@ -14,16 +14,26 @@ from app.ai.safety import agent_output_is_safe
 from app.api.v1.app_control import DEFAULT_APP_CONFIG, PUBLIC_CONFIG_KEYS
 from app.core.config import get_settings
 from app.core.database import SessionLocal, get_db
+from app.core.permissions import is_full_admin_role, role_satisfies
 from app.core.rate_limit import ai_rate_limiter, rate_limit_by_user
-from app.core.security import require_roles
+from app.core.security import (
+    AuthContext,
+    get_elevated_auth_context,
+    require_roles,
+)
 from app.core.ttl_cache import sentinel_brief_cache
 from app.ml.inference import MLInferenceService
 from app.models.entities import (
+    AdminDevice,
+    AdminMfaCredential,
+    AdminPushOutbox,
+    AdminRecoveryCode,
     AIInteraction,
     AppActivityEvent,
     AppConfig,
     AppRelease,
     AuditLog,
+    AuthSession,
     AutopilotActivity,
     AutopilotConfig,
     ChecklistItem,
@@ -45,6 +55,7 @@ from app.models.entities import (
     ProtectionChecklist,
     ReportDraft,
     ReportReview,
+    StepUpChallenge,
     SyncEvent,
     TrustedContact,
     User,
@@ -70,6 +81,8 @@ from app.schemas.dto import (
     RoleUpdateRequest,
 )
 from app.services import admin_alerts as admin_alerts_service
+from app.services import admin_auth as admin_auth_service
+from app.services import admin_push as admin_push_service
 from app.services import autopilot as autopilot_service
 from app.services import push as push_service
 from app.services import uninstall_watch as uninstall_watch_service
@@ -457,10 +470,14 @@ def review_incident(
 
 @router.get("/users")
 def list_users(
+    include_deleted: bool = False,
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
 ):
-    users = db.query(User).filter(User.deleted_at.is_(None)).order_by(User.created_at.desc()).all()
+    query = db.query(User)
+    if not include_deleted:
+        query = query.filter(User.deleted_at.is_(None))
+    users = query.order_by(User.created_at.desc()).all()
     return [
         {
             "id": u.id,
@@ -472,9 +489,85 @@ def list_users(
             "created_at": u.created_at.isoformat(),
             "blocked_at": u.blocked_at.isoformat() if u.blocked_at else None,
             "blocked_reason": u.blocked_reason,
+            "deleted_at": u.deleted_at.isoformat() if u.deleted_at else None,
+            "purge_after": u.purge_after.isoformat() if u.purge_after else None,
+            "deleted_by_user_id": u.deleted_by_user_id,
+            "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
         }
         for u in users
     ]
+
+
+_ROLE_RANK = {"user": 0, "reviewer": 1, "operator": 2, "admin": 3, "super_admin": 4}
+
+
+def _role_rank(role: str) -> int:
+    return _ROLE_RANK.get(role, -1)
+
+
+def _ensure_can_manage_admin_account(
+    actor: User, target: User, action: str
+) -> None:
+    if is_full_admin_role(target.role) and actor.role != "super_admin":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Only a super admin can {action} an administrator account",
+        )
+
+
+def _other_active_admin_count(
+    db: Session, target: User, role: str | None = None
+) -> int:
+    query = db.query(User).filter(
+        User.is_active.is_(True),
+        User.deleted_at.is_(None),
+        User.id != target.id,
+    )
+    if role is not None:
+        query = query.filter(User.role == role)
+    else:
+        query = query.filter(User.role.in_(("admin", "super_admin")))
+    return query.count()
+
+
+def _ensure_not_last_active_admin(
+    db: Session,
+    target: User,
+    *,
+    new_role: str | None = None,
+    new_active: bool | None = None,
+) -> None:
+    if not (
+        target.is_active
+        and target.deleted_at is None
+        and is_full_admin_role(target.role)
+    ):
+        return
+    final_role = target.role if new_role is None else new_role
+    final_active = target.is_active if new_active is None else new_active
+    if final_active and is_full_admin_role(final_role):
+        return
+    if _other_active_admin_count(db, target) == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot block or remove the last active admin account",
+        )
+    if target.role == "super_admin" and not (
+        final_active and final_role == "super_admin"
+    ):
+        if _other_active_admin_count(db, target, role="super_admin") == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot remove the last active super admin account",
+            )
+
+
+def _invalidate_user_sessions(
+    db: Session, target: User, *, reason: str, bump_epoch: bool = True
+) -> None:
+    if bump_epoch:
+        target.auth_epoch = int(target.auth_epoch or 0) + 1
+    admin_auth_service.revoke_user_admin_sessions(db, target.id, reason=reason)
 
 
 @router.patch("/users/{user_id}/role")
@@ -485,33 +578,43 @@ def update_user_role(
     db: Session = Depends(get_db),
 ):
     target = db.get(User, user_id)
-    if not target:
+    if target is None or target.deleted_at is not None:
         raise HTTPException(status_code=404, detail="User not found")
-
-    losing_admin = target.role == "admin" and (
-        body.role != "admin" or body.is_active is False
-    )
-    if losing_admin:
-        other_active_admins = (
-            db.query(User)
-            .filter(
-                User.role == "admin",
-                User.is_active.is_(True),
-                User.deleted_at.is_(None),
-                User.id != target.id,
-            )
-            .count()
+    if target.id == admin.id:
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot change your own role or active status",
         )
-        if other_active_admins == 0:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot remove the last active admin account",
-            )
+    if (
+        is_full_admin_role(body.role) or is_full_admin_role(target.role)
+    ) and admin.role != "super_admin":
+        raise HTTPException(
+            status_code=403,
+            detail="Only a super admin can assign or change administrator roles",
+        )
+    new_active = target.is_active if body.is_active is None else body.is_active
+    _ensure_not_last_active_admin(
+        db, target, new_role=body.role, new_active=new_active
+    )
 
     prev_role = target.role
+    prev_active = target.is_active
     target.role = body.role
     if body.is_active is not None:
         target.is_active = body.is_active
+    if body.is_active is False:
+        target.blocked_at = target.blocked_at or datetime.now(timezone.utc)
+        target.blocked_reason = target.blocked_reason or "Disabled by administrator"
+        target.blocked_by_user_id = admin.id
+    elif body.is_active is True and not prev_active:
+        target.blocked_at = None
+        target.blocked_reason = None
+        target.blocked_by_user_id = None
+    role_downgraded = _role_rank(target.role) < _role_rank(prev_role)
+    if target.is_active is False and prev_active:
+        _invalidate_user_sessions(db, target, reason="account_disabled")
+    elif role_downgraded:
+        _invalidate_user_sessions(db, target, reason="role_changed")
     record_audit(
         db,
         actor_user_id=admin.id,
@@ -523,26 +626,6 @@ def update_user_role(
     )
     db.commit()
     return {"user_id": target.id, "role": target.role, "is_active": target.is_active}
-
-
-def _ensure_not_last_active_admin(db: Session, target: User) -> None:
-    if target.role != "admin":
-        return
-    other_active_admins = (
-        db.query(User)
-        .filter(
-            User.role == "admin",
-            User.is_active.is_(True),
-            User.deleted_at.is_(None),
-            User.id != target.id,
-        )
-        .count()
-    )
-    if other_active_admins == 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Cannot block or remove the last active admin account",
-        )
 
 
 @router.post("/users/{user_id}/block")
@@ -559,12 +642,14 @@ def block_user(
         raise HTTPException(status_code=400, detail="You cannot block your own account")
     if not target.is_active:
         raise HTTPException(status_code=409, detail="User is already blocked")
-    _ensure_not_last_active_admin(db, target)
+    _ensure_can_manage_admin_account(admin, target, "block")
+    _ensure_not_last_active_admin(db, target, new_active=False)
 
     target.is_active = False
     target.blocked_at = datetime.now(timezone.utc)
     target.blocked_reason = body.reason.strip()
     target.blocked_by_user_id = admin.id
+    _invalidate_user_sessions(db, target, reason="account_blocked")
     record_audit(
         db,
         actor_user_id=admin.id,
@@ -594,6 +679,7 @@ def unblock_user(
         raise HTTPException(status_code=404, detail="User not found")
     if target.is_active:
         raise HTTPException(status_code=409, detail="User is not blocked")
+    _ensure_can_manage_admin_account(admin, target, "unblock")
 
     target.is_active = True
     target.blocked_at = None
@@ -641,6 +727,19 @@ def _purge_user_account_data(db: Session, target: User) -> dict[str, int]:
         count = query.delete(synchronize_session=False)
         if count:
             deleted[name] = deleted.get(name, 0) + int(count)
+
+    purge(
+        "admin_push_outbox",
+        db.query(AdminPushOutbox).filter(AdminPushOutbox.admin_user_id == target.id),
+    )
+    purge(
+        "step_up_challenges",
+        db.query(StepUpChallenge).filter(StepUpChallenge.user_id == target.id),
+    )
+    purge("admin_recovery_codes", db.query(AdminRecoveryCode).filter(AdminRecoveryCode.user_id == target.id))
+    purge("admin_mfa_credentials", db.query(AdminMfaCredential).filter(AdminMfaCredential.user_id == target.id))
+    purge("auth_sessions", db.query(AuthSession).filter(AuthSession.user_id == target.id))
+    purge("admin_devices", db.query(AdminDevice).filter(AdminDevice.user_id == target.id))
 
     if capture_session_ids:
         purge(
@@ -741,7 +840,7 @@ def _purge_user_account_data(db: Session, target: User) -> dict[str, int]:
 
 
 @router.delete("/users/{user_id}")
-def delete_user_permanently(
+def delete_user(
     user_id: str,
     admin: User = Depends(require_roles("admin")),
     db: Session = Depends(get_db),
@@ -749,27 +848,109 @@ def delete_user_permanently(
     target = db.get(User, user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
+    if target.deleted_at is not None:
+        raise HTTPException(status_code=409, detail="User is already deleted")
     if target.id == admin.id:
         raise HTTPException(status_code=400, detail="You cannot delete your own account")
-    if target.role == "admin" and target.is_active and target.deleted_at is None:
-        other_active_admins = (
-            db.query(User)
-            .filter(
-                User.role == "admin",
-                User.is_active.is_(True),
-                User.deleted_at.is_(None),
-                User.id != target.id,
-            )
-            .count()
+    _ensure_can_manage_admin_account(admin, target, "delete")
+    _ensure_not_last_active_admin(db, target, new_active=False)
+
+    now = datetime.now(timezone.utc)
+    target.is_active = False
+    target.deleted_at = now
+    target.deleted_by_user_id = admin.id
+    target.purge_after = now + timedelta(days=30)
+    target.blocked_at = None
+    target.blocked_reason = None
+    target.blocked_by_user_id = None
+    _invalidate_user_sessions(db, target, reason="soft_deleted")
+
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.user_soft_deleted",
+        resource_type="user",
+        resource_id=user_id,
+        details={
+            "email": target.email,
+            "role": target.role,
+            "purge_after": target.purge_after.isoformat(),
+        },
+    )
+    db.commit()
+    return {
+        "status": "deleted",
+        "soft_deleted": True,
+        "user_id": user_id,
+        "email": target.email,
+        "deleted_at": target.deleted_at.isoformat(),
+        "purge_after": target.purge_after.isoformat(),
+    }
+
+
+@router.post("/users/{user_id}/restore")
+def restore_user(
+    user_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.deleted_at is None:
+        raise HTTPException(status_code=409, detail="User is not deleted")
+    _ensure_can_manage_admin_account(admin, target, "restore")
+    purge_after = _as_utc(target.purge_after)
+    if purge_after is not None and purge_after <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=410,
+            detail="The 30-day restore window has expired; purge the account instead",
         )
-        if other_active_admins == 0:
-            raise HTTPException(
-                status_code=400,
-                detail="Cannot delete the last active admin account",
-            )
+    target.deleted_at = None
+    target.deleted_by_user_id = None
+    target.purge_after = None
+    target.is_active = True
+    target.blocked_at = None
+    target.blocked_reason = None
+    target.blocked_by_user_id = None
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.user_restored",
+        resource_type="user",
+        resource_id=target.id,
+        details={"email": target.email, "role": target.role},
+    )
+    db.commit()
+    return {
+        "status": "restored",
+        "user_id": target.id,
+        "email": target.email,
+        "is_active": target.is_active,
+    }
 
+
+@router.delete("/users/{user_id}/purge")
+def purge_user_permanently(
+    user_id: str,
+    admin: User = Depends(require_roles("super_admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="You cannot purge your own account")
+    if target.deleted_at is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Soft-delete the user account before a permanent purge",
+        )
+    email = target.email
+    role = target.role
     purged = _purge_user_account_data(db, target)
-
     record_audit(
         db,
         actor_user_id=admin.id,
@@ -778,18 +959,252 @@ def delete_user_permanently(
         resource_type="user",
         resource_id=user_id,
         details={
-            "email": target.email,
-            "role": target.role,
+            "email": email,
+            "role": role,
             "purged": purged,
         },
     )
     db.commit()
     return {
-        "status": "deleted",
+        "status": "permanently_deleted",
         "user_id": user_id,
-        "email": target.email,
+        "email": email,
         "purged": purged,
     }
+
+
+_USER_LOGIN_AUDIT_ACTIONS = (
+    "auth.login",
+    "auth.login_failed",
+    "auth.login_blocked",
+    "auth.admin_login",
+    "auth.admin_login_failed",
+    "auth.admin_mfa_failed",
+    "auth.admin_mfa_required",
+    "auth.admin_logout",
+    "auth.admin_logout_all",
+)
+
+
+def _serialize_user_guard_device(device: GuardDevice, now: datetime) -> dict[str, Any]:
+    age_seconds = _age_seconds(now, device.last_seen_at)
+    return {
+        "id": device.id,
+        "device_fingerprint": device.device_fingerprint,
+        "label": device.label,
+        "app_version": device.app_version,
+        "armed": device.armed,
+        "lockdown_active": device.lockdown_active,
+        "push_ready": bool(device.fcm_token),
+        "online": age_seconds is not None and age_seconds <= 600,
+        "location_sharing": device.location_sharing,
+        "battery_percent": device.battery_percent,
+        "last_seen_at": device.last_seen_at.isoformat() if device.last_seen_at else None,
+    }
+
+
+@router.get("/users/{user_id}")
+def get_user_detail(
+    user_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    now = datetime.now(timezone.utc)
+    online_since = now - timedelta(minutes=10)
+    profile = target.profile
+    guard_devices = (
+        db.query(GuardDevice)
+        .filter(GuardDevice.user_id == target.id)
+        .order_by(GuardDevice.last_seen_at.desc())
+        .all()
+    )
+    admin_devices = (
+        db.query(AdminDevice)
+        .filter(AdminDevice.user_id == target.id)
+        .order_by(AdminDevice.created_at.desc())
+        .all()
+    )
+    active_sessions = (
+        db.query(AuthSession)
+        .filter(
+            AuthSession.user_id == target.id,
+            AuthSession.revoked_at.is_(None),
+        )
+        .count()
+    )
+    total_incidents = (
+        db.query(Incident)
+        .filter(Incident.user_id == target.id, Incident.deleted_at.is_(None))
+        .count()
+    )
+    active_incidents = (
+        db.query(Incident)
+        .filter(
+            Incident.user_id == target.id,
+            Incident.deleted_at.is_(None),
+            Incident.status.in_(["active", "submitted_for_review", "under_review"]),
+        )
+        .count()
+    )
+    return {
+        "id": target.id,
+        "email": target.email,
+        "role": target.role,
+        "is_active": target.is_active,
+        "full_name": profile.full_name if profile else target.email,
+        "preferred_language": profile.preferred_language if profile else "en",
+        "created_at": target.created_at.isoformat() if target.created_at else None,
+        "updated_at": target.updated_at.isoformat() if target.updated_at else None,
+        "last_login_at": target.last_login_at.isoformat() if target.last_login_at else None,
+        "blocked_at": target.blocked_at.isoformat() if target.blocked_at else None,
+        "blocked_reason": target.blocked_reason,
+        "blocked_by_user_id": target.blocked_by_user_id,
+        "deleted_at": target.deleted_at.isoformat() if target.deleted_at else None,
+        "purge_after": target.purge_after.isoformat() if target.purge_after else None,
+        "deleted_by_user_id": target.deleted_by_user_id,
+        "must_change_password": bool(target.must_change_password),
+        "auth_epoch": int(target.auth_epoch or 0),
+        "stats": {
+            "total_incidents": total_incidents,
+            "active_incidents": active_incidents,
+            "guard_devices": len(guard_devices),
+            "guard_devices_online": sum(
+                1
+                for device in guard_devices
+                if device.last_seen_at is not None and device.last_seen_at >= online_since
+            ),
+            "lockdowns_active": sum(1 for device in guard_devices if device.lockdown_active),
+            "active_sessions": active_sessions,
+            "admin_devices_active": sum(
+                1 for device in admin_devices if device.status == "active"
+            ),
+        },
+        "guard_devices": [
+            _serialize_user_guard_device(device, now) for device in guard_devices
+        ],
+        "admin_devices": [
+            admin_auth_service.serialize_admin_device(device) for device in admin_devices
+        ],
+    }
+
+
+@router.get("/users/{user_id}/sessions")
+def list_user_sessions(
+    user_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    rows = (
+        db.query(AuthSession)
+        .filter(AuthSession.user_id == target.id)
+        .order_by(AuthSession.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    return {
+        "sessions": [admin_auth_service.serialize_session(row) for row in rows],
+    }
+
+
+@router.delete("/users/{user_id}/sessions/{session_id}")
+def revoke_user_session_by_admin(
+    user_id: str,
+    session_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    session_row = db.get(AuthSession, session_id)
+    if session_row is None or session_row.user_id != target.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    revoked = admin_auth_service.revoke_session(session_row, "revoked_by_admin")
+    if revoked:
+        record_audit(
+            db,
+            actor_user_id=admin.id,
+            actor_role=admin.role,
+            action="admin.user_session_revoked",
+            resource_type="auth_session",
+            resource_id=session_row.id,
+            details={"user_id": target.id, "email": target.email},
+        )
+        db.commit()
+    return {
+        "status": "revoked" if revoked else "already_revoked",
+        "session_id": session_row.id,
+    }
+
+
+@router.post("/users/{user_id}/sessions/revoke-all")
+def revoke_all_user_sessions(
+    user_id: str,
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    count = admin_auth_service.revoke_user_admin_sessions(
+        db, target.id, reason="revoked_by_admin"
+    )
+    target.auth_epoch = int(target.auth_epoch or 0) + 1
+    record_audit(
+        db,
+        actor_user_id=admin.id,
+        actor_role=admin.role,
+        action="admin.user_sessions_revoked",
+        resource_type="user",
+        resource_id=target.id,
+        details={"email": target.email, "sessions_revoked": count},
+    )
+    db.commit()
+    return {
+        "status": "revoked",
+        "sessions_revoked": count,
+        "auth_epoch": int(target.auth_epoch or 0),
+    }
+
+
+@router.get("/users/{user_id}/login-history")
+def get_user_login_history(
+    user_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    admin: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    rows = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.actor_user_id == target.id,
+            AuditLog.action.in_(_USER_LOGIN_AUDIT_ACTIONS),
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": row.id,
+            "action": row.action,
+            "actor_role": row.actor_role,
+            "resource_type": row.resource_type,
+            "resource_id": row.resource_id,
+            "details": row.details or {},
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]
 
 
 @router.get("/knowledge")
@@ -1969,22 +2384,17 @@ def delete_guard_device(
         .filter(GuardCommand.device_id == device.id)
         .delete(synchronize_session=False)
     )
-    user_deleted = False
-    purged: dict[str, int] = {}
-    if owner is not None and owner.id != admin.id:
-        purged = _purge_user_account_data(db, owner)
-        user_deleted = True
-    else:
-        db.delete(device)
     details = {
         "user_id": device.user_id,
         "user_email": owner.email if owner is not None else None,
         "device_fingerprint": device.device_fingerprint,
         "events_deleted": event_count,
         "commands_deleted": command_count,
-        "user_deleted": user_deleted,
-        "purged": purged,
+        "user_deleted": False,
+        "owner_retained": owner is not None,
+        "purged": {},
     }
+    db.delete(device)
     record_audit(
         db,
         actor_user_id=admin.id,
@@ -2018,7 +2428,7 @@ def get_incident_emergency_contact(
     return {
         "contact": contact_summary(db, contact, incident.id) if contact else None,
         "provider": provider_status(),
-        "reviewer_masked": admin.role != "admin",
+        "reviewer_masked": not is_full_admin_role(admin.role),
     }
 
 
@@ -2481,9 +2891,16 @@ def regenerate_case_file(
 async def create_guard_command(
     body: AdminGuardCommandCreate,
     background_tasks: BackgroundTasks,
-    admin: User = Depends(require_roles("reviewer", "admin")),
+    request: Request,
+    ctx: AuthContext = Depends(get_elevated_auth_context),
     db: Session = Depends(get_db),
 ):
+    admin = ctx.user
+    if not role_satisfies(admin.role, ("reviewer", "admin")):
+        raise HTTPException(
+            status_code=403,
+            detail="Requires role in ['reviewer', 'admin']",
+        )
     device = db.get(GuardDevice, body.device_id)
     if not device:
         raise HTTPException(status_code=404, detail="Guard device not found")
@@ -2494,7 +2911,7 @@ async def create_guard_command(
         "end_lockdown",
         "stop_siren",
     }
-    if body.command in admin_only_commands and admin.role != "admin":
+    if body.command in admin_only_commands and not is_full_admin_role(admin.role):
         raise HTTPException(
             status_code=403,
             detail="Only an admin can queue this command",
@@ -2504,6 +2921,25 @@ async def create_guard_command(
             status_code=409,
             detail="Location sharing consent is required before requesting a location ping",
         )
+    typed_phrase_commands = {
+        "end_lockdown": "END LOCKDOWN",
+        "stop_siren": "STOP SIREN",
+    }
+    expected_phrase = typed_phrase_commands.get(body.command)
+    if ctx.session is not None and expected_phrase is not None:
+        if (body.confirmation_phrase or "").strip() != expected_phrase:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Type {expected_phrase} to confirm this command",
+            )
+    admin_auth_service.require_admin_step_up(
+        db,
+        ctx,
+        action="guard_command.create",
+        target=device.id,
+        body_bytes=await request.body(),
+        request_headers=request.headers,
+    )
 
     command = GuardCommand(
         device_id=device.id,
@@ -2537,6 +2973,31 @@ async def create_guard_command(
     )
     db.commit()
     db.refresh(command)
+    if body.command == "engage_lockdown":
+        device_label = (device.label or "Guard device").strip()
+        admin_alerts_service.record_admin_alert(
+            db,
+            category="lockdown",
+            severity="warning",
+            title="Lockdown command queued on Guard device",
+            message=(
+                f"{device_label} was sent a lockdown command by {admin.role}. "
+                "Lockdown is not confirmed until the device reports it active."
+            ),
+            resource_type="guard_device",
+            resource_id=device.id,
+            details={
+                "status": "queued",
+                "device_id": device.id,
+                "user_id": device.user_id,
+                "device_label": device_label,
+                "command_id": command.id,
+                "command": command.command,
+                "requested_by_user_id": admin.id,
+                "expires_at": command.expires_at.isoformat() if command.expires_at else None,
+            },
+            commit=True,
+        )
     sms_notifications = None
     if body.command == "engage_lockdown":
         sms_notifications = await notify_contacts_about_lockdown(

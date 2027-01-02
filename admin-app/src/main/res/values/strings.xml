@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Guardian Admin Control</string>
+    <string name="channel_emergency_name">Emergency alerts</string>
+    <string name="channel_emergency_description">Critical security, lockdown, and guard incidents</string>
+    <string name="channel_device_name">Device alerts</string>
+    <string name="channel_device_description">Guard device and push pipeline health</string>
+    <string name="channel_users_name">User activity</string>
+    <string name="channel_users_description">Account registrations and deletions</string>
+    <string name="channel_general_name">General updates</string>
+    <string name="channel_general_description">AI, autopilot, and routine admin notices</string>
+</resources>

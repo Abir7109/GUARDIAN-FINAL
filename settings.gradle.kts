@@ -25,3 +25,4 @@ dependencyResolutionManagement {
 rootProject.name = "GuardianAI"
 
 include(":app")
+include(":admin-app")

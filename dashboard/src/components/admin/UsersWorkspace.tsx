@@ -6,7 +6,9 @@ import {
   Ban,
   CheckCircle2,
   Clock3,
+  History,
   MonitorSmartphone,
+  RotateCcw,
   Search,
   Shield,
   Trash2,
@@ -37,29 +39,49 @@ type Pending =
   | { kind: "block"; user: AdminUser }
   | { kind: "unblock"; user: AdminUser }
   | { kind: "role"; user: AdminUser; role: AdminUser["role"] }
-  | { kind: "delete"; user: AdminUser };
+  | { kind: "delete"; user: AdminUser }
+  | { kind: "restore"; user: AdminUser }
+  | { kind: "purge"; user: AdminUser };
 
 const USAGE_PERIODS = [7, 30, 90] as const;
+const ADMIN_ROLES: AdminUser["role"][] = ["super_admin", "admin", "operator", "reviewer", "user"];
+const NON_ADMIN_ROLES: AdminUser["role"][] = ["operator", "reviewer", "user"];
+
+function isFullAdminRole(role: AdminUser["role"]): boolean {
+  return role === "admin" || role === "super_admin";
+}
+
+function roleLabel(role: AdminUser["role"]): string {
+  return role === "super_admin" ? "Super admin" : humanize(role);
+}
 
 export default function UsersWorkspace({
   token,
   users,
   currentEmail,
+  currentRole,
   onRefresh,
   onToast,
 }: {
   token: string;
   users: AdminUser[];
   currentEmail?: string;
+  currentRole?: string;
   onRefresh: () => Promise<void>;
   onToast: (tone: "success" | "danger" | "warning" | "info", title: string, message?: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [deletedUsers, setDeletedUsers] = useState<AdminUser[]>([]);
+  const [deletedBusy, setDeletedBusy] = useState(false);
+  const [deletedError, setDeletedError] = useState("");
+  const [deletedNonce, setDeletedNonce] = useState(0);
   const [pending, setPending] = useState<Pending | null>(null);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const isSuperAdmin = currentRole === "super_admin";
 
   const [detailUser, setDetailUser] = useState<AdminUser | null>(null);
   const [usageDays, setUsageDays] = useState<number>(7);
@@ -69,27 +91,67 @@ export default function UsersWorkspace({
   const [usageNonce, setUsageNonce] = useState(0);
   const usageSeqRef = useRef(0);
 
+  useEffect(() => {
+    if (!showDeleted) {
+      setDeletedUsers([]);
+      setDeletedBusy(false);
+      setDeletedError("");
+      return;
+    }
+    let cancelled = false;
+    setDeletedBusy(true);
+    setDeletedError("");
+    void apiFetch<AdminUser[]>("/admin/users?include_deleted=true", {}, token)
+      .then((list) => {
+        if (!cancelled) setDeletedUsers(list.filter((user) => Boolean(user.deleted_at)));
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDeletedError(err instanceof Error ? err.message : "Could not load deleted accounts");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDeletedBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showDeleted, deletedNonce, token]);
+
+  const sourceUsers = showDeleted ? deletedUsers : users;
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return [...users]
+    return [...sourceUsers]
       .filter((user) => roleFilter === "all" || user.role === roleFilter)
       .filter((user) =>
         needle
           ? [user.full_name, user.email, user.role, user.preferred_language].filter(Boolean).join(" ").toLowerCase().includes(needle)
           : true
       )
-      .sort((a, b) => Number(a.is_active) - Number(b.is_active) || a.email.localeCompare(b.email));
-  }, [users, query, roleFilter]);
+      .sort((a, b) =>
+        showDeleted
+          ? (b.deleted_at ?? "").localeCompare(a.deleted_at ?? "") || a.email.localeCompare(b.email)
+          : Number(a.is_active) - Number(b.is_active) || a.email.localeCompare(b.email)
+      );
+  }, [sourceUsers, query, roleFilter, showDeleted]);
 
   const counts = useMemo(
     () => ({
       total: users.length,
-      admins: users.filter((user) => user.role === "admin").length,
-      reviewers: users.filter((user) => user.role === "reviewer").length,
+      admins: users.filter((user) => isFullAdminRole(user.role)).length,
+      reviewers: users.filter((user) => user.role === "operator" || user.role === "reviewer").length,
       blocked: users.filter((user) => !user.is_active).length,
     }),
     [users]
   );
+
+  const canManageTarget = (user: AdminUser): boolean => isSuperAdmin || !isFullAdminRole(user.role);
+
+  const roleOptionsFor = (user: AdminUser): AdminUser["role"][] => {
+    const roles = isSuperAdmin ? ADMIN_ROLES : NON_ADMIN_ROLES;
+    return roles.includes(user.role) ? roles : [user.role, ...roles];
+  };
 
   useEffect(() => {
     if (!detailUser) {
@@ -157,13 +219,20 @@ export default function UsersWorkspace({
           { method: "PATCH", body: JSON.stringify({ role: pending.role }) },
           token
         );
-        onToast("success", "Role updated", `${pending.user.email} is now ${pending.role}.`);
-      } else {
+        onToast("success", "Role updated", `${pending.user.email} is now ${roleLabel(pending.role)}.`);
+      } else if (pending.kind === "delete") {
         await apiFetch(`/admin/users/${pending.user.id}`, { method: "DELETE" }, token);
-        onToast("success", "User deleted", `${pending.user.email} was permanently deleted.`);
+        onToast("success", "User moved to deleted accounts", `${pending.user.email} can be restored for 30 days.`);
+      } else if (pending.kind === "restore") {
+        await apiFetch(`/admin/users/${pending.user.id}/restore`, { method: "POST" }, token);
+        onToast("success", "User restored", pending.user.email);
+      } else {
+        await apiFetch(`/admin/users/${pending.user.id}/purge`, { method: "DELETE" }, token);
+        onToast("success", "User permanently purged", `${pending.user.email} and related data were erased.`);
       }
       setPending(null);
       setReason("");
+      setDeletedNonce((current) => current + 1);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed");
@@ -180,8 +249,12 @@ export default function UsersWorkspace({
         : pending?.kind === "role"
           ? `Change role for ${pending.user.email}?`
           : pending?.kind === "delete"
-            ? `Delete ${pending.user.email}?`
-            : "Confirm user action";
+            ? `Move ${pending.user.email} to deleted accounts?`
+            : pending?.kind === "restore"
+              ? `Restore ${pending.user.email}?`
+              : pending?.kind === "purge"
+                ? `Permanently purge ${pending.user.email}?`
+                : "Confirm user action";
 
   const description =
     pending?.kind === "block"
@@ -189,10 +262,14 @@ export default function UsersWorkspace({
       : pending?.kind === "unblock"
         ? "Cloud access is restored. The user's devices and incidents are unchanged."
         : pending?.kind === "role"
-          ? `This changes access from ${humanize(pending.user.role)} to ${humanize(pending.role)}. Administrator roles can control the Guard fleet and user accounts.`
+          ? `This changes access from ${roleLabel(pending.user.role)} to ${roleLabel(pending.role)}. Super admin inherits all administrator permissions; administrator changes require a super admin.`
           : pending?.kind === "delete"
-            ? "This permanently removes the account and all incidents, contacts, devices, Guard events, captured photos, alerts, and notifications. This cannot be undone."
-            : "";
+            ? "This blocks cloud sign-in immediately and moves the account to Recently deleted for 30 days. It can be restored during that window; no data is erased yet."
+            : pending?.kind === "restore"
+              ? "The account becomes active again and returns to the active user list. Previously stored data is preserved; the user may need to sign in again."
+              : pending?.kind === "purge"
+                ? "This permanently removes the account and all incidents, contacts, devices, Guard events, captured photos, alerts, admin sessions, and notifications. This cannot be undone."
+                : "";
 
   const usageTotals = useMemo(() => {
     if (!usage) return null;
@@ -211,14 +288,14 @@ export default function UsersWorkspace({
       <PageHeader
         eyebrow="Administration"
         title="Users and roles"
-        description="Reviewer and administrator access, with per-user app activity. Blocking stops cloud sign-in but does not disable on-device Guard protection."
+        description="Role-based access with per-user app activity. Deleted accounts stay restorable for 30 days; super admins manage administrator roles and permanent purges."
         actions={<Badge>{counts.blocked > 0 ? `${counts.blocked} blocked` : "All active"}</Badge>}
       />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatCard label="Total accounts" value={counts.total} hint="All registered users" icon={<Users className="h-4 w-4" />} />
-        <StatCard label="Administrators" value={counts.admins} hint="Full operational access" icon={<Shield className="h-4 w-4" />} />
-        <StatCard label="Reviewers" value={counts.reviewers} hint="Review and check-in access" icon={<UserCheck className="h-4 w-4" />} />
+        <StatCard label="Total accounts" value={counts.total} hint="All active and blocked accounts" icon={<Users className="h-4 w-4" />} />
+        <StatCard label="Administrators" value={counts.admins} hint="Admin and super admin access" icon={<Shield className="h-4 w-4" />} />
+        <StatCard label="Operators & reviewers" value={counts.reviewers} hint="Dispatch and review access" icon={<UserCheck className="h-4 w-4" />} />
         <StatCard
           label="Blocked"
           value={counts.blocked}
@@ -230,21 +307,64 @@ export default function UsersWorkspace({
 
       <section className="panel overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
+          <div className="flex rounded-lg border border-line bg-surface p-0.5">
+            <button
+              type="button"
+              onClick={() => setShowDeleted(false)}
+              aria-pressed={!showDeleted}
+              className={classNames(
+                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition",
+                !showDeleted ? "bg-brand-soft text-brand-strong" : "text-muted hover:text-ink"
+              )}
+            >
+              <Users className="h-3.5 w-3.5" />
+              Active
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowDeleted(true)}
+              aria-pressed={showDeleted}
+              className={classNames(
+                "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition",
+                showDeleted ? "bg-brand-soft text-brand-strong" : "text-muted hover:text-ink"
+              )}
+            >
+              <History className="h-3.5 w-3.5" />
+              Recently deleted
+            </button>
+          </div>
           <div className="relative min-w-[14rem] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
             <input className="field pl-9" placeholder="Search user or email…" value={query} onChange={(event) => setQuery(event.target.value)} />
           </div>
           <select className="field h-9 w-auto" value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
             <option value="all">All roles</option>
+            <option value="super_admin">Super admins</option>
             <option value="admin">Administrators</option>
+            <option value="operator">Operators</option>
             <option value="reviewer">Reviewers</option>
             <option value="user">Users</option>
           </select>
           <span className="px-1 text-xs tabular text-muted">{filtered.length} shown</span>
         </div>
 
-        {filtered.length === 0 ? (
-          <EmptyState icon={<Users className="h-5 w-5" />} title="No users match" description="Change the filters or search terms." />
+        {showDeleted && deletedBusy && deletedUsers.length === 0 ? (
+          <div className="flex items-center gap-2 px-4 py-10 text-sm text-muted">
+            <Spinner /> Loading deleted accounts…
+          </div>
+        ) : showDeleted && deletedError ? (
+          <div className="m-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger-soft px-3 py-2.5 text-sm text-danger-fg">
+            <span>{deletedError}</span>
+            <button type="button" className="btn-ghost h-8 border border-danger/20 px-2 text-xs" onClick={() => setDeletedNonce((current) => current + 1)}>
+              Retry
+            </button>
+          </div>
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            icon={showDeleted ? <History className="h-5 w-5" /> : <Users className="h-5 w-5" />}
+            title={showDeleted ? "No deleted accounts" : "No users match"}
+            description={showDeleted ? "Soft-deleted accounts stay restorable here for 30 days." : "Change the filters or search terms."}
+          />
         ) : (
           <div>
             <div className="hidden grid-cols-[minmax(0,1.8fr)_170px_150px_auto] items-center gap-4 border-b border-line bg-subtle/60 px-4 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted md:grid">
@@ -256,6 +376,13 @@ export default function UsersWorkspace({
             <div className="divide-y divide-line">
               {filtered.map((user) => {
                 const isSelf = Boolean(currentEmail && user.email === currentEmail);
+                const canManage = canManageTarget(user);
+                const cannotOperate = isSelf || !canManage;
+                const operateTitle = isSelf
+                  ? "You cannot manage your own account from this action"
+                  : canManage
+                    ? undefined
+                    : "Only a super admin can manage an administrator account";
                 return (
                   <div
                     key={user.id}
@@ -265,7 +392,7 @@ export default function UsersWorkspace({
                       <span
                         className={classNames(
                           "grid h-9 w-9 shrink-0 place-items-center rounded-full text-sm font-semibold",
-                          user.is_active ? "bg-brand-soft text-brand-strong" : "bg-subtle text-muted"
+                          user.is_active && !showDeleted ? "bg-brand-soft text-brand-strong" : "bg-subtle text-muted"
                         )}
                       >
                         {(user.full_name || user.email).slice(0, 1).toUpperCase()}
@@ -273,29 +400,53 @@ export default function UsersWorkspace({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <p className="truncate text-sm font-medium text-ink">{user.full_name || "Unnamed user"}</p>
-                          <Badge className={user.role === "admin" ? "border-brand/25 bg-brand-soft text-brand-strong" : ""}>{humanize(user.role)}</Badge>
-                          {!user.is_active && <Badge className="border-danger/25 bg-danger-soft text-danger-fg">Blocked</Badge>}
+                          <Badge className={isFullAdminRole(user.role) ? "border-brand/25 bg-brand-soft text-brand-strong" : ""}>
+                            {roleLabel(user.role)}
+                          </Badge>
+                          {showDeleted ? (
+                            <Badge className="border-danger/25 bg-danger-soft text-danger-fg">Deleted</Badge>
+                          ) : (
+                            !user.is_active && <Badge className="border-danger/25 bg-danger-soft text-danger-fg">Blocked</Badge>
+                          )}
                           {isSelf && <Badge>You</Badge>}
                         </div>
                         <p className="mt-0.5 truncate text-xs text-muted">{user.email}</p>
-                        {user.blocked_reason && <p className="mt-0.5 truncate text-xs text-danger-fg">Blocked: {user.blocked_reason}</p>}
+                        {showDeleted ? (
+                          <p className="mt-0.5 truncate text-xs text-danger-fg">
+                            Deleted {user.deleted_at ? relativeTime(user.deleted_at) : "recently"}
+                            {user.purge_after ? ` · Purge after ${formatDateTime(user.purge_after)}` : ""}
+                          </p>
+                        ) : (
+                          user.blocked_reason && (
+                            <p className="mt-0.5 truncate text-xs text-danger-fg">Blocked: {user.blocked_reason}</p>
+                          )
+                        )}
                       </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5 md:block">
-                      <select
-                        className="field h-8 w-auto min-w-[6.5rem] py-1 text-xs"
-                        value={user.role}
-                        onChange={(event) =>
-                          setPending({ kind: "role", user, role: event.target.value as AdminUser["role"] })
-                        }
-                        disabled={isSelf}
-                        aria-label={`Role for ${user.email}`}
-                      >
-                        <option value="admin">Admin</option>
-                        <option value="reviewer">Reviewer</option>
-                        <option value="user">User</option>
-                      </select>
+                      {showDeleted ? (
+                        <span className="text-xs text-muted">Deleted account</span>
+                      ) : isSelf ? (
+                        <span className="text-xs text-muted">Own account</span>
+                      ) : !canManage ? (
+                        <span className="text-xs text-muted">Super admin only</span>
+                      ) : (
+                        <select
+                          className="field h-8 w-auto min-w-[6.5rem] py-1 text-xs"
+                          value={user.role}
+                          onChange={(event) =>
+                            setPending({ kind: "role", user, role: event.target.value as AdminUser["role"] })
+                          }
+                          aria-label={`Role for ${user.email}`}
+                        >
+                          {roleOptionsFor(user).map((role) => (
+                            <option key={role} value={role}>
+                              {roleLabel(role)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                     </div>
 
                     <div className="text-xs text-muted">
@@ -304,39 +455,69 @@ export default function UsersWorkspace({
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        className="btn-ghost h-8 px-2 text-xs"
-                        onClick={() => {
-                          setUsageDays(7);
-                          setUsageNonce((current) => current + 1);
-                          setDetailUser(user);
-                        }}
-                        title={`View app activity for ${user.email}`}
-                      >
-                        <Activity className="h-3.5 w-3.5" />
-                        Activity
-                      </button>
-                      <button
-                        type="button"
-                        className={user.is_active ? "btn-ghost h-8 px-2 text-xs text-danger-fg" : "btn-ghost h-8 px-2 text-xs text-success-fg"}
-                        onClick={() => setPending({ kind: user.is_active ? "block" : "unblock", user })}
-                        disabled={isSelf}
-                      >
-                        {user.is_active ? <Ban className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                        {user.is_active ? "Block" : "Unblock"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost h-8 px-2 text-xs text-danger-fg"
-                        onClick={() => setPending({ kind: "delete", user })}
-                        disabled={isSelf}
-                        aria-label={`Delete ${user.email}`}
-                        title={isSelf ? "You cannot delete your own account" : "Delete user"}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span className="hidden xl:inline">Delete</span>
-                      </button>
+                      {showDeleted ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-ghost h-8 px-2 text-xs text-success-fg"
+                            onClick={() => setPending({ kind: "restore", user })}
+                            disabled={cannotOperate}
+                            title={operateTitle ?? `Restore ${user.email}`}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Restore
+                          </button>
+                          {isSuperAdmin && (
+                            <button
+                              type="button"
+                              className="btn-ghost h-8 px-2 text-xs text-danger-fg"
+                              onClick={() => setPending({ kind: "purge", user })}
+                              disabled={!canManage || isSelf}
+                              title={operateTitle ?? `Permanently purge ${user.email}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Purge
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-ghost h-8 px-2 text-xs"
+                            onClick={() => {
+                              setUsageDays(7);
+                              setUsageNonce((current) => current + 1);
+                              setDetailUser(user);
+                            }}
+                            title={`View app activity for ${user.email}`}
+                          >
+                            <Activity className="h-3.5 w-3.5" />
+                            Activity
+                          </button>
+                          <button
+                            type="button"
+                            className={user.is_active ? "btn-ghost h-8 px-2 text-xs text-danger-fg" : "btn-ghost h-8 px-2 text-xs text-success-fg"}
+                            onClick={() => setPending({ kind: user.is_active ? "block" : "unblock", user })}
+                            disabled={cannotOperate}
+                            title={operateTitle ?? (user.is_active ? "Block cloud sign-in" : "Restore cloud sign-in")}
+                          >
+                            {user.is_active ? <Ban className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                            {user.is_active ? "Block" : "Unblock"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost h-8 px-2 text-xs text-danger-fg"
+                            onClick={() => setPending({ kind: "delete", user })}
+                            disabled={cannotOperate}
+                            aria-label={`Delete ${user.email}`}
+                            title={operateTitle ?? "Move user to deleted accounts"}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span className="hidden xl:inline">Delete</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -358,13 +539,21 @@ export default function UsersWorkspace({
               ? "Unblock user"
               : pending?.kind === "role"
                 ? "Change role"
-                : "Delete permanently"
+                : pending?.kind === "delete"
+                  ? "Move to deleted"
+                  : pending?.kind === "restore"
+                    ? "Restore user"
+                    : "Purge permanently"
         }
-        tone={pending?.kind === "unblock" || pending?.kind === "role" ? "brand" : "danger"}
+        tone={
+          pending?.kind === "unblock" || pending?.kind === "role" || pending?.kind === "restore"
+            ? "brand"
+            : "danger"
+        }
         reasonRequired={pending?.kind === "block"}
         initialReason={reason}
-        requireText={pending?.kind === "delete" ? `DELETE ${pending.user.email}` : undefined}
-        requireHint={pending?.kind === "delete" ? `Type DELETE ${pending.user.email} to confirm` : undefined}
+        requireText={pending?.kind === "purge" ? `PURGE ${pending.user.email}` : undefined}
+        requireHint={pending?.kind === "purge" ? `Type PURGE ${pending.user.email} to confirm` : undefined}
         busy={busy}
         error={error}
         onConfirm={(value) => {

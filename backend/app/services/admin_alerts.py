@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from sqlalchemy.orm import Session
 
-from app.models.entities import AdminAlert, User
+from app.core.permissions import ELEVATED_ROLES
+from app.models.entities import AdminAlert, AdminPushOutbox, User
 
 
 def record_admin_alert(
@@ -20,9 +21,15 @@ def record_admin_alert(
     details: Optional[dict[str, Any]] = None,
     commit: bool = False,
     dedupe_minutes: int = 0,
+    exclude_admin_user_ids: Optional[Iterable[str]] = None,
+    push: bool = True,
 ) -> AdminAlert:
-    """Persist an admin-visible failure notice. Never raises for bad input."""
-    clean_severity = severity if severity in {"error", "warning", "info"} else "error"
+    """Persist an admin-visible failure notice and queue admin push rows.
+
+    The alert and its outbox rows share one transaction. Never raises for bad
+    input; push delivery itself is drained asynchronously by admin_push_engine.
+    """
+    clean_severity = severity if severity in {"error", "warning", "info", "critical"} else "error"
     clean_category = (category or "system")[:32]
     clean_title = (title or "Admin alert")[:160]
     clean_resource_type = (resource_type or "")[:48] or None
@@ -55,6 +62,36 @@ def record_admin_alert(
         details=dict(details or {}),
     )
     db.add(alert)
+    db.flush()
+    if push:
+        excluded = {str(item) for item in (exclude_admin_user_ids or [])}
+        recipients = (
+            db.query(User.id)
+            .filter(
+                User.role.in_(tuple(ELEVATED_ROLES)),
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+            )
+            .all()
+        )
+        payload = {
+            "type": "admin_alert",
+            "alert_id": alert.id,
+            "category": alert.category,
+            "severity": alert.severity,
+            "resource_type": alert.resource_type or "",
+            "resource_id": alert.resource_id or "",
+        }
+        for (admin_user_id,) in recipients:
+            if admin_user_id in excluded:
+                continue
+            db.add(
+                AdminPushOutbox(
+                    alert_id=alert.id,
+                    admin_user_id=admin_user_id,
+                    payload=dict(payload),
+                )
+            )
     if commit:
         db.commit()
         db.refresh(alert)

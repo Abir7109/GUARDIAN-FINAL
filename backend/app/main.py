@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import (
     admin,
+    admin_auth,
     ai,
     app_control,
     auth,
@@ -29,6 +30,7 @@ from app.core.request_context import (
     set_request_audit_context,
 )
 from app.rag.pipeline import HybridRAGPipeline
+from app.services.admin_push import admin_push_engine
 from app.services.autopilot import autopilot_engine
 from app.services.guard_dark_watch import guard_dark_watch_engine
 from app.services.seed import seed_initial_data
@@ -78,6 +80,7 @@ async def lifespan(_: FastAPI):
     await autopilot_engine.start()
     await uninstall_watch_engine.start()
     await guard_dark_watch_engine.start()
+    await admin_push_engine.start()
     threading.Thread(
         target=broadcast_pending_update_pushes_on_startup,
         name="guardian-update-push",
@@ -86,6 +89,7 @@ async def lifespan(_: FastAPI):
     try:
         yield
     finally:
+        await admin_push_engine.stop()
         await guard_dark_watch_engine.stop()
         await uninstall_watch_engine.stop()
         await autopilot_engine.stop()
@@ -124,6 +128,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "service": "guardian-ai-backend"}
 
     app.include_router(auth.router, prefix="/api/v1")
+    app.include_router(admin_auth.router, prefix="/api/v1")
     app.include_router(users.router, prefix="/api/v1")
     app.include_router(incidents.router, prefix="/api/v1")
     app.include_router(protection.router, prefix="/api/v1")

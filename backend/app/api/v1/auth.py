@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -22,6 +24,7 @@ from app.schemas.dto import (
     RefreshRequest,
     RegisterRequest,
 )
+from app.services.admin_alerts import record_admin_alert
 from app.services.audit import record_audit
 from app.services.seed import ensure_default_checklist_for_user
 
@@ -64,11 +67,30 @@ def register(
         resource_type="user",
         resource_id=user.id,
     )
+    record_admin_alert(
+        db,
+        category="user",
+        severity="info",
+        title="New Guardian user registered",
+        message=(
+            f"{profile.full_name} registered a new Guardian account "
+            f"(language: {profile.preferred_language})."
+        ),
+        resource_type="user",
+        resource_id=user.id,
+        details={
+            "user_id": user.id,
+            "email": user.email,
+            "full_name": profile.full_name,
+            "district": profile.district,
+            "preferred_language": profile.preferred_language,
+        },
+    )
     db.commit()
 
     return AuthResponse(
-        access_token=create_access_token(user.id, user.role),
-        refresh_token=create_refresh_token(user.id, user.role),
+        access_token=create_access_token(user.id, user.role, user.auth_epoch),
+        refresh_token=create_refresh_token(user.id, user.role, user.auth_epoch),
         user_id=user.id,
         email=user.email,
         full_name=profile.full_name,
@@ -120,6 +142,7 @@ def login(
         )
 
     profile = user.profile
+    user.last_login_at = datetime.now(timezone.utc)
     record_audit(
         db,
         actor_user_id=user.id,
@@ -131,8 +154,8 @@ def login(
     db.commit()
 
     return AuthResponse(
-        access_token=create_access_token(user.id, user.role),
-        refresh_token=create_refresh_token(user.id, user.role),
+        access_token=create_access_token(user.id, user.role, user.auth_epoch),
+        refresh_token=create_refresh_token(user.id, user.role, user.auth_epoch),
         user_id=user.id,
         email=user.email,
         full_name=profile.full_name if profile else user.email,
@@ -154,10 +177,15 @@ def refresh_token(body: RefreshRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account blocked by administrator",
         )
+    if int(payload.get("ep", -1)) != int(user.auth_epoch or 0):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session is no longer valid. Please sign in again.",
+        )
     profile = user.profile
     return AuthResponse(
-        access_token=create_access_token(user.id, user.role),
-        refresh_token=create_refresh_token(user.id, user.role),
+        access_token=create_access_token(user.id, user.role, user.auth_epoch),
+        refresh_token=create_refresh_token(user.id, user.role, user.auth_epoch),
         user_id=user.id,
         email=user.email,
         full_name=profile.full_name if profile else user.email,

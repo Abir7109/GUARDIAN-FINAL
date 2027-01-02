@@ -31,7 +31,7 @@ import {
   type CommandName,
   type CriticalItem,
 } from "@/lib/admin-ui";
-import { canAccessTab, type TabId } from "@/lib/navigation";
+import { canAccessDashboard, canAccessTab, isAdminRole, type TabId } from "@/lib/navigation";
 import AdminShell from "@/components/admin/AdminShell";
 import CommandDialog, { type CommandSubmit } from "@/components/admin/CommandDialog";
 import CommandPalette from "@/components/admin/CommandPalette";
@@ -120,7 +120,7 @@ export default function AdminDashboardPage() {
     process.env.NEXT_PUBLIC_DEV_AUTO_LOGIN === "true";
   const [autoLoginPending, setAutoLoginPending] = useState(devAutoLogin);
 
-  const isAdmin = role === "admin";
+  const isAdmin = isAdminRole(role);
   const criticalItems = useMemo<CriticalItem[]>(
     () =>
       buildCriticalItems(
@@ -170,8 +170,8 @@ export default function AdminDashboardPage() {
   }, []);
 
   const applyAuth = useCallback((response: AuthTokenResponse) => {
-    if (response.role !== "admin" && response.role !== "reviewer") {
-      setAuthError("Access denied: reviewer or administrator role is required.");
+    if (!canAccessDashboard(response.role)) {
+      setAuthError("Access denied: operator, reviewer, or administrator role is required.");
       return false;
     }
     window.sessionStorage.setItem(TOKEN_STORAGE_KEY, response.access_token);
@@ -353,7 +353,7 @@ export default function AdminDashboardPage() {
         setLastUpdated(new Date());
 
         const adminFailures: Array<{ label: string; message: string }> = [];
-        if (role === "admin") {
+        if (isAdminRole(role)) {
           const [usersR, releasesR, configR, usageR, notifyR, autopilotR] = await Promise.all([
             fetchResult<AdminUser[]>("users", "/admin/users"),
             fetchResult<AppRelease[]>("app releases", "/admin/app/releases"),
@@ -445,7 +445,7 @@ export default function AdminDashboardPage() {
         pollFailuresRef.current = 0;
         setConnectionError("");
 
-        if (role === "admin") {
+        if (isAdminRole(role)) {
           try {
             const autopilot = await apiFetch<AutopilotStatus>("/admin/autopilot/status", {}, authToken);
             if (seqAtStart === fullSeqRef.current) setAutopilotStatus(autopilot);
@@ -882,6 +882,7 @@ export default function AdminDashboardPage() {
             token={token}
             users={users}
             currentEmail={accountEmail}
+            currentRole={role}
             onRefresh={refreshAll}
             onToast={pushToast}
           />

@@ -256,7 +256,7 @@ def seed_initial_data(db: Session) -> None:
             email=admin_email,
             phone="+8801700000000",
             password_hash=hash_password(admin_password),
-            role="admin",
+            role="super_admin",
         )
         db.add(admin)
         db.flush()

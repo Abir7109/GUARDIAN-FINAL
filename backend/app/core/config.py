@@ -32,6 +32,21 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 60
     refresh_token_expire_days: int = 14
 
+    # Guardian Admin Control: short-lived revocable admin sessions and per-action
+    # biometric step-up challenges. Kept separate from regular user tokens.
+    admin_access_token_expire_minutes: int = 12
+    admin_session_idle_minutes: int = 20
+    admin_session_absolute_hours: int = 12
+    admin_mfa_token_expire_minutes: int = 5
+    admin_step_up_ttl_seconds: int = 60
+    admin_device_enrollment_ttl_seconds: int = 300
+    admin_login_max_failures: int = 8
+    admin_login_lockout_minutes: int = 15
+    admin_auth_failure_window_minutes: int = 15
+    admin_push_tick_seconds: float = 3.0
+    admin_push_max_attempts: int = 5
+    admin_push_retry_backoff_seconds: int = 30
+
     # Optional Fernet base64 key; deterministic derived dev key used if omitted in dev
     field_encryption_key: str = ""
 

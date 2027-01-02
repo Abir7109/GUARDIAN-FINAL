@@ -176,7 +176,11 @@ export const NAV_GROUPS: NavGroup[] = [
 export const ALL_NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 
 export function isAdminRole(role?: string | null): boolean {
-  return role === "admin";
+  return role === "admin" || role === "super_admin";
+}
+
+export function canAccessDashboard(role?: string | null): boolean {
+  return isAdminRole(role) || role === "operator" || role === "reviewer";
 }
 
 export function canAccessTab(tab: TabId, role?: string | null): boolean {

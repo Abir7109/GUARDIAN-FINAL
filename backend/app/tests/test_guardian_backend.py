@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import sys
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -1232,19 +1233,20 @@ def test_guard_location_registers_device_and_admin_can_delete(client: TestClient
     assert deleted_body["status"] == "deleted"
     assert deleted_body["device_id"] == device_id
     assert deleted_body["events_deleted"] == 1
-    assert deleted_body["user_deleted"] is True
+    assert deleted_body["user_deleted"] is False
+    assert deleted_body["owner_retained"] is True
     assert deleted_body["user_email"] == "guard-auto-register@example.com"
 
     owner_relogin = client.post(
         "/api/v1/auth/login",
         json={"email": "guard-auto-register@example.com", "password": "StrongPassword!2026"},
     )
-    assert owner_relogin.status_code == 401
+    assert owner_relogin.status_code == 200
 
     users_after = client.get("/api/v1/admin/users", headers=_auth_header(admin_token))
     assert users_after.status_code == 200
-    assert all(
-        item["email"] != "guard-auto-register@example.com" for item in users_after.json()
+    assert any(
+        item["email"] == "guard-auto-register@example.com" for item in users_after.json()
     )
 
     devices_after = client.get(
@@ -2336,7 +2338,7 @@ def test_autopilot_cursor_skips_old_events_and_disarms_cleanly():
 
     db = SessionLocal()
     started = datetime.now(timezone.utc)
-    admin = db.query(User).filter(User.role == "admin").first()
+    admin = db.query(User).filter(User.role.in_(("super_admin", "admin"))).first()
     assert admin is not None
     device = GuardDevice(
         user_id=admin.id,
@@ -2526,7 +2528,7 @@ def test_autopilot_disengage_is_idempotent_and_handover_times_out():
 
     db = SessionLocal()
     started = datetime.now(timezone.utc)
-    admin = db.query(User).filter(User.role == "admin").first()
+    admin = db.query(User).filter(User.role.in_(("super_admin", "admin"))).first()
     assert admin is not None
     cfg = autopilot_service.get_autopilot_config(db)
     originals = {
@@ -2671,7 +2673,7 @@ def test_autopilot_cursor_survives_scan_failure():
 
     db = SessionLocal()
     started = datetime.now(timezone.utc)
-    admin = db.query(User).filter(User.role == "admin").first()
+    admin = db.query(User).filter(User.role.in_(("super_admin", "admin"))).first()
     assert admin is not None
     device = GuardDevice(
         user_id=admin.id,
@@ -3307,7 +3309,9 @@ def test_admin_can_permanently_delete_user(client: TestClient):
     deleted = client.delete(f"/api/v1/admin/users/{user_id}", headers=admin_headers)
     assert deleted.status_code == 200, deleted.text
     assert deleted.json()["status"] == "deleted"
+    assert deleted.json()["soft_deleted"] is True
     assert deleted.json()["user_id"] == user_id
+    assert deleted.json()["purge_after"] is not None
 
     relogin = client.post(
         "/api/v1/auth/login",
@@ -3318,6 +3322,51 @@ def test_admin_can_permanently_delete_user(client: TestClient):
     listed = client.get("/api/v1/admin/users", headers=admin_headers)
     assert listed.status_code == 200
     assert all(item["id"] != user_id for item in listed.json())
+    listed_with_deleted = client.get(
+        "/api/v1/admin/users?include_deleted=true", headers=admin_headers
+    )
+    assert listed_with_deleted.status_code == 200
+    deleted_row = next(
+        item for item in listed_with_deleted.json() if item["id"] == user_id
+    )
+    assert deleted_row["deleted_at"] is not None
+    assert deleted_row["purge_after"] is not None
+
+    db = SessionLocal()
+    try:
+        kept = db.get(User, user_id)
+        assert kept is not None
+        assert kept.is_active is False
+        assert kept.deleted_at is not None
+        assert db.query(TrustedContact).filter(TrustedContact.user_id == user_id).count() == 1
+        assert db.query(IncidentModel).filter(IncidentModel.user_id == user_id).count() == 1
+        assert db.query(Notification).filter(Notification.user_id == user_id).count() == 1
+    finally:
+        db.close()
+
+    restored = client.post(
+        f"/api/v1/admin/users/{user_id}/restore", headers=admin_headers
+    )
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["status"] == "restored"
+    assert restored.json()["is_active"] is True
+
+    relogin_restored = client.post(
+        "/api/v1/auth/login",
+        json={"email": "delete-forever@example.com", "password": "StrongPassword!2026"},
+    )
+    assert relogin_restored.status_code == 200
+
+    deleted_again = client.delete(
+        f"/api/v1/admin/users/{user_id}", headers=admin_headers
+    )
+    assert deleted_again.status_code == 200, deleted_again.text
+
+    purged = client.delete(
+        f"/api/v1/admin/users/{user_id}/purge", headers=admin_headers
+    )
+    assert purged.status_code == 200, purged.text
+    assert purged.json()["status"] == "permanently_deleted"
 
     db = SessionLocal()
     try:
@@ -3327,6 +3376,11 @@ def test_admin_can_permanently_delete_user(client: TestClient):
         assert db.query(Notification).filter(Notification.user_id == user_id).count() == 0
     finally:
         db.close()
+
+    purge_missing = client.delete(
+        f"/api/v1/admin/users/{user_id}/purge", headers=admin_headers
+    )
+    assert purge_missing.status_code == 404
 
 
 def test_admin_can_block_and_unblock_user(client: TestClient):
@@ -5684,6 +5738,7 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
         json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
     )
     assert admin_login.status_code == 200, admin_login.text
+    admin_id = admin_login.json()["user_id"]
     admin_headers = _auth_header(admin_login.json()["access_token"])
 
     reg = client.post(
@@ -5719,12 +5774,24 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
     )
     assert no_contact.status_code == 201, no_contact.text
     alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
-    assert alerts["unread"] == base_unread + 2
+    assert alerts["unread"] == base_unread + 3
     latest = alerts["items"][0]
     assert latest["title"] == "Guard command push skipped: engage_lockdown"
     assert latest["category"] == "push"
     assert latest["severity"] == "warning"
     assert latest["resource_type"] == "guard_device"
+    queued_alert = next(
+        i for i in alerts["items"] if i["title"] == "Lockdown command queued on Guard device"
+    )
+    assert queued_alert["category"] == "lockdown"
+    assert queued_alert["severity"] == "warning"
+    assert queued_alert["resource_type"] == "guard_device"
+    assert queued_alert["resource_id"] == device_id
+    assert queued_alert["details"]["status"] == "queued"
+    assert queued_alert["details"]["device_id"] == device_id
+    assert queued_alert["details"]["command"] == "engage_lockdown"
+    assert queued_alert["details"]["requested_by_user_id"] == admin_id
+    assert queued_alert["details"]["expires_at"]
     sms_alert = next(i for i in alerts["items"] if i["title"] == "Lockdown SMS not sent")
     assert sms_alert["category"] == "sms"
     assert sms_alert["severity"] == "warning"
@@ -5754,7 +5821,7 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
     assert added.status_code == 201, added.text
     assert added.json()["sms_notified"] is False
     alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
-    assert alerts["unread"] == base_unread + 3
+    assert alerts["unread"] == base_unread + 4
     latest = alerts["items"][0]
     assert latest["title"] == "Emergency contact SMS failed: Alert Amma"
     assert latest["severity"] == "error"
@@ -5783,7 +5850,7 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
     assert "sent to 0 of 1 emergency contact(s)" in payload["note"]
     assert "balance or quota" in payload["note"]
     alerts = client.get("/api/v1/admin/alerts", headers=admin_headers).json()
-    assert alerts["unread"] == base_unread + 5
+    assert alerts["unread"] == base_unread + 7
     latest = alerts["items"][0]
     assert latest["title"] == "Guard command push skipped: engage_lockdown"
     sms_failure = next(
@@ -5810,7 +5877,7 @@ def test_admin_alerts_record_sms_failures(client: TestClient):
         "/api/v1/admin/alerts?unread_only=true", headers=admin_headers
     ).json()
     assert all(item["is_read"] is False for item in unread_only["items"])
-    assert unread_only["unread"] == base_unread + 4
+    assert unread_only["unread"] == base_unread + 6
 
     read_all = client.post("/api/v1/admin/alerts/read-all", headers=admin_headers)
     assert read_all.status_code == 200, read_all.text
@@ -6729,3 +6796,820 @@ def test_dark_watch_detects_forced_power_off_once(client: TestClient):
         photo_resp = client.get(photo_path)
         assert photo_resp.status_code == 200
         assert photo_resp.content == front_jpeg
+
+
+def test_seed_admin_is_super_admin():
+    from app.models.entities import User
+
+    db = SessionLocal()
+    try:
+        admin = db.query(User).filter(User.email == "admin@guardianai.app").one()
+        assert admin.role == "super_admin"
+    finally:
+        db.close()
+
+
+def test_admin_auth_mfa_sessions_enrollment_step_up_and_logout(client: TestClient):
+    import base64
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from app.models.entities import AdminDevice, AdminMfaCredential, AuthSession, User
+    from app.services import admin_auth as admin_auth_service
+
+    email = "admin-auth-flow@example.com"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": "StrongPassword!2026",
+            "full_name": "Admin Auth Flow",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    admin_user_id = reg.json()["user_id"]
+    db = SessionLocal()
+    try:
+        target = db.get(User, admin_user_id)
+        target.role = "admin"
+        db.commit()
+    finally:
+        db.close()
+
+    wrong_password = client.post(
+        "/api/v1/admin/auth/login",
+        json={"email": email, "password": "WrongPassword!2026"},
+    )
+    assert wrong_password.status_code == 401
+
+    first_login = client.post(
+        "/api/v1/admin/auth/login",
+        json={"email": email, "password": "StrongPassword!2026"},
+    )
+    assert first_login.status_code == 200, first_login.text
+    first_body = first_login.json()
+    assert first_body["mfa_required"] is True
+    assert first_body["setup_required"] is True
+    assert first_body["mfa_token"]
+
+    setup = client.post(
+        "/api/v1/admin/auth/mfa/setup",
+        json={"mfa_token": first_body["mfa_token"]},
+    )
+    assert setup.status_code == 200, setup.text
+    setup_body = setup.json()
+    secret = setup_body["secret"]
+    assert setup_body["otpauth_uri"].startswith("otpauth://totp/Guardian%20Admin%3A")
+    assert setup_body["digits"] == 6
+
+    setup_verify = client.post(
+        "/api/v1/admin/auth/mfa/verify",
+        json={
+            "mfa_token": first_body["mfa_token"],
+            "totp_code": admin_auth_service.generate_totp_code(secret),
+        },
+    )
+    assert setup_verify.status_code == 200, setup_verify.text
+    setup_session = setup_verify.json()
+    assert setup_session["mfa_method"] == "totp_setup"
+    assert len(setup_session["recovery_codes"]) == 10
+    assert setup_session["device_enrollment_required"] is True
+    access1 = setup_session["access_token"]
+    refresh1 = setup_session["refresh_token"]
+
+    me = client.get("/api/v1/admin/auth/me", headers=_auth_header(access1))
+    assert me.status_code == 200, me.text
+    assert me.json()["mfa_enrolled"] is True
+    assert me.json()["recovery_codes_remaining"] == 10
+    assert me.json()["active_sessions"] == 1
+
+    refreshed = client.post(
+        "/api/v1/admin/auth/refresh", json={"refresh_token": refresh1}
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    access2 = refreshed.json()["access_token"]
+    refresh2 = refreshed.json()["refresh_token"]
+    assert refresh2 != refresh1
+
+    reuse = client.post(
+        "/api/v1/admin/auth/refresh", json={"refresh_token": refresh1}
+    )
+    assert reuse.status_code == 401
+    assert "reuse" in reuse.json()["detail"].lower()
+    revoked_me = client.get("/api/v1/admin/auth/me", headers=_auth_header(access2))
+    assert revoked_me.status_code == 401
+
+    db = SessionLocal()
+    try:
+        credential = (
+            db.query(AdminMfaCredential)
+            .filter(AdminMfaCredential.user_id == admin_user_id)
+            .one()
+        )
+        next_step = int(credential.last_used_step or 0) + 1
+        next_totp = admin_auth_service._totp_code_for_step(secret, next_step)
+    finally:
+        db.close()
+
+    totp_login = client.post(
+        "/api/v1/admin/auth/login",
+        json={
+            "email": email,
+            "password": "StrongPassword!2026",
+            "totp_code": next_totp,
+        },
+    )
+    assert totp_login.status_code == 200, totp_login.text
+    login_body = totp_login.json()
+    assert login_body["mfa_method"] == "totp"
+    access3 = login_body["access_token"]
+    refresh3 = login_body["refresh_token"]
+    session3_id = login_body["session_id"]
+
+    device_id = "android-admin-test-0001"
+    enroll_start = client.post(
+        "/api/v1/admin/auth/devices/enroll/start",
+        headers=_auth_header(access3),
+        json={"device_id": device_id, "label": "Test Admin Phone"},
+    )
+    assert enroll_start.status_code == 200, enroll_start.text
+    start_body = enroll_start.json()
+    assert start_body["algorithm"] == "ES256"
+    assert start_body["canonical"].startswith("guardian-admin-device-enroll-v1\n")
+
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    public_pem = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+    enroll_signature = base64.b64encode(
+        private_key.sign(start_body["canonical"].encode("utf-8"), ec.ECDSA(hashes.SHA256()))
+    ).decode("ascii")
+    enroll_complete = client.post(
+        "/api/v1/admin/auth/devices/enroll/complete",
+        headers=_auth_header(access3),
+        json={
+            "device_id": device_id,
+            "public_key_pem": public_pem,
+            "signature": enroll_signature,
+            "attestation_summary": {"test_key": True},
+        },
+    )
+    assert enroll_complete.status_code == 200, enroll_complete.text
+    assert enroll_complete.json()["status"] == "active"
+    assert enroll_complete.json()["session_bound"] is True
+    device_record_id = enroll_complete.json()["device"]["id"]
+
+    devices = client.get("/api/v1/admin/auth/devices", headers=_auth_header(access3))
+    assert devices.status_code == 200
+    enrolled = next(item for item in devices.json()["devices"] if item["id"] == device_record_id)
+    assert enrolled["status"] == "active"
+    assert enrolled["hardware_backed"] is True
+
+    push_token = client.post(
+        f"/api/v1/admin/auth/devices/{device_record_id}/push-token",
+        headers=_auth_header(access3),
+        json={
+            "fcm_token": "admin-fcm-token-1234567890",
+            "push_enabled": True,
+            "notify_categories": ["lockdown", "user"],
+        },
+    )
+    assert push_token.status_code == 200, push_token.text
+
+    owner_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "admin-stepup-owner@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Step Up Owner",
+        },
+    )
+    assert owner_reg.status_code == 201, owner_reg.text
+    heartbeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=_auth_header(owner_reg.json()["access_token"]),
+        json={"device_fingerprint": "admin-stepup-guard-device-0001", "armed": True},
+    )
+    assert heartbeat.status_code == 200, heartbeat.text
+    guard_device_id = heartbeat.json()["device_id"]
+
+    command_body = {
+        "device_id": guard_device_id,
+        "command": "request_checkin",
+        "reason": "Verify biometric step-up for Guard commands",
+    }
+    denied = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=_auth_header(access3),
+        json=command_body,
+    )
+    assert denied.status_code == 428, denied.text
+    challenge = denied.json()["detail"]["step_up"]
+    assert challenge["action"] == "guard_command.create"
+    assert challenge["target"] == guard_device_id
+    assert challenge["canonical"].startswith("guardian-admin-stepup-v1\n")
+    step_signature = base64.b64encode(
+        private_key.sign(challenge["canonical"].encode("utf-8"), ec.ECDSA(hashes.SHA256()))
+    ).decode("ascii")
+    step_headers = {
+        **_auth_header(access3),
+        "X-Admin-Device-Id": device_id,
+        "X-Admin-Step-Up": f"{challenge['challenge_id']}.{step_signature}",
+    }
+    allowed = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=step_headers,
+        json=command_body,
+    )
+    assert allowed.status_code == 201, allowed.text
+    assert allowed.json()["command"] == "request_checkin"
+
+    end_body = {
+        "device_id": guard_device_id,
+        "command": "end_lockdown",
+        "reason": "End lockdown after verifying owner safety",
+        "confirmation_phrase": "END LOCKDOWN",
+    }
+    missing_phrase = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=_auth_header(access3),
+        json={**end_body, "confirmation_phrase": None},
+    )
+    assert missing_phrase.status_code == 400, missing_phrase.text
+    assert "END LOCKDOWN" in missing_phrase.json()["detail"]
+    wrong_phrase = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=_auth_header(access3),
+        json={**end_body, "confirmation_phrase": "end lockdown"},
+    )
+    assert wrong_phrase.status_code == 400, wrong_phrase.text
+    end_denied = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=_auth_header(access3),
+        json=end_body,
+    )
+    assert end_denied.status_code == 428, end_denied.text
+    end_challenge = end_denied.json()["detail"]["step_up"]
+    end_signature = base64.b64encode(
+        private_key.sign(
+            end_challenge["canonical"].encode("utf-8"), ec.ECDSA(hashes.SHA256())
+        )
+    ).decode("ascii")
+    end_allowed = client.post(
+        "/api/v1/admin/guard/commands",
+        headers={
+            **_auth_header(access3),
+            "X-Admin-Device-Id": device_id,
+            "X-Admin-Step-Up": (
+                f"{end_challenge['challenge_id']}.{end_signature}"
+            ),
+        },
+        json=end_body,
+    )
+    assert end_allowed.status_code == 201, end_allowed.text
+    assert end_allowed.json()["command"] == "end_lockdown"
+
+    replay = client.post(
+        "/api/v1/admin/guard/commands",
+        headers=step_headers,
+        json=command_body,
+    )
+    assert replay.status_code == 428, replay.text
+    assert replay.json()["detail"]["code"] == "step_up_replayed"
+
+    rotated = client.post(
+        "/api/v1/admin/auth/refresh", json={"refresh_token": refresh3}
+    )
+    assert rotated.status_code == 200, rotated.text
+    access3 = rotated.json()["access_token"]
+    logout = client.post("/api/v1/admin/auth/logout", headers=_auth_header(access3))
+    assert logout.status_code == 200, logout.text
+    after_logout = client.get("/api/v1/admin/auth/me", headers=_auth_header(access3))
+    assert after_logout.status_code == 401
+
+    db = SessionLocal()
+    try:
+        stored = db.get(AuthSession, session3_id)
+        assert stored is not None and stored.revoked_reason == "logout"
+        device_row = db.get(AdminDevice, device_record_id)
+        assert device_row is not None and device_row.status == "active"
+        assert device_row.fcm_token == "admin-fcm-token-1234567890"
+    finally:
+        db.close()
+
+
+def test_admin_alert_outbox_push_filtering_and_invalid_token_cleanup():
+    from unittest.mock import patch
+
+    from app.models.entities import (
+        AdminAlert,
+        AdminDevice,
+        AdminPushOutbox,
+        User,
+    )
+    from app.services.admin_alerts import record_admin_alert
+    from app.services.admin_push import drain_admin_push_outbox
+    from app.services.push import PushResult
+
+    email = "admin-outbox-target@example.com"
+    db = SessionLocal()
+    try:
+        admin = User(
+            email=email,
+            password_hash="not-used-in-this-test",
+            role="admin",
+            is_active=True,
+        )
+        db.add(admin)
+        db.flush()
+        good_device = AdminDevice(
+            user_id=admin.id,
+            device_id="outbox-device-0001",
+            label="Good device",
+            status="active",
+            public_key_pem="dummy-public-key",
+            fcm_token="token-good-1234567890",
+            push_enabled=True,
+            notify_categories=["outbox"],
+        )
+        category_device = AdminDevice(
+            user_id=admin.id,
+            device_id="outbox-device-0002",
+            label="Category filtered device",
+            status="active",
+            public_key_pem="dummy-public-key",
+            fcm_token="token-category-1234567890",
+            push_enabled=True,
+            notify_categories=["uninstall"],
+        )
+        origin_device = AdminDevice(
+            user_id=admin.id,
+            device_id="outbox-device-0003",
+            label="Origin device",
+            status="active",
+            public_key_pem="dummy-public-key",
+            fcm_token="token-origin-1234567890",
+            push_enabled=True,
+            notify_categories=["outbox"],
+        )
+        db.add_all([good_device, category_device, origin_device])
+        db.query(AdminPushOutbox).filter(AdminPushOutbox.status == "pending").update(
+            {
+                AdminPushOutbox.status: "skipped",
+                AdminPushOutbox.last_error: "superseded_by_test_isolation",
+                AdminPushOutbox.processed_at: datetime.now(timezone.utc),
+            },
+            synchronize_session=False,
+        )
+        db.commit()
+        db.refresh(good_device)
+        db.refresh(category_device)
+        db.refresh(origin_device)
+
+        alert = record_admin_alert(
+            db,
+            category="outbox",
+            severity="critical",
+            title="Outbox push privacy test",
+            message="Secret location and phone details must stay server-side.",
+            resource_type="guard_device",
+            resource_id="guard-privacy-1",
+            details={"origin_admin_device_id": origin_device.id, "phone": "+8801700000000"},
+            commit=True,
+        )
+        rows = (
+            db.query(AdminPushOutbox)
+            .filter(
+                AdminPushOutbox.alert_id == alert.id,
+                AdminPushOutbox.admin_user_id == admin.id,
+            )
+            .all()
+        )
+        assert len(rows) == 1
+        row = rows[0]
+        assert row.status == "pending"
+
+        excluded_alert = record_admin_alert(
+            db,
+            category="outbox",
+            severity="warning",
+            title="Outbox exclude test",
+            exclude_admin_user_ids=[admin.id],
+            commit=True,
+        )
+        assert (
+            db.query(AdminPushOutbox)
+            .filter(
+                AdminPushOutbox.alert_id == excluded_alert.id,
+                AdminPushOutbox.admin_user_id == admin.id,
+            )
+            .count()
+            == 0
+        )
+
+        captured: dict = {}
+
+        def fake_send(tokens, **kwargs):
+            captured["tokens"] = list(tokens)
+            captured["kwargs"] = kwargs
+            return PushResult(
+                sent=len(tokens),
+                failed=0,
+                invalid_tokens=list(tokens),
+                skipped=0,
+                reason="",
+            )
+
+        with patch(
+            "app.services.admin_push.push_service.send_to_tokens",
+            side_effect=fake_send,
+        ):
+            stats = drain_admin_push_outbox(db, force=True)
+        assert stats["processed"] >= 1
+        assert captured["tokens"] == ["token-good-1234567890"]
+        assert captured["kwargs"]["data"] == {
+            "type": "admin_alert",
+            "alert_id": alert.id,
+            "category": "outbox",
+            "severity": "critical",
+            "resource_type": "guard_device",
+            "resource_id": "guard-privacy-1",
+        }
+        assert "phone" not in captured["kwargs"]["data"]
+        assert "Secret location" not in captured["kwargs"]["body"]
+        assert captured["kwargs"]["high_priority"] is True
+
+        db.refresh(row)
+        assert row.status == "sent"
+        assert row.processed_at is not None
+        db.refresh(good_device)
+        db.refresh(category_device)
+        db.refresh(origin_device)
+        assert good_device.fcm_token is None
+        assert category_device.fcm_token == "token-category-1234567890"
+        assert origin_device.fcm_token == "token-origin-1234567890"
+    finally:
+        db.close()
+
+
+def test_event_alerts_for_registration_self_delete_and_lockdown_transitions(client: TestClient):
+    from app.models.entities import AdminAlert, AdminPushOutbox, User
+
+    register_email = "alert-trigger-register@example.com"
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": register_email,
+            "password": "StrongPassword!2026",
+            "full_name": "Alert Trigger Register",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    user_id = reg.json()["user_id"]
+    user_headers = _auth_header(reg.json()["access_token"])
+
+    db = SessionLocal()
+    try:
+        reg_alert = (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "user",
+                AdminAlert.title == "New Guardian user registered",
+                AdminAlert.resource_id == user_id,
+            )
+            .one()
+        )
+        assert reg_alert.severity == "info"
+        assert (
+            db.query(AdminPushOutbox)
+            .filter(AdminPushOutbox.alert_id == reg_alert.id)
+            .count()
+            >= 1
+        )
+        target = db.get(User, user_id)
+        epoch_before_delete = int(target.auth_epoch or 0)
+    finally:
+        db.close()
+
+    deleted = client.delete("/api/v1/users/me", headers=user_headers)
+    assert deleted.status_code == 200, deleted.text
+    db = SessionLocal()
+    try:
+        delete_alert = (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "user",
+                AdminAlert.title == "Guardian user deleted account",
+                AdminAlert.resource_id == user_id,
+            )
+            .one()
+        )
+        assert delete_alert.severity == "warning"
+        target = db.get(User, user_id)
+        assert int(target.auth_epoch or 0) == epoch_before_delete + 1
+    finally:
+        db.close()
+
+    lockdown_reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "alert-trigger-lockdown@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Alert Trigger Lockdown",
+        },
+    )
+    assert lockdown_reg.status_code == 201, lockdown_reg.text
+    lockdown_headers = _auth_header(lockdown_reg.json()["access_token"])
+    fingerprint = "alert-trigger-lockdown-device-0001"
+    initial = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=lockdown_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "armed": True,
+            "lockdown_active": False,
+        },
+    )
+    assert initial.status_code == 200, initial.text
+    guard_device_id = initial.json()["device_id"]
+
+    confirmed = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=lockdown_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "armed": True,
+            "lockdown_active": True,
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    repeat = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=lockdown_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "armed": True,
+            "lockdown_active": True,
+        },
+    )
+    assert repeat.status_code == 200, repeat.text
+    ended = client.post(
+        "/api/v1/guard/devices/heartbeat",
+        headers=lockdown_headers,
+        json={
+            "device_fingerprint": fingerprint,
+            "armed": True,
+            "lockdown_active": False,
+        },
+    )
+    assert ended.status_code == 200, ended.text
+
+    db = SessionLocal()
+    try:
+        lockdown_alerts = (
+            db.query(AdminAlert)
+            .filter(
+                AdminAlert.category == "lockdown",
+                AdminAlert.resource_id == guard_device_id,
+            )
+            .order_by(AdminAlert.created_at.asc())
+            .all()
+        )
+        assert len(lockdown_alerts) == 2
+        assert {item.details.get("status") for item in lockdown_alerts} == {
+            "confirmed",
+            "ended",
+        }
+        confirmed_alert = next(
+            item for item in lockdown_alerts if item.details.get("status") == "confirmed"
+        )
+        ended_alert = next(
+            item for item in lockdown_alerts if item.details.get("status") == "ended"
+        )
+        assert confirmed_alert.severity == "critical"
+        assert ended_alert.severity == "warning"
+    finally:
+        db.close()
+
+
+def test_admin_account_governance_protects_admins_and_self(client: TestClient):
+    super_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert super_login.status_code == 200, super_login.text
+    super_id = super_login.json()["user_id"]
+    super_headers = _auth_header(super_login.json()["access_token"])
+
+    regs = {}
+    for email, name in (
+        ("admin-gov-target@example.com", "Governance Target Admin"),
+        ("admin-gov-actor@example.com", "Governance Standard Admin"),
+    ):
+        reg = client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": email,
+                "password": "StrongPassword!2026",
+                "full_name": name,
+            },
+        )
+        assert reg.status_code == 201, reg.text
+        regs[email] = reg.json()
+        promoted = client.patch(
+            f"/api/v1/admin/users/{reg.json()['user_id']}/role",
+            headers=super_headers,
+            json={"role": "admin"},
+        )
+        assert promoted.status_code == 200, promoted.text
+        assert promoted.json()["role"] == "admin"
+
+    target_id = regs["admin-gov-target@example.com"]["user_id"]
+    actor_id = regs["admin-gov-actor@example.com"]["user_id"]
+    actor_login = client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "admin-gov-actor@example.com",
+            "password": "StrongPassword!2026",
+        },
+    )
+    assert actor_login.status_code == 200, actor_login.text
+    actor_headers = _auth_header(actor_login.json()["access_token"])
+
+    assert client.patch(
+        f"/api/v1/admin/users/{super_id}/role",
+        headers=actor_headers,
+        json={"role": "reviewer"},
+    ).status_code == 403
+    assert client.patch(
+        f"/api/v1/admin/users/{target_id}/role",
+        headers=actor_headers,
+        json={"role": "reviewer"},
+    ).status_code == 403
+    assert client.patch(
+        f"/api/v1/admin/users/{actor_id}/role",
+        headers=actor_headers,
+        json={"role": "reviewer"},
+    ).status_code == 400
+    assert client.patch(
+        f"/api/v1/admin/users/{actor_id}/role",
+        headers=actor_headers,
+        json={"role": "admin", "is_active": False},
+    ).status_code == 400
+    assert client.patch(
+        f"/api/v1/admin/users/{super_id}/role",
+        headers=super_headers,
+        json={"role": "admin"},
+    ).status_code == 400
+
+    for protected_id in (super_id, target_id):
+        blocked = client.post(
+            f"/api/v1/admin/users/{protected_id}/block",
+            headers=actor_headers,
+            json={"reason": "Not allowed"},
+        )
+        assert blocked.status_code == 403, blocked.text
+        deleted = client.delete(
+            f"/api/v1/admin/users/{protected_id}", headers=actor_headers
+        )
+        assert deleted.status_code == 403, deleted.text
+
+    blocked_admin = client.post(
+        f"/api/v1/admin/users/{target_id}/block",
+        headers=super_headers,
+        json={"reason": "Super admin test block"},
+    )
+    assert blocked_admin.status_code == 200, blocked_admin.text
+    self_unblock = client.post(
+        f"/api/v1/admin/users/{target_id}/unblock", headers=actor_headers
+    )
+    assert self_unblock.status_code == 403, self_unblock.text
+    unblocked = client.post(
+        f"/api/v1/admin/users/{target_id}/unblock", headers=super_headers
+    )
+    assert unblocked.status_code == 200, unblocked.text
+
+    soft_deleted = client.delete(
+        f"/api/v1/admin/users/{target_id}", headers=super_headers
+    )
+    assert soft_deleted.status_code == 200, soft_deleted.text
+    actor_restore = client.post(
+        f"/api/v1/admin/users/{target_id}/restore", headers=actor_headers
+    )
+    assert actor_restore.status_code == 403, actor_restore.text
+    restored = client.post(
+        f"/api/v1/admin/users/{target_id}/restore", headers=super_headers
+    )
+    assert restored.status_code == 200, restored.text
+
+
+def test_admin_user_detail_sessions_and_login_history(client: TestClient):
+    from app.models.entities import AuthSession
+
+    super_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@guardianai.app", "password": "GuardianAdmin!2026"},
+    )
+    assert super_login.status_code == 200, super_login.text
+    super_headers = _auth_header(super_login.json()["access_token"])
+
+    reg = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "session-target@example.com",
+            "password": "StrongPassword!2026",
+            "full_name": "Session Target",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    target_id = reg.json()["user_id"]
+    target_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "session-target@example.com", "password": "StrongPassword!2026"},
+    )
+    assert target_login.status_code == 200, target_login.text
+
+    now = datetime.now(timezone.utc)
+    db = SessionLocal()
+    try:
+        first_session = AuthSession(
+            user_id=target_id,
+            refresh_jti=f"test-jti-{uuid.uuid4()}",
+            refresh_token_hash=f"test-hash-{uuid.uuid4()}",
+            ip="127.0.0.1",
+            user_agent="pytest",
+            idle_expires_at=now + timedelta(days=1),
+            absolute_expires_at=now + timedelta(days=7),
+        )
+        second_session = AuthSession(
+            user_id=target_id,
+            refresh_jti=f"test-jti-{uuid.uuid4()}",
+            refresh_token_hash=f"test-hash-{uuid.uuid4()}",
+            ip="127.0.0.2",
+            user_agent="pytest-2",
+            idle_expires_at=now + timedelta(days=1),
+            absolute_expires_at=now + timedelta(days=7),
+        )
+        db.add(first_session)
+        db.add(second_session)
+        db.commit()
+        first_session_id = first_session.id
+        second_session_id = second_session.id
+    finally:
+        db.close()
+
+    detail = client.get(f"/api/v1/admin/users/{target_id}", headers=super_headers)
+    assert detail.status_code == 200, detail.text
+    data = detail.json()
+    assert data["email"] == "session-target@example.com"
+    assert data["stats"]["active_sessions"] == 2
+    assert data["blocked_reason"] is None
+    assert isinstance(data["guard_devices"], list)
+    assert isinstance(data["admin_devices"], list)
+
+    sessions = client.get(
+        f"/api/v1/admin/users/{target_id}/sessions", headers=super_headers
+    )
+    assert sessions.status_code == 200, sessions.text
+    session_ids = {item["id"] for item in sessions.json()["sessions"]}
+    assert {first_session_id, second_session_id} <= session_ids
+
+    history = client.get(
+        f"/api/v1/admin/users/{target_id}/login-history", headers=super_headers
+    )
+    assert history.status_code == 200, history.text
+    assert any(item["action"] == "auth.login" for item in history.json())
+
+    revoked = client.delete(
+        f"/api/v1/admin/users/{target_id}/sessions/{first_session_id}",
+        headers=super_headers,
+    )
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["status"] == "revoked"
+    again = client.delete(
+        f"/api/v1/admin/users/{target_id}/sessions/{first_session_id}",
+        headers=super_headers,
+    )
+    assert again.status_code == 200
+    assert again.json()["status"] == "already_revoked"
+
+    revoke_all = client.post(
+        f"/api/v1/admin/users/{target_id}/sessions/revoke-all",
+        headers=super_headers,
+    )
+    assert revoke_all.status_code == 200, revoke_all.text
+    assert revoke_all.json()["sessions_revoked"] == 1
+    assert revoke_all.json()["auth_epoch"] == 1
+
+    db = SessionLocal()
+    try:
+        stored = db.get(AuthSession, first_session_id)
+        assert stored is not None
+        assert stored.revoked_reason == "revoked_by_admin"
+        remaining = db.get(AuthSession, second_session_id)
+        assert remaining is not None
+        assert remaining.revoked_at is not None
+    finally:
+        db.close()

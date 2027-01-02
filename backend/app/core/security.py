@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -15,8 +16,23 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.permissions import (
+    is_elevated_role,
+    role_has_permission,
+    role_satisfies,
+)
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _as_utc(value: Optional[datetime]) -> Optional[datetime]:
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
 def hash_password(password: str) -> str:
@@ -69,32 +85,116 @@ def mask_imei(imei: Optional[str]) -> Optional[str]:
     return f"{'*' * (len(clean) - 4)}{clean[-4:]}"
 
 
-def create_access_token(user_id: str, role: str) -> str:
+def _encode_token(
+    *,
+    user_id: str,
+    role: str,
+    auth_epoch: int,
+    token_type: str,
+    expires_at: datetime,
+    jti: str,
+    session_id: Optional[str] = None,
+    device_id: Optional[str] = None,
+) -> str:
     settings = get_settings()
-    now = datetime.now(timezone.utc)
-    payload = {
+    now = _utcnow()
+    payload: dict[str, Any] = {
         "sub": user_id,
         "role": role,
-        "type": "access",
+        "type": token_type,
+        "ep": int(auth_epoch or 0),
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=settings.access_token_expire_minutes)).timestamp()),
-        "jti": secrets.token_hex(12),
+        "exp": int(expires_at.timestamp()),
+        "jti": jti,
     }
+    if session_id:
+        payload["sid"] = session_id
+    if device_id:
+        payload["dev"] = device_id
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
 
-def create_refresh_token(user_id: str, role: str) -> str:
+def create_access_token(user_id: str, role: str, auth_epoch: int = 0) -> str:
     settings = get_settings()
-    now = datetime.now(timezone.utc)
-    payload = {
-        "sub": user_id,
-        "role": role,
-        "type": "refresh",
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(days=settings.refresh_token_expire_days)).timestamp()),
-        "jti": secrets.token_hex(16),
-    }
-    return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+    return _encode_token(
+        user_id=user_id,
+        role=role,
+        auth_epoch=auth_epoch,
+        token_type="access",
+        expires_at=_utcnow() + timedelta(minutes=settings.access_token_expire_minutes),
+        jti=secrets.token_hex(12),
+    )
+
+
+def create_refresh_token(user_id: str, role: str, auth_epoch: int = 0) -> str:
+    settings = get_settings()
+    return _encode_token(
+        user_id=user_id,
+        role=role,
+        auth_epoch=auth_epoch,
+        token_type="refresh",
+        expires_at=_utcnow() + timedelta(days=settings.refresh_token_expire_days),
+        jti=secrets.token_hex(16),
+    )
+
+
+def create_admin_access_token(
+    user_id: str,
+    role: str,
+    auth_epoch: int,
+    *,
+    session_id: Optional[str] = None,
+    device_id: Optional[str] = None,
+) -> tuple[str, int]:
+    settings = get_settings()
+    expires_in = max(60, int(settings.admin_access_token_expire_minutes) * 60)
+    token = _encode_token(
+        user_id=user_id,
+        role=role,
+        auth_epoch=auth_epoch,
+        token_type="access",
+        expires_at=_utcnow() + timedelta(seconds=expires_in),
+        jti=secrets.token_hex(16),
+        session_id=session_id,
+        device_id=device_id,
+    )
+    return token, expires_in
+
+
+def create_admin_refresh_token(
+    user_id: str,
+    role: str,
+    auth_epoch: int,
+    *,
+    session_id: str,
+    device_id: Optional[str],
+    jti: str,
+    expires_at: datetime,
+) -> str:
+    return _encode_token(
+        user_id=user_id,
+        role=role,
+        auth_epoch=auth_epoch,
+        token_type="admin_refresh",
+        expires_at=expires_at,
+        jti=jti,
+        session_id=session_id,
+        device_id=device_id,
+    )
+
+
+def create_admin_mfa_token(user_id: str, role: str, auth_epoch: int) -> tuple[str, int]:
+    settings = get_settings()
+    expires_in = max(60, int(settings.admin_mfa_token_expire_minutes) * 60)
+    token = _encode_token(
+        user_id=user_id,
+        role=role,
+        auth_epoch=auth_epoch,
+        token_type="admin_mfa",
+        expires_at=_utcnow() + timedelta(seconds=expires_in),
+        jti=secrets.token_hex(16),
+    )
+    return token, expires_in
 
 
 def decode_token(token: str, expected_type: str = "access") -> dict[str, Any]:
@@ -120,11 +220,28 @@ def decode_token(token: str, expected_type: str = "access") -> dict[str, Any]:
     return payload
 
 
-def get_current_user(
+@dataclass
+class AuthContext:
+    user: Any
+    payload: dict[str, Any]
+    session: Any = None
+    session_id: Optional[str] = None
+    device_id: Optional[str] = None
+
+
+def _validate_auth_epoch(user: Any, payload: dict[str, Any]) -> None:
+    if "ep" not in payload or int(payload.get("ep", -1)) != int(user.auth_epoch or 0):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session is no longer valid. Please sign in again.",
+        )
+
+
+def get_auth_context(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
-):
-    from app.models.entities import User
+) -> AuthContext:
+    from app.models.entities import AuthSession, User
 
     if credentials is None:
         raise HTTPException(
@@ -132,21 +249,105 @@ def get_current_user(
             detail="Missing bearer authorization header",
         )
     payload = decode_token(credentials.credentials, expected_type="access")
-    user = db.get(User, payload["sub"])
+    user = db.get(User, payload.get("sub"))
     if user is None or not user.is_active or user.deleted_at is not None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account inactive or not found",
         )
-    return user
+    _validate_auth_epoch(user, payload)
+
+    session_id = payload.get("sid")
+    if not session_id:
+        return AuthContext(user=user, payload=payload)
+
+    if not is_elevated_role(user.role):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin session is not valid for this account",
+        )
+    session = db.get(AuthSession, session_id)
+    now = _utcnow()
+    if (
+        session is None
+        or session.revoked_at is not None
+        or session.user_id != user.id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin session revoked or not found",
+        )
+    idle_expiry = _as_utc(session.idle_expires_at)
+    absolute_expiry = _as_utc(session.absolute_expires_at)
+    if (idle_expiry is not None and idle_expiry <= now) or (
+        absolute_expiry is not None and absolute_expiry <= now
+    ):
+        session.revoked_at = now
+        session.revoked_reason = "expired"
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin session expired. Please sign in again.",
+        )
+    claimed_device = payload.get("dev")
+    if claimed_device and claimed_device != session.admin_device_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin session device no longer matches. Please sign in again.",
+        )
+    return AuthContext(
+        user=user,
+        payload=payload,
+        session=session,
+        session_id=session.id,
+        device_id=session.admin_device_id,
+    )
+
+
+def get_current_user(context: AuthContext = Depends(get_auth_context)):
+    return context.user
+
+
+def get_admin_context(context: AuthContext = Depends(get_auth_context)) -> AuthContext:
+    """Require a revocable admin-app session (legacy stateless tokens rejected)."""
+    if context.session_id is None or not is_elevated_role(context.user.role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="An enrolled Guardian Admin session is required",
+        )
+    return context
+
+
+def get_elevated_auth_context(
+    context: AuthContext = Depends(get_auth_context),
+) -> AuthContext:
+    """Require an elevated admin token, accepting both legacy web and admin-app sessions."""
+    if not is_elevated_role(context.user.role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="An elevated Guardian admin account is required",
+        )
+    return context
 
 
 def require_roles(*allowed_roles: str):
     def dependency(user=Depends(get_current_user)):
-        if user.role not in allowed_roles:
+        if not role_satisfies(user.role, allowed_roles):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Requires role in {list(allowed_roles)}",
+            )
+        return user
+
+    return dependency
+
+
+def require_permission(permission: str):
+    def dependency(user=Depends(get_current_user)):
+        if not role_has_permission(user.role, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing permission: {permission}",
             )
         return user
 

@@ -13,6 +13,7 @@ from app.schemas.dto import (
     UserProfileResponse,
     UserProfileUpdate,
 )
+from app.services.admin_alerts import record_admin_alert
 from app.services.audit import record_audit
 from app.services.guard_devices import revoke_guard_location_access
 
@@ -107,8 +108,12 @@ def export_my_data(user: User = Depends(get_current_user), db: Session = Depends
 
 @router.delete("/users/me", status_code=status.HTTP_200_OK)
 def delete_my_account(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
     user.is_active = False
-    user.deleted_at = datetime.now(timezone.utc)
+    user.deleted_at = now
+    user.auth_epoch = int(user.auth_epoch or 0) + 1
+    profile = user.profile
+    display_name = profile.full_name if profile is not None else user.email
     record_audit(
         db,
         actor_user_id=user.id,
@@ -116,6 +121,21 @@ def delete_my_account(user: User = Depends(get_current_user), db: Session = Depe
         action="user.soft_deleted",
         resource_type="user",
         resource_id=user.id,
+    )
+    record_admin_alert(
+        db,
+        category="user",
+        severity="warning",
+        title="Guardian user deleted account",
+        message=f"{display_name} deleted their Guardian account from the user app.",
+        resource_type="user",
+        resource_id=user.id,
+        details={
+            "user_id": user.id,
+            "email": user.email,
+            "full_name": display_name,
+            "deleted_at": now.isoformat(),
+        },
     )
     db.commit()
     return {"status": "deleted", "user_id": user.id}

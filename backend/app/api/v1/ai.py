@@ -13,6 +13,7 @@ from app.ai.provider import LLMRouter, plain_chat_text, redact_sensitive_fields
 from app.ai.safety import agent_output_is_safe as _agent_output_is_safe
 from app.ai.trust import ClaimVerifier
 from app.core.database import get_db
+from app.core.permissions import role_satisfies
 from app.core.rate_limit import ai_rate_limiter, rate_limit_by_user
 from app.core.security import get_current_user
 from app.ml.inference import MLInferenceService
@@ -478,7 +479,7 @@ async def ai_action_plan(
         if (
             incident is None
             or incident.deleted_at is not None
-            or (incident.user_id != user.id and user.role not in {"reviewer", "admin"})
+            or (incident.user_id != user.id and not role_satisfies(user.role, ("reviewer", "admin")))
         ):
             raise HTTPException(status_code=403, detail="Unauthorized incident context")
         owner_id = incident.user_id
@@ -625,7 +626,7 @@ async def incident_agent(
     if (
         incident is None
         or incident.deleted_at is not None
-        or (incident.user_id != user.id and user.role not in {"reviewer", "admin"})
+        or (incident.user_id != user.id and not role_satisfies(user.role, ("reviewer", "admin")))
     ):
         raise HTTPException(status_code=403, detail="Unauthorized incident context")
     _require_ai_consent(db, incident.user_id)
@@ -1002,7 +1003,7 @@ async def ai_chat(
         if (
             not inc
             or inc.deleted_at is not None
-            or (inc.user_id != user.id and user.role not in {"reviewer", "admin"})
+            or (inc.user_id != user.id and not role_satisfies(user.role, ("reviewer", "admin")))
         ):
             raise HTTPException(status_code=403, detail="Unauthorized incident context")
         _require_ai_consent(db, inc.user_id)
@@ -1222,7 +1223,7 @@ async def summarise_incident(
     if (
         not inc
         or inc.deleted_at is not None
-        or (inc.user_id != user.id and user.role not in {"reviewer", "admin"})
+        or (inc.user_id != user.id and not role_satisfies(user.role, ("reviewer", "admin")))
     ):
         raise HTTPException(status_code=404, detail="Incident not found")
     _require_ai_consent(db, inc.user_id)
@@ -1367,7 +1368,7 @@ def assess_incident(
     if (
         not inc
         or inc.deleted_at is not None
-        or (inc.user_id != user.id and user.role not in {"reviewer", "admin"})
+        or (inc.user_id != user.id and not role_satisfies(user.role, ("reviewer", "admin")))
     ):
         raise HTTPException(status_code=404, detail="Incident not found")
     _require_ai_consent(db, inc.user_id)
@@ -1432,7 +1433,7 @@ def predict_ml_context(
         if (
             incident is None
             or incident.deleted_at is not None
-            or (incident.user_id != user.id and user.role not in {"reviewer", "admin"})
+            or (incident.user_id != user.id and not role_satisfies(user.role, ("reviewer", "admin")))
         ):
             raise HTTPException(status_code=404, detail="Incident not found")
         _require_ai_consent(db, incident.user_id)

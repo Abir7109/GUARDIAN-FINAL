@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.ai.provider import LLMRouter, SYSTEM_SAFETY_PROMPT
 from app.core.config import get_settings
 from app.core.database import SessionLocal
+from app.core.permissions import ELEVATED_ROLES
 from app.models.entities import (
     AIInteraction,
     AutopilotActivity,
@@ -793,7 +794,15 @@ def _notify_admins(
         return
     if _action_cap_reached(db, cfg, now):
         return
-    admins = db.query(User).filter(User.role == "admin", User.is_active.is_(True)).all()
+    admins = (
+        db.query(User)
+        .filter(
+            User.role.in_(tuple(ELEVATED_ROLES)),
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
+        )
+        .all()
+    )
     for admin in admins:
         db.add(Notification(user_id=admin.id, title=title, body=body))
     if admins:
