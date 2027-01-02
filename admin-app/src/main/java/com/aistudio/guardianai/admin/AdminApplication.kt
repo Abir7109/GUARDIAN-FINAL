@@ -26,9 +26,9 @@ class AppContainer(application: Application) {
     val moshi: Moshi = Moshi.Builder().build()
 
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .apply {
             if (BuildConfig.DEBUG) {
                 val logging = HttpLoggingInterceptor().apply {
